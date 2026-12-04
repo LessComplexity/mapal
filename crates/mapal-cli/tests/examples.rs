@@ -209,11 +209,14 @@ fn test_judges_the_replayable_faces() {
         let mut a = vec!["test", f, "--target=generic"];
         a.extend_from_slice(ok);
         let o = mapal(&a);
+        // Both streams: a FAIL / SKIP line is on stdout, a build or spawn
+        // error on stderr only (a macOS run exited 1 with an empty stdout).
         assert_eq!(
             o.status.code(),
             Some(0),
-            "{ok:?}: {}",
-            String::from_utf8_lossy(&o.stdout)
+            "{ok:?}: stdout `{}` stderr `{}`",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
         );
     }
     for refused in [
