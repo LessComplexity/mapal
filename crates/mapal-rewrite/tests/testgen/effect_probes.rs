@@ -8,6 +8,11 @@
 //! before, `guard_structure` never ended and the interpreter read a route
 //! before it was built).
 
+// A probe that needs a condition the compiler cannot fold reads the clock and
+// tests `t >= 0.0`, never `t > 0.0`: the first read can be exactly 0.0 (the
+// oracle's and the runtime's clocks count from their own first use; seen on
+// the macOS runner), and a probe's output must not depend on the clock's value.
+
 mod scopes;
 
 /// How a probe ends.
@@ -124,7 +129,7 @@ fn twice(x: i32) -> i32 {
 
 fn main() {
     () -> time -> t;
-    (t > 0.0) -> {
+    (t >= 0.0) -> {
         -true-> {
             7 -> log;
             8 -> twice -> y;
@@ -294,7 +299,7 @@ fn main() {
             "one_pole",
             r#"fn main() {
     () -> time -> t;
-    (t > 0.0) -> {
+    (t >= 0.0) -> {
         -true-> {
             "yes" -> println;
         }
@@ -360,7 +365,7 @@ fn main() {
             "skip" -> println;
         }
     }
-    (t > 0.0) -> {
+    (t >= 0.0) -> {
         -true-> {
             "before" -> println;
             "no_such_file.bin" -> read -> ys: [i32; 4];
@@ -406,7 +411,7 @@ fn main() {
             "diverge_taken",
             r#"fn main() {
     () -> time -> t;
-    (t > 0.0) -> {
+    (t >= 0.0) -> {
         -true-> {
             "spin" -> println;
             mut i: i32 <- 0;
@@ -476,7 +481,7 @@ fn main() {
             r#"fn main() {
     [10, 20, 30, 40] -> xs;
     () -> time -> t;
-    (t > 0.0) -> {
+    (t >= 0.0) -> {
         -true-> 9;
         -false-> 1;
     } -> i;
@@ -690,7 +695,7 @@ fn main() {
             r#"fn main() {
     () -> time -> t;
     :once {
-        (t > 0.0) -> {
+        (t >= 0.0) -> {
             -true-> {
                 "in block" -> println;
             }

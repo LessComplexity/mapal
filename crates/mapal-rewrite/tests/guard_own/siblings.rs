@@ -170,7 +170,7 @@ fn epoch_src(div: &str) -> String {
     format!(
         "fn main() {{
     -> time -> t0;
-    (t0 > 0.0) -> c;
+    (t0 >= 0.0) -> c;
     c -> {{
         -true-> 0;
         -false-> 5;
