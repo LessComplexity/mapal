@@ -166,7 +166,11 @@ fn determinism_emit_twice_byte_equal() {
 
 #[test]
 fn perf_timing_golden() {
+    // Pinned like every golden (`emit`): under the ambient `native` target the
+    // frame's alignment is the test machine's cache line (64 on x86, 128 on
+    // Apple silicon: `line-align`), and the snapshot would be the host's.
     let opts = EmitOpts {
+        target: "generic",
         host: "generic",
         perf_timing: true,
         ..EmitOpts::exact()

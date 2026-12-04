@@ -5,7 +5,7 @@ expression: main
 define internal void @mapal_main() {
 entry:
   call void @mapal_perf_begin()
-  %frame = alloca %Frame, align 64
+  %frame = alloca %Frame
   %o2 = getelementptr %Frame, ptr %frame, i32 0, i32 0
   %o3 = getelementptr %Frame, ptr %frame, i32 0, i32 1
   %h = call ptr @mapal_par_begin(i32 1)
