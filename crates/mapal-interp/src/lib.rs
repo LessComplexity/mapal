@@ -196,10 +196,13 @@ pub fn eval_values_once(
 }
 
 /// The backward cone of `root` in `f`, closed under sources (a loop merge
-/// brings its whole loop: decide / advance / exit work), or `None` when it
+/// brings its whole loop: decide / advance / exit work; a guard's `Phi` its
+/// arms' unused lines, which it fires — ADR-0053 step 2b), or `None` when it
 /// reaches the function's input or an IO-token value.
 fn static_cone(ir: &CategoryIr, f: FuncId, root: ObjectId) -> Option<SecondaryMap<ObjectId, ()>> {
     let input = ir.func(f)?.input;
+    // ADR-0053 step 2b: a guard's `Phi` fires its arm's unused lines too.
+    let lines = ir.arm_lines(f);
     let mut cone: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
     let mut stack = vec![root];
     while let Some(o) = stack.pop() {
@@ -213,6 +216,11 @@ fn static_cone(ir: &CategoryIr, f: FuncId, root: ObjectId) -> Option<SecondaryMa
         cone.insert(o, ());
         for &m in ir.in_edges(o) {
             stack.push(ir.morphism(m)?.source);
+            if let Some(l) = lines.get(m) {
+                for &d in l.dead.iter().flatten() {
+                    stack.push(ir.morphism(d)?.target);
+                }
+            }
         }
         if obj.kind == mapal_ir::ObjectKind::LoopMerge
             && let Some(plan) = ir.loop_plan(f, o)

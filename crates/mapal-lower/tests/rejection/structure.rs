@@ -140,11 +140,10 @@ fn main() {}
 }
 
 #[test]
-fn l1107_capture_of_loop_carried_name_after_loop() {
-    // ADR-0027 review blocker #2: a poisoned (loop-carried) name read as a
-    // map-body capture after its loop must report L1107 like the direct read
-    // — the capture resolution must not discard the poison bit (before the
-    // fix it lowered, and the interp panicked).
+fn a_capture_of_a_loop_carried_name_after_its_loop_holds_its_final_value() {
+    // Drift-map D8.5: a `mut` read after its loop holds its final value — as
+    // a map-body capture too (ADR-0027 review blocker #2: before, L1107 like
+    // the direct read; the loop's exit now carries the name).
     let src = r#"fn main() {
     mut acc: i32 <- 0;
     mut i: i32 <- 0;
@@ -157,7 +156,7 @@ fn l1107_capture_of_loop_carried_name_after_loop() {
     [1, 2] -> map { x -> x + acc } -> ys: [i32; 2];
 }
 "#;
-    assert_rejects(src, "L1107");
+    lower_ok(src);
 }
 
 // (The pre-ADR-0027 `l1108_capture_in_body` row moved to tests/captures.rs as

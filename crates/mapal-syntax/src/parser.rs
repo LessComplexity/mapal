@@ -80,6 +80,16 @@ struct Parser<'a> {
     /// defect only when `> 0`; at statement level (`== 0`) a stray `<-` is the
     /// statement's concern (P0008 double-bind / P0001 mixed-direction).
     paren_depth: u32,
+    /// Inside a guard arm's chain payload (`-true-> s -> f;`): a one-line
+    /// guard there is P0016 — it would read as the arm's next stage.
+    in_arm_chain: bool,
+    /// The hint a stray guard at statement start of the block being parsed
+    /// adds to P0004 (ADR-0053 D10: inside a one-line guard's block). Taken by
+    /// the block that reads it, so a block nested in it sees none.
+    stray_hint: Option<&'static str>,
+    /// The token index of the `}` that closed the last one-line guard's block:
+    /// a guard arrow after it on a later line is no chained arm (P0004 hint).
+    one_line_close: Option<usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -97,6 +107,9 @@ impl<'a> Parser<'a> {
             cooldown_at: None,
             depth_exceeded: false,
             paren_depth: 0,
+            in_arm_chain: false,
+            stray_hint: None,
+            one_line_close: None,
         }
     }
 
@@ -452,13 +465,15 @@ fn cmp_op(k: TokenKind) -> Option<BinOp> {
     })
 }
 
-/// Map a clean `GuardKind` to a tree `GuardDiscr`.
-fn guard_discr_of(gk: GuardKind) -> GuardDiscr {
+/// Map a clean `GuardKind` (its lexeme at `span`) to a tree `GuardDiscr`.
+fn guard_discr_of(gk: GuardKind, span: SourceLoc) -> GuardDiscr {
     match gk {
         GuardKind::True => GuardDiscr::True,
         GuardKind::False => GuardDiscr::False,
         GuardKind::Default => GuardDiscr::Default,
         GuardKind::Int(n) => GuardDiscr::Int(n),
+        // `-"a"->`: the literal sits between the leading `-` and the `->`.
+        GuardKind::Str => GuardDiscr::Str(SourceLoc::new(span.start + 1, span.end - 2)),
     }
 }
 

@@ -169,8 +169,17 @@ pub struct Gpu {
     /// (`CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH`).
     pub mem_bus_bits: u64,
     /// Warp schedulers per SM, each issuing one warp per clock (four on every
-    /// profiled SM): the fill rule's unit ([`Self::fill_warps`]).
+    /// profiled SM): the fill rule's unit ([`Self::fill_warps`]). Each owns
+    /// its partition of the register file (`regs_per_sm / schedulers`) and
+    /// the warps resident on it ([`Self::reg_cap`]).
     pub schedulers: u64,
+    /// stream-regs: **registers a warp is allocated at a time** (256 on every
+    /// NVIDIA SM since Kepler — the occupancy calculator's register
+    /// allocation unit). The cap `ptxas` sets a thread at a declared
+    /// residency rounds down to it ([`Self::reg_cap`]; probed:
+    /// `benches/gpu/regcap.py`, 61 `.maxntid` × `.minnctapersm` points on
+    /// `sm_120`, all equal).
+    pub reg_alloc_unit: u64,
     /// bugs-properties: **one 256-thread block barrier with a dependent
     /// shared-memory round trip, in SM cycles** (`calib.cu bar`, clock64
     /// spans) — the SM design's, not its clock's: the Ampere / Ada SMs

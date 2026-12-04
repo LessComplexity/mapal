@@ -1,6 +1,6 @@
 # Mapal Architecture Map
 
-The compiler seen as the data that defines it: kinds of data (categories), the things and arrows inside them, and the transformations between them. 15 components, 17 categories, 294 objects, 207 arrows, 199 transformations, 42 guarantees, 151 algorithms, data structures and patterns. Every item links to the line of code that defines it. A richer, interactive version with the diagrams pre-drawn is [architecture-map.html](architecture-map.html).
+The compiler seen as the data that defines it: kinds of data (categories), the things and arrows inside them, and the transformations between them. 15 components, 17 categories, 299 objects, 214 arrows, 199 transformations, 42 guarantees, 151 algorithms, data structures and patterns. Every item links to the line of code that defines it. A richer, interactive version with the diagrams pre-drawn is [architecture-map.html](architecture-map.html).
 
 Contents: [Data](#data) · [Memory](#memory) · [Components](#components) · [Guarantees](#guarantees) · [Index](#index)
 
@@ -115,13 +115,13 @@ flowchart TD
 | [Types](#cat-Types) | [Flow graph](#c-flow) | Mapal's types and number formats, as lowering resolves them and the graph stores them. | 17 objects, 15 arrows |
 | [Flow](#cat-Flow) | [Flow graph](#c-flow) | The dataflow graph of a program: objects (values) and morphisms (operations) in sealed functions. | 20 objects, 28 arrows |
 | [Diagram](#cat-Diagram) | [Flow graph](#c-flow) | Pictures of a graph (Mermaid text): the flow view, category diagrams and string diagrams. | 3 objects, 2 arrows |
-| [Facts](#cat-Facts) | [Facts](#c-facts) | Everything the compiler has proven about a graph, stored on the graph and read by every later stage. | 30 objects, 7 arrows |
-| [Values](#cat-Values) | [Interpreter](#c-interp) | What a program computes: scalars, arrays and records, and the error bound of a result. | 11 objects, 5 arrows |
+| [Facts](#cat-Facts) | [Facts](#c-facts) | Everything the compiler has proven about a graph, stored on the graph and read by every later stage. | 33 objects, 9 arrows |
+| [Values](#cat-Values) | [Interpreter](#c-interp) | What a program computes: scalars, arrays and records, and the error bound of a result. | 12 objects, 5 arrows |
 | [Target](#cat-Target) | [Hardware facts and rules](#c-hardware) | A chip as measurable properties (SM count, cache sizes, rates) plus the calibration lines that measured them. | 13 objects, 14 arrows |
 | [Machine](#cat-Machine) | [Machine model](#c-machine) | The abstract machine the placement search prices: levels of memory, rates, latencies. | 14 objects, 8 arrows |
 | [Schedule](#cat-Schedule) | [Machine model](#c-machine) | A way of running a piece of work: tile shapes, launch geometry, residency, placement picks. | 51 objects, 44 arrows |
-| [Code](#cat-Code) | [LLVM backend](#c-llvm) | Generated programs: LLVM text, device modules, PTX, object files and executables. | 42 objects, 17 arrows |
-| [Run](#cat-Run) | [Runtime](#c-runtime) | A running program: host memory, tasks, device memory, output and exit code. | 32 objects, 28 arrows |
+| [Code](#cat-Code) | [LLVM backend](#c-llvm) | Generated programs: LLVM text, device modules, PTX, object files and executables. | 42 objects, 22 arrows |
+| [Run](#cat-Run) | [Runtime](#c-runtime) | A running program: host memory, tasks, device memory, output and exit code. | 33 objects, 28 arrows |
 | [Driver](#cat-Driver) | [Command line](#c-cli) | How the command line drives the stages: arguments, side files, sessions. | 5 objects, 2 arrows |
 | [Editor](#cat-Editor) | [Language server and editors](#c-lsp) | What an editor sees: requests, answers, colors, plugin files. | 15 objects, 9 arrows |
 
@@ -199,8 +199,8 @@ flowchart LR
 | Place | What is kept there | Main objects (with where they are defined) |
 |---|---|---|
 | **The compiler's memory** | Everything the compiler builds while it runs: trees, graphs, facts, plans, generated text. | [Program](#o-Syntax.program) [`crates/mapal-syntax/src/ast.rs:28`](../crates/mapal-syntax/src/ast.rs#L28)<br>[CategoryIr (sealed graph)](#o-Flow.categoryir-sealed-graph) [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288)<br>[FuncFacts / Facts (fact store)](#o-Facts.funcfacts-facts-fact-store) [`crates/mapal-ir/src/facts.rs:25`](../crates/mapal-ir/src/facts.rs#L25)<br>[TargetProfile](#o-Target.targetprofile) [`crates/backends/llvm/src/profile/target.rs:8`](../crates/backends/llvm/src/profile/target.rs#L8)<br>[ResidentPlan](#o-Schedule.residentplan) [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377)<br>[Emission](#o-Code.emission) [`crates/backends/llvm/src/opts.rs:198`](../crates/backends/llvm/src/opts.rs#L198)<br> |
-| **Files on disk** | What the compiler reads and writes: sources, generated text, the program, measurements. | [Source file (.mapal)](#o-Text.source-file-mapal) [`crates/mapal-cli/src/main.rs:215`](../crates/mapal-cli/src/main.rs#L215)<br>[PTX file](#o-Code.ptx-file) [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378)<br>[Executable](#o-Code.executable) [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378)<br>[libmapal_rt.a](#o-Code.libmapal-rt-a) [`crates/mapal-rt/Cargo.toml:1`](../crates/mapal-rt/Cargo.toml#L1)<br>[Wisdom file line](#o-Schedule.wisdom-file-line) [`crates/mapal-rt/gpu/mapal_choice.h:138`](../crates/mapal-rt/gpu/mapal_choice.h#L138)<br>[calibration line](#o-Target.calibration-line) [`benches/results/evidence/local-rtx-5080/calib/rtx-5080.calib:1`](../benches/results/evidence/local-rtx-5080/calib/rtx-5080.calib#L1)<br> |
-| **The running program: host memory** | The CPU side of a compiled program: frames, arrays, task queues, and the tables it picks kernels from. | [ArenaBlock (ARENA)](#o-Run.arenablock-arena) [`crates/mapal-rt/src/mem.rs:55`](../crates/mapal-rt/src/mem.rs#L55)<br>[FrameSlot (FRAME)](#o-Run.frameslot-frame) [`crates/mapal-rt/src/mem.rs:149`](../crates/mapal-rt/src/mem.rs#L149)<br>[heap array buffer](#o-Run.heap-array-buffer) [`crates/backends/llvm/src/func/core/ptrs.rs:367`](../crates/backends/llvm/src/func/core/ptrs.rs#L367)<br>[Pool](#o-Run.pool) [`crates/mapal-rt/src/sched.rs:145`](../crates/mapal-rt/src/sched.rs#L145)<br>[mapal_cand](#o-Schedule.mapal-cand) [`crates/mapal-rt/gpu/mapal_choice.h:41`](../crates/mapal-rt/gpu/mapal_choice.h#L41)<br>[choice_memo](#o-Schedule.choice-memo) [`crates/mapal-rt/gpu/mapal_choice.h:125`](../crates/mapal-rt/gpu/mapal_choice.h#L125)<br> |
+| **Files on disk** | What the compiler reads and writes: sources, generated text, the program, measurements. | [Source file (.mapal)](#o-Text.source-file-mapal) [`crates/mapal-cli/src/main.rs:216`](../crates/mapal-cli/src/main.rs#L216)<br>[PTX file](#o-Code.ptx-file) [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384)<br>[Executable](#o-Code.executable) [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384)<br>[libmapal_rt.a](#o-Code.libmapal-rt-a) [`crates/mapal-rt/Cargo.toml:1`](../crates/mapal-rt/Cargo.toml#L1)<br>[Wisdom file line](#o-Schedule.wisdom-file-line) [`crates/mapal-rt/gpu/mapal_choice.h:138`](../crates/mapal-rt/gpu/mapal_choice.h#L138)<br>[calibration line](#o-Target.calibration-line) [`benches/results/evidence/local-rtx-5080/calib/rtx-5080.calib:1`](../benches/results/evidence/local-rtx-5080/calib/rtx-5080.calib#L1)<br> |
+| **The running program: host memory** | The CPU side of a compiled program: frames, arrays, task queues, and the tables it picks kernels from. | [ArenaBlock (ARENA)](#o-Run.arenablock-arena) [`crates/mapal-rt/src/mem.rs:55`](../crates/mapal-rt/src/mem.rs#L55)<br>[FrameSlot (FRAME)](#o-Run.frameslot-frame) [`crates/mapal-rt/src/mem.rs:153`](../crates/mapal-rt/src/mem.rs#L153)<br>[heap array buffer](#o-Run.heap-array-buffer) [`crates/backends/llvm/src/func/core/ptrs.rs:385`](../crates/backends/llvm/src/func/core/ptrs.rs#L385)<br>[Pool](#o-Run.pool) [`crates/mapal-rt/src/sched.rs:155`](../crates/mapal-rt/src/sched.rs#L155)<br>[mapal_cand](#o-Schedule.mapal-cand) [`crates/mapal-rt/gpu/mapal_choice.h:41`](../crates/mapal-rt/gpu/mapal_choice.h#L41)<br>[choice_memo](#o-Schedule.choice-memo) [`crates/mapal-rt/gpu/mapal_choice.h:125`](../crates/mapal-rt/gpu/mapal_choice.h#L125)<br> |
 | **GPU global memory** | Device buffers a GPU program allocates, copies to and from, and shares between kernels. | [Arena (device)](#o-Run.arena-device) [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:42`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L42)<br>[device arena slab](#o-Run.device-arena-slab) [`crates/backends/llvm/src/func/resident.rs:461`](../crates/backends/llvm/src/func/resident.rs#L461)<br>[loop buffer](#o-Run.loop-buffer) [`crates/backends/cuda/src/loops.rs:61`](../crates/backends/cuda/src/loops.rs#L61)<br>[mapal_dev_trap word](#o-Run.mapal-dev-trap-word) [`crates/mapal-rt/gpu/mapal_gpu_gen.inc:109`](../crates/mapal-rt/gpu/mapal_gpu_gen.inc#L109)<br> |
 | **GPU shared memory and registers** | On-chip storage inside one kernel: tile staging, accumulators and per-thread values. | [tile registers / shared memory](#o-Run.tile-registers-shared-memory) [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:580`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L580)<br>[device twin](#o-Run.device-twin) [`crates/backends/cuda/src/kernel.rs:461`](../crates/backends/cuda/src/kernel.rs#L461)<br> |
 
@@ -259,7 +259,7 @@ flowchart LR
 **Guarantees: **[Formatting keeps the tree](#g-syn-nat-format), [Lexing and parsing never fail](#g-syn-nat-total)
 
 <details>
-<summary>Files (9)</summary>
+<summary>Files (10)</summary>
 
 [`crates/mapal-syntax/src/loc.rs:1`](../crates/mapal-syntax/src/loc.rs#L1)  
 [`crates/mapal-syntax/src/token.rs:1`](../crates/mapal-syntax/src/token.rs#L1)  
@@ -269,7 +269,8 @@ flowchart LR
 [`crates/mapal-syntax/src/parser/tests.rs:1`](../crates/mapal-syntax/src/parser/tests.rs#L1)  
 [`crates/mapal-syntax/src/diag.rs:1`](../crates/mapal-syntax/src/diag.rs#L1)  
 [`crates/mapal-syntax/src/format.rs:1`](../crates/mapal-syntax/src/format.rs#L1)  
-[`crates/mapal-syntax/src/lib.rs:1`](../crates/mapal-syntax/src/lib.rs#L1)
+[`crates/mapal-syntax/src/lib.rs:1`](../crates/mapal-syntax/src/lib.rs#L1)  
+[`crates/mapal-syntax/src/parser/guards.rs:1`](../crates/mapal-syntax/src/parser/guards.rs#L1)
 
 </details>
 
@@ -314,7 +315,7 @@ flowchart LR
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
-| <a id="o-Text.source-file-mapal"></a>**Source file (.mapal)** | The program text. | [`crates/mapal-cli/src/main.rs:215`](../crates/mapal-cli/src/main.rs#L215) | disk, then a String on the compiler heap | [Command line](#c-cli) |
+| <a id="o-Text.source-file-mapal"></a>**Source file (.mapal)** | The program text. | [`crates/mapal-cli/src/main.rs:216`](../crates/mapal-cli/src/main.rs#L216) | disk, then a String on the compiler heap | [Command line](#c-cli) |
 | <a id="o-Text.sourceloc-ir"></a>**SourceLoc (IR)** | A byte range in the source file, copied onto every object and morphism so errors point back to text. | [`crates/mapal-ir/src/loc.rs:13`](../crates/mapal-ir/src/loc.rs#L13) | compiler heap: field of Object, Morphism, FuncDef | [Facts](#c-facts), [Flow graph](#c-flow) |
 | <a id="o-Text.source-str"></a>**source: &str** | The whole program text, the single source of truth; tokens and names only point into it. | [`crates/mapal-syntax/src/lexer.rs:23`](../crates/mapal-syntax/src/lexer.rs#L23) | compiler process heap: a String read from the .mapal file (or the editor buffer), borrowed by every later stage |  |
 | <a id="o-Text.linecol"></a>**LineCol** | A 1-based line and column, used only for display. | [`crates/mapal-syntax/src/loc.rs:49`](../crates/mapal-syntax/src/loc.rs#L49) | stack value, made on demand |  |
@@ -328,12 +329,12 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **at** | `file, LineIndex, byte offset` → `'file:line:col' string` | Format a position for a message. | [`crates/mapal-cli/src/main.rs:194`](../crates/mapal-cli/src/main.rs#L194) |
-| **source_dir** | `file path` → `absolute directory` | The folder a relative read path resolves against, recorded in the IR. | [`crates/mapal-cli/src/main.rs:202`](../crates/mapal-cli/src/main.rs#L202) |
+| **at** | `file, LineIndex, byte offset` → `'file:line:col' string` | Format a position for a message. | [`crates/mapal-cli/src/main.rs:195`](../crates/mapal-cli/src/main.rs#L195) |
+| **source_dir** | `file path` → `absolute directory` | The folder a relative read path resolves against, recorded in the IR. | [`crates/mapal-cli/src/main.rs:203`](../crates/mapal-cli/src/main.rs#L203) |
 | **SourceLoc::len / empty_at** | `SourceLoc` → `u32 / SourceLoc` | Length of a span; a zero-width span at a point (for synthesized nodes). | [`crates/mapal-ir/src/loc.rs:18`](../crates/mapal-ir/src/loc.rs#L18) |
 | **LineIndex::line_col** | `offset (u32)` → `LineCol` | A byte offset becomes its line and column. | [`crates/mapal-syntax/src/loc.rs:93`](../crates/mapal-syntax/src/loc.rs#L93) |
 | **SourceLoc::new / empty_at** | `u32 offsets` → `SourceLoc` | Build a span from two offsets, or an empty span at one point. | [`crates/mapal-syntax/src/loc.rs:21`](../crates/mapal-syntax/src/loc.rs#L21) |
-| **slice by span** | `SourceLoc` → `&str` | A span gives back its text as source[start..end]; names and tokens keep no text of their own. | [`crates/mapal-syntax/src/parser.rs:171`](../crates/mapal-syntax/src/parser.rs#L171) |
+| **slice by span** | `SourceLoc` → `&str` | A span gives back its text as source[start..end]; names and tokens keep no text of their own. | [`crates/mapal-syntax/src/parser.rs:184`](../crates/mapal-syntax/src/parser.rs#L184) |
 
 </details>
 
@@ -378,9 +379,9 @@ flowchart LR
 | Object | What it is | Defined at | Lives in |
 |---|---|---|---|
 | <a id="o-Tokens.lexoutput"></a>**LexOutput** | The token list (always ending in an end-of-file token) together with the lexer's errors. | [`crates/mapal-syntax/src/lexer.rs:14`](../crates/mapal-syntax/src/lexer.rs#L14) | compiler heap: Vec<Token> + Vec<Diagnostic> |
-| <a id="o-Tokens.keywords"></a>**KEYWORDS** | The fixed list of reserved words. | [`crates/mapal-syntax/src/token.rs:113`](../crates/mapal-syntax/src/token.rs#L113) | a constant table in the compiler binary |
+| <a id="o-Tokens.keywords"></a>**KEYWORDS** | The fixed list of reserved words. | [`crates/mapal-syntax/src/token.rs:130`](../crates/mapal-syntax/src/token.rs#L130) | a constant table in the compiler binary |
 | <a id="o-Tokens.guardkind"></a>**GuardKind** | Which guard arrow it is: -true->, -false->, -_-> or -42->; the number sits inside the arrow lexeme. | [`crates/mapal-syntax/src/token.rs:19`](../crates/mapal-syntax/src/token.rs#L19) | payload of the Guard token kind |
-| <a id="o-Tokens.tokenkind"></a>**TokenKind** | What a token is: name, literal, keyword, punctuation, operator, guard arrow, error, end of file. | [`crates/mapal-syntax/src/token.rs:33`](../crates/mapal-syntax/src/token.rs#L33) | one small tag inside each Token |
+| <a id="o-Tokens.tokenkind"></a>**TokenKind** | What a token is: name, literal, keyword, punctuation, operator, guard arrow, error, end of file. | [`crates/mapal-syntax/src/token.rs:37`](../crates/mapal-syntax/src/token.rs#L37) | one small tag inside each Token |
 | <a id="o-Tokens.token"></a>**Token** | A kind plus its span; the text is not copied. | [`crates/mapal-syntax/src/token.rs:11`](../crates/mapal-syntax/src/token.rs#L11) | compiler heap: element of Vec<Token>, a Copy value |
 
 </details>
@@ -390,8 +391,8 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **keyword lookup** | `&str` → `TokenKind` | A word's text is checked against the reserved list to become a keyword token or a plain name. | [`crates/mapal-syntax/src/token.rs:113`](../crates/mapal-syntax/src/token.rs#L113) |
-| **unescape_string** | `Token (string lexeme)` → `String` | A string lexeme becomes its real text with escapes resolved. | [`crates/mapal-syntax/src/token.rs:155`](../crates/mapal-syntax/src/token.rs#L155) |
+| **keyword lookup** | `&str` → `TokenKind` | A word's text is checked against the reserved list to become a keyword token or a plain name. | [`crates/mapal-syntax/src/token.rs:130`](../crates/mapal-syntax/src/token.rs#L130) |
+| **unescape_string** | `Token (string lexeme)` → `String` | A string lexeme becomes its real text with escapes resolved. | [`crates/mapal-syntax/src/token.rs:172`](../crates/mapal-syntax/src/token.rs#L172) |
 
 </details>
 
@@ -449,13 +450,13 @@ flowchart LR
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
 | <a id="o-Syntax.item-fn-type-bind-error"></a>**Item (Fn, Type, Bind, Error)** | One top-level declaration: a function, a type, a top-level value, or a parse error. | [`crates/mapal-syntax/src/ast.rs:40`](../crates/mapal-syntax/src/ast.rs#L40) | compiler heap, inside Program | [Lowering](#c-lower) |
-| <a id="o-Syntax.stagekind"></a>**StageKind** | What one stage of a chain does: map, fold, call, bind, guard, fan-out and so on. | [`crates/mapal-syntax/src/ast.rs:303`](../crates/mapal-syntax/src/ast.rs#L303) | compiler heap |  |
+| <a id="o-Syntax.stagekind"></a>**StageKind** | What one stage of a chain does: map, fold, call, bind, guard, fan-out and so on. | [`crates/mapal-syntax/src/ast.rs:316`](../crates/mapal-syntax/src/ast.rs#L316) | compiler heap |  |
 | <a id="o-Syntax.block-blockitem"></a>**Block / BlockItem** | A braced body: statements, then an optional final chain that is the value. | [`crates/mapal-syntax/src/ast.rs:215`](../crates/mapal-syntax/src/ast.rs#L215) | compiler heap |  |
-| <a id="o-Syntax.chain-stage"></a>**Chain / Stage** | A pipeline written with arrows: a start value flowing through stages such as map, fold, call, bind or fan-out. | [`crates/mapal-syntax/src/ast.rs:286`](../crates/mapal-syntax/src/ast.rs#L286) | compiler heap |  |
-| <a id="o-Syntax.expr-exprkind"></a>**Expr / ExprKind** | An expression: literal, name, operator, index, member, struct literal. | [`crates/mapal-syntax/src/ast.rs:393`](../crates/mapal-syntax/src/ast.rs#L393) | compiler heap |  |
+| <a id="o-Syntax.chain-stage"></a>**Chain / Stage** | A pipeline written with arrows: a start value flowing through stages such as map, fold, call, bind or fan-out. | [`crates/mapal-syntax/src/ast.rs:289`](../crates/mapal-syntax/src/ast.rs#L289) | compiler heap |  |
+| <a id="o-Syntax.expr-exprkind"></a>**Expr / ExprKind** | An expression: literal, name, operator, index, member, struct literal. | [`crates/mapal-syntax/src/ast.rs:414`](../crates/mapal-syntax/src/ast.rs#L414) | compiler heap |  |
 | <a id="o-Syntax.fndecl"></a>**FnDecl** | A function: name, size and format parameters, parameters, return type and body. | [`crates/mapal-syntax/src/ast.rs:62`](../crates/mapal-syntax/src/ast.rs#L62) | compiler heap |  |
-| <a id="o-Syntax.guardarm-guarddiscr"></a>**GuardArm / GuardDiscr** | One arm of a conditional (guard) with the case it matches. | [`crates/mapal-syntax/src/ast.rs:365`](../crates/mapal-syntax/src/ast.rs#L365) | compiler heap |  |
-| <a id="o-Syntax.loopstmt"></a>**LoopStmt** | A loop statement with its label. | [`crates/mapal-syntax/src/ast.rs:253`](../crates/mapal-syntax/src/ast.rs#L253) | compiler heap |  |
+| <a id="o-Syntax.guardarm-guarddiscr"></a>**GuardArm / GuardDiscr** | One arm of a conditional (guard) with the case it matches. | [`crates/mapal-syntax/src/ast.rs:382`](../crates/mapal-syntax/src/ast.rs#L382) | compiler heap |  |
+| <a id="o-Syntax.loopstmt"></a>**LoopStmt** | A loop statement with its label. | [`crates/mapal-syntax/src/ast.rs:254`](../crates/mapal-syntax/src/ast.rs#L254) | compiler heap |  |
 | <a id="o-Syntax.name"></a>**Name** | A bare span; its text is read from the source. | [`crates/mapal-syntax/src/ast.rs:141`](../crates/mapal-syntax/src/ast.rs#L141) | a SourceLoc inline |  |
 | <a id="o-Syntax.parseoutput"></a>**ParseOutput** | The program tree plus every lexer and parser error, sorted by position. | [`crates/mapal-syntax/src/ast.rs:21`](../crates/mapal-syntax/src/ast.rs#L21) | compiler heap, handed to lowering, the checker, the formatter-free tools and the language server |  |
 | <a id="o-Syntax.program"></a>**Program** | The whole parse tree: a list of items. | [`crates/mapal-syntax/src/ast.rs:28`](../crates/mapal-syntax/src/ast.rs#L28) | compiler process heap, produced by the parser and borrowed by lower | [Lowering](#c-lower) |
@@ -475,9 +476,9 @@ flowchart LR
 | **name_text** | `Name` → `&str` | A name node to its text in the source. | [`crates/mapal-lower/src/tys.rs:211`](../crates/mapal-lower/src/tys.rs#L211) |
 | **src_slice** | `SourceLoc` → `&str` | A span to the source text it covers. | [`crates/mapal-lower/src/tys.rs:216`](../crates/mapal-lower/src/tys.rs#L216) |
 | **Block to its items and tail** | `Block` → `BlockItem / Chain` | A body to its statements and its final value chain. | [`crates/mapal-syntax/src/ast.rs:215`](../crates/mapal-syntax/src/ast.rs#L215) |
-| **Chain.stages** | `Chain` → `Stage` | A chain to the ordered stages the value flows through. | [`crates/mapal-syntax/src/ast.rs:286`](../crates/mapal-syntax/src/ast.rs#L286) |
+| **Chain.stages** | `Chain` → `Stage` | A chain to the ordered stages the value flows through. | [`crates/mapal-syntax/src/ast.rs:289`](../crates/mapal-syntax/src/ast.rs#L289) |
 | **Program.items** | `Program` → `Item` | A program to its top-level items. | [`crates/mapal-syntax/src/ast.rs:28`](../crates/mapal-syntax/src/ast.rs#L28) |
-| **every node's span** | `any tree node` → `SourceLoc` | Each tree node maps to the source range it covers, so any error or tool can point back at the text. | [`crates/mapal-syntax/src/parser.rs:193`](../crates/mapal-syntax/src/parser.rs#L193) |
+| **every node's span** | `any tree node` → `SourceLoc` | Each tree node maps to the source range it covers, so any error or tool can point back at the text. | [`crates/mapal-syntax/src/parser.rs:206`](../crates/mapal-syntax/src/parser.rs#L206) |
 
 </details>
 
@@ -527,10 +528,10 @@ flowchart LR
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
-| <a id="o-Diagnostics.tcode"></a>**TCode** | The check stage's error catalogue: T0101 multiple return writers, T0201 effect in a fan-out. | [`crates/mapal-check/src/diag.rs:15`](../crates/mapal-check/src/diag.rs#L15) | a tag value, becomes a &'static str code | [Checker](#c-check) |
-| <a id="o-Diagnostics.diagnostic-check-findings"></a>**Diagnostic (check findings)** | The same Diagnostic type as syntax, always severity Error with no fix. | [`crates/mapal-check/src/diag.rs:33`](../crates/mapal-check/src/diag.rs#L33) | compiler heap: Vec<Diagnostic>, in the order exclusivity findings then effect findings | [Checker](#c-check) |
+| <a id="o-Diagnostics.tcode"></a>**TCode** | The check stage's error catalogue: T0101 multiple return writers, T0201 effect in a fan-out. | [`crates/mapal-check/src/diag.rs:17`](../crates/mapal-check/src/diag.rs#L17) | a tag value, becomes a &'static str code | [Checker](#c-check) |
+| <a id="o-Diagnostics.diagnostic-check-findings"></a>**Diagnostic (check findings)** | The same Diagnostic type as syntax, always severity Error with no fix. | [`crates/mapal-check/src/diag.rs:51`](../crates/mapal-check/src/diag.rs#L51) | compiler heap: Vec<Diagnostic>, in the order exclusivity findings then effect findings | [Checker](#c-check) |
 | <a id="o-Diagnostics.scope"></a>**Scope** | The set of names bound so far while walking the tree, used to tell a local value from a callee. | [`crates/mapal-check/src/effects.rs:77`](../crates/mapal-check/src/effects.rs#L77) | compiler heap: stack of name sets, temporary during the walk | [Checker](#c-check) |
-| <a id="o-Diagnostics.exit-code-res-u8"></a>**Exit code (Res<u8>)** | 0 ok, 1 failure, 2 usage, 3 toolchain missing; from the program: 101 trap, 102 driver failure, 103 read failure. | [`crates/mapal-cli/src/main.rs:55`](../crates/mapal-cli/src/main.rs#L55) | the process exit status | [Command line](#c-cli) |
+| <a id="o-Diagnostics.exit-code-res-u8"></a>**Exit code (Res<u8>)** | 0 ok, 1 failure, 2 usage, 3 toolchain missing; from the program: 101 trap, 102 driver failure, 103 read failure. | [`crates/mapal-cli/src/main.rs:56`](../crates/mapal-cli/src/main.rs#L56) | the process exit status | [Command line](#c-cli) |
 | <a id="o-Diagnostics.lcode"></a>**LCode** | The catalogue of lowering error kinds, each with a stable L-code. | [`crates/mapal-lower/src/diag.rs:15`](../crates/mapal-lower/src/diag.rs#L15) | compiler heap, Copy tag | [Lowering](#c-lower) |
 | <a id="o-Diagnostics.severity"></a>**Severity** | Error or warning. | [`crates/mapal-syntax/src/diag.rs:17`](../crates/mapal-syntax/src/diag.rs#L17) | one tag |  |
 | <a id="o-Diagnostics.diagcode"></a>**DiagCode** | A stable code string: L#### lexer, P#### parser, T#### check. | [`crates/mapal-syntax/src/diag.rs:13`](../crates/mapal-syntax/src/diag.rs#L13) | a &'static str constant |  |
@@ -544,15 +545,15 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **diag** | `(TCode, SourceLoc, message)` → `Diagnostic` | A code, a span and a message become a Diagnostic. | [`crates/mapal-check/src/diag.rs:33`](../crates/mapal-check/src/diag.rs#L33) |
-| **TCode::code** | `TCode` → `DiagCode string` | A check error kind to its stable code string. | [`crates/mapal-check/src/diag.rs:22`](../crates/mapal-check/src/diag.rs#L22) |
+| **diag** | `(TCode, SourceLoc, message)` → `Diagnostic` | A code, a span and a message become a Diagnostic. | [`crates/mapal-check/src/diag.rs:51`](../crates/mapal-check/src/diag.rs#L51) |
+| **TCode::code** | `TCode` → `DiagCode string` | A check error kind to its stable code string. | [`crates/mapal-check/src/diag.rs:24`](../crates/mapal-check/src/diag.rs#L24) |
 | **to_syntax** | `mapal_ir SourceLoc` → `SourceLoc` | A source location of the flow graph converts to the syntax span type. | [`crates/mapal-check/src/exclusivity.rs:18`](../crates/mapal-check/src/exclusivity.rs#L18) |
-| **report** | `Diagnostic list` → `stderr lines` | Print 'file:line:col error[code] (stage) message'. | [`crates/mapal-cli/src/main.rs:215`](../crates/mapal-cli/src/main.rs#L215) |
-| **diag** | `LCode x SourceLoc x message` → `Diagnostic` | Builds a diagnostic. | [`crates/mapal-lower/src/diag.rs:211`](../crates/mapal-lower/src/diag.rs#L211) |
-| **LCode::code** | `LCode` → `&str` | The code string such as L1201. | [`crates/mapal-lower/src/diag.rs:113`](../crates/mapal-lower/src/diag.rs#L113) |
-| **ir_err** | `IrError x SourceLoc` → `Diagnostic` | Translates a builder refusal or seal failure into a source-located error. | [`crates/mapal-lower/src/emit.rs:149`](../crates/mapal-lower/src/emit.rs#L149) |
+| **report** | `Diagnostic list` → `stderr lines` | Print 'file:line:col error[code] (stage) message'. | [`crates/mapal-cli/src/main.rs:216`](../crates/mapal-cli/src/main.rs#L216) |
+| **diag** | `LCode x SourceLoc x message` → `Diagnostic` | Builds a diagnostic. | [`crates/mapal-lower/src/diag.rs:223`](../crates/mapal-lower/src/diag.rs#L223) |
+| **LCode::code** | `LCode` → `&str` | The code string such as L1201. | [`crates/mapal-lower/src/diag.rs:120`](../crates/mapal-lower/src/diag.rs#L120) |
+| **ir_err** | `IrError x SourceLoc` → `Diagnostic` | Translates a builder refusal or seal failure into a source-located error. | [`crates/mapal-lower/src/emit.rs:175`](../crates/mapal-lower/src/emit.rs#L175) |
 | **Diagnostic::error / with_fix** | `(code, SourceLoc, message)` → `Diagnostic` | Build an error at a span, optionally attach a fix. | [`crates/mapal-syntax/src/diag.rs:43`](../crates/mapal-syntax/src/diag.rs#L43) |
-| **Parser::diag / diag_fix** | `(code, SourceLoc, message)` → `Diagnostic` | The parser records an error, with a cooldown so one mistake does not cascade into many. | [`crates/mapal-syntax/src/parser.rs:249`](../crates/mapal-syntax/src/parser.rs#L249) |
+| **Parser::diag / diag_fix** | `(code, SourceLoc, message)` → `Diagnostic` | The parser records an error, with a cooldown so one mistake does not cascade into many. | [`crates/mapal-syntax/src/parser.rs:262`](../crates/mapal-syntax/src/parser.rs#L262) |
 
 </details>
 
@@ -574,11 +575,11 @@ flowchart LR
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
 | **Hand-written recursive-descent parser with depth limit** | algorithm | One function per grammar rule, a cursor over the token array, and a recursion cap that turns runaway nesting into an error. | [`crates/mapal-syntax/src/parser.rs:62`](../crates/mapal-syntax/src/parser.rs#L62) | [parse](#t-syn-parse) |
-| **Error recovery with cooldown** | design pattern | After an error the parser skips to a safe point and mutes follow-up errors for a short while. | [`crates/mapal-syntax/src/parser.rs:241`](../crates/mapal-syntax/src/parser.rs#L241) | [parse](#t-syn-parse) |
+| **Error recovery with cooldown** | design pattern | After an error the parser skips to a safe point and mutes follow-up errors for a short while. | [`crates/mapal-syntax/src/parser.rs:254`](../crates/mapal-syntax/src/parser.rs#L254) | [parse](#t-syn-parse) |
 | **Context-sensitive guard-arrow scan** | algorithm | A guard arrow like -42-> is one lexeme only when adjacent and at statement start; otherwise it is minus, number, arrow. | [`crates/mapal-syntax/src/lexer.rs:30`](../crates/mapal-syntax/src/lexer.rs#L30) | [lex](#t-syn-lex) |
 | **Spans instead of copied text** | design pattern | Tokens and names hold only offsets, and text is cut from the one source string when needed. | [`crates/mapal-syntax/src/token.rs:11`](../crates/mapal-syntax/src/token.rs#L11) | [lex](#t-syn-lex), [parse](#t-syn-parse), [format_source](#t-syn-format) |
 | **Line-start index with binary search** | data structure | Line starts are stored once, and an offset is found by search. | [`crates/mapal-syntax/src/loc.rs:59`](../crates/mapal-syntax/src/loc.rs#L59) | [lex](#t-syn-lex) |
-| **Token-stream pretty printer** | algorithm | The formatter walks tokens, tracks a stack of brace frames and decides spacing and line breaks from neighbouring token kinds. | [`crates/mapal-syntax/src/format.rs:52`](../crates/mapal-syntax/src/format.rs#L52) | [format_source](#t-syn-format) |
+| **Token-stream pretty printer** | algorithm | The formatter walks tokens, tracks a stack of brace frames and decides spacing and line breaks from neighbouring token kinds. | [`crates/mapal-syntax/src/format.rs:58`](../crates/mapal-syntax/src/format.rs#L58) | [format_source](#t-syn-format) |
 | **Renderer-free diagnostics** | design pattern | Diagnostics are plain data with no Display; only the CLI and the language server turn them into text or editor messages. | [`crates/mapal-syntax/src/diag.rs:32`](../crates/mapal-syntax/src/diag.rs#L32) | [lex](#t-syn-lex), [parse](#t-syn-parse) |
 
 </details>
@@ -589,7 +590,7 @@ flowchart LR
 
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
-| [Formatting keeps the tree](#g-syn-nat-format) | Parsing the formatted text gives the same tree as parsing the original (apart from positions), and formatting twice changes nothing. | [`crates/mapal-syntax/tests/format.rs:171`](../crates/mapal-syntax/tests/format.rs#L171) |
+| [Formatting keeps the tree](#g-syn-nat-format) | Parsing the formatted text gives the same tree as parsing the original (apart from positions), and formatting twice changes nothing. | [`crates/mapal-syntax/tests/format.rs:294`](../crates/mapal-syntax/tests/format.rs#L294) |
 | [Lexing and parsing never fail](#g-syn-nat-total) | For every input string, even invalid, lexing and parsing return a result and never panic; bad input shows up only as diagnostics. | [`crates/mapal-syntax/tests/proptest_lexer.rs:40`](../crates/mapal-syntax/tests/proptest_lexer.rs#L40)<br>[`crates/mapal-syntax/tests/proptest_parser.rs:310`](../crates/mapal-syntax/tests/proptest_parser.rs#L310)<br>[`crates/mapal-syntax/tests/proptest_parser.rs:404`](../crates/mapal-syntax/tests/proptest_parser.rs#L404) |
 
 <a id="c-lower"></a>
@@ -646,7 +647,7 @@ flowchart LR
 **Guarantees: **[The lowered graph means what the program means](#g-nt-ir-agrees)
 
 <details>
-<summary>Files (11)</summary>
+<summary>Files (15)</summary>
 
 [`crates/mapal-lower/src/lib.rs:1`](../crates/mapal-lower/src/lib.rs#L1)  
 [`crates/mapal-lower/src/globals.rs:1`](../crates/mapal-lower/src/globals.rs#L1)  
@@ -658,7 +659,11 @@ flowchart LR
 [`crates/mapal-lower/src/emit.rs:1`](../crates/mapal-lower/src/emit.rs#L1)  
 [`crates/mapal-lower/src/scope.rs:1`](../crates/mapal-lower/src/scope.rs#L1)  
 [`crates/mapal-lower/src/convert.rs:1`](../crates/mapal-lower/src/convert.rs#L1)  
-[`crates/mapal-lower/src/diag.rs:1`](../crates/mapal-lower/src/diag.rs#L1)
+[`crates/mapal-lower/src/diag.rs:1`](../crates/mapal-lower/src/diag.rs#L1)  
+[`crates/mapal-lower/src/normal.rs:1`](../crates/mapal-lower/src/normal.rs#L1)  
+[`crates/mapal-lower/src/one_line.rs:1`](../crates/mapal-lower/src/one_line.rs#L1)  
+[`crates/mapal-lower/src/emit/effect_guards.rs:1`](../crates/mapal-lower/src/emit/effect_guards.rs#L1)  
+[`crates/mapal-lower/src/emit/loop_exits.rs:1`](../crates/mapal-lower/src/emit/loop_exits.rs#L1)
 
 </details>
 
@@ -704,8 +709,8 @@ flowchart LR
 | Object | What it is | Defined at | Lives in |
 |---|---|---|---|
 | <a id="o-Names.effects"></a>**Effects** | Which functions are (transitively) effectful, i.e. print, clock or read something. | [`crates/mapal-lower/src/effects.rs:19`](../crates/mapal-lower/src/effects.rs#L19) | compiler heap: BTreeMap<String,bool> |
-| <a id="o-Names.binding"></a>**Binding** | What a surface name stands for during emission: its graph object, type, mutability and declaration order. | [`crates/mapal-lower/src/emit.rs:72`](../crates/mapal-lower/src/emit.rs#L72) | compiler heap, payload of ScopeStack<Binding> |
-| <a id="o-Names.calllog"></a>**CallLog** | What emission saw at generic calls: bindings per site, instances called and requested, and widen checks to prove. | [`crates/mapal-lower/src/emit.rs:61`](../crates/mapal-lower/src/emit.rs#L61) | compiler heap in a RefCell shared by rounds |
+| <a id="o-Names.binding"></a>**Binding** | What a surface name stands for during emission: its graph object, type, mutability and declaration order. | [`crates/mapal-lower/src/emit.rs:74`](../crates/mapal-lower/src/emit.rs#L74) | compiler heap, payload of ScopeStack<Binding> |
+| <a id="o-Names.calllog"></a>**CallLog** | What emission saw at generic calls: bindings per site, instances called and requested, and widen checks to prove. | [`crates/mapal-lower/src/emit.rs:63`](../crates/mapal-lower/src/emit.rs#L63) | compiler heap in a RefCell shared by rounds |
 | <a id="o-Names.globals-topitem"></a>**Globals / TopItem** | The program's top-level values, who reads whom, which are computed before running. | [`crates/mapal-lower/src/globals.rs:71`](../crates/mapal-lower/src/globals.rs#L71) | compiler heap, built in lower() |
 | <a id="o-Names.scopestack-t"></a>**ScopeStack<T>** | A stack of lexical scopes mapping a name to what it stands for; supports poisoning (a name unreadable after a loop) and loop-exit bindings. | [`crates/mapal-lower/src/scope.rs:36`](../crates/mapal-lower/src/scope.rs#L36) | compiler heap: Vec of BTreeMaps; one per function being typed or emitted |
 | <a id="o-Names.instance-sitekey-generics"></a>**Instance / SiteKey / Generics** | One instance of a generic function at concrete sizes/formats, the call site that asked for it, and the table of generic declarations. | [`crates/mapal-lower/src/sizes.rs:68`](../crates/mapal-lower/src/sizes.rs#L68) | compiler heap, rebuilt each monomorphization round |
@@ -719,7 +724,7 @@ flowchart LR
 |---|---|---|---|
 | **is_effectful** | `fn name` → `bool` | Whether a call to this function carries the IO token. | [`crates/mapal-lower/src/effects.rs:26`](../crates/mapal-lower/src/effects.rs#L26) |
 | **Globals::used_by** | `FnDecl` → `top-level items` | Which top-level values a function reads. | [`crates/mapal-lower/src/globals.rs:95`](../crates/mapal-lower/src/globals.rs#L95) |
-| **ScopeStack::poison** | `name` → `unreadable name` | Marks a name unreadable (reading it later is an error). | [`crates/mapal-lower/src/scope.rs:135`](../crates/mapal-lower/src/scope.rs#L135) |
+| **ScopeStack::poison** | `name` → `unreadable name` | Marks a name unreadable (reading it later is an error). | [`crates/mapal-lower/src/scope.rs:145`](../crates/mapal-lower/src/scope.rs#L145) |
 | **ScopeStack::resolve** | `name` → `Binding` | Finds what a name stands for, innermost scope first. | [`crates/mapal-lower/src/scope.rs:104`](../crates/mapal-lower/src/scope.rs#L104) |
 
 </details>
@@ -729,17 +734,17 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-lower-functor"></a>**lower: Syntax -> Flow** | [Syntax](#cat-Syntax)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | functor | The whole component as one partial map: each parse-tree form goes to its graph realization, or to a diagnostic where the form is outside the core language. Entry point; handles programs with top-level values by first computing them.<br>**made of: **[collect top-level values](#t-globals-collect), [compute top-level values before the program runs](#t-globals-eval), [lower with globals](#t-lower-with) | [`crates/mapal-lower/src/lib.rs:52`](../crates/mapal-lower/src/lib.rs#L52) |  |
+| <a id="t-lower-functor"></a>**lower: Syntax -> Flow** | [Syntax](#cat-Syntax)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | functor | The whole component as one partial map: each parse-tree form goes to its graph realization, or to a diagnostic where the form is outside the core language. Entry point; handles programs with top-level values by first computing them.<br>**made of: **[collect top-level values](#t-globals-collect), [compute top-level values before the program runs](#t-globals-eval), [lower with globals](#t-lower-with) | [`crates/mapal-lower/src/lib.rs:61`](../crates/mapal-lower/src/lib.rs#L61) |  |
 | <a id="t-globals-collect"></a>**collect top-level values** | [Syntax](#cat-Syntax)<br>→ [Names](#cat-Names)<br>[Diagnostics](#cat-Diagnostics) | process | Finds top-level bindings, who reads whom, and rejects effects or cycles among them. | [`crates/mapal-lower/src/globals.rs:340`](../crates/mapal-lower/src/globals.rs#L340) | compiler heap; pure |
-| <a id="t-globals-eval"></a>**compute top-level values before the program runs** | [Names](#cat-Names)<br>→ [Names](#cat-Names)<br>[Types](#cat-Types) | process | Lowers a small synthetic program and runs its top-level scalars on the interpreter, so they become literals/sizes. | [`crates/mapal-lower/src/lib.rs:117`](../crates/mapal-lower/src/lib.rs#L117) | compiler heap; uses the interpreter and a work budget |
-| <a id="t-lower-with"></a>**lower with globals** | [Syntax](#cat-Syntax)<br>[Names](#cat-Names)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | process | The staged pipeline: structural checks, types, effects, signatures, then monomorphization rounds of typing + emission + seal.<br>**made of: **[effect analysis](#t-effects-analyze), [build the type table](#t-types-build), [build function signatures](#t-fn-sigs), [typing and size inference](#t-type-round), [declare, emit and seal](#t-emit-program), [prove widen exactness](#t-widen-check) | [`crates/mapal-lower/src/lib.rs:378`](../crates/mapal-lower/src/lib.rs#L378) |  |
+| <a id="t-globals-eval"></a>**compute top-level values before the program runs** | [Names](#cat-Names)<br>→ [Names](#cat-Names)<br>[Types](#cat-Types) | process | Lowers a small synthetic program and runs its top-level scalars on the interpreter, so they become literals/sizes. | [`crates/mapal-lower/src/lib.rs:126`](../crates/mapal-lower/src/lib.rs#L126) | compiler heap; uses the interpreter and a work budget |
+| <a id="t-lower-with"></a>**lower with globals** | [Syntax](#cat-Syntax)<br>[Names](#cat-Names)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | process | The staged pipeline: structural checks, types, effects, signatures, then monomorphization rounds of typing + emission + seal.<br>**made of: **[effect analysis](#t-effects-analyze), [build the type table](#t-types-build), [build function signatures](#t-fn-sigs), [typing and size inference](#t-type-round), [declare, emit and seal](#t-emit-program), [prove widen exactness](#t-widen-check) | [`crates/mapal-lower/src/lib.rs:387`](../crates/mapal-lower/src/lib.rs#L387) |  |
 | <a id="t-effects-analyze"></a>**effect analysis** | [Syntax](#cat-Syntax)<br>→ [Names](#cat-Names)<br>[Diagnostics](#cat-Diagnostics) | process | Walks the call graph to mark effectful functions and reports recursion. | [`crates/mapal-lower/src/effects.rs:35`](../crates/mapal-lower/src/effects.rs#L35) | compiler heap; pure |
 | <a id="t-types-build"></a>**build the type table** | [Syntax](#cat-Syntax)<br>→ [Types](#cat-Types)<br>[Diagnostics](#cat-Diagnostics) | functor | Resolves every declared type, rejecting cycles, bad sizes and duplicates. | [`crates/mapal-lower/src/tys.rs:87`](../crates/mapal-lower/src/tys.rs#L87) | compiler heap; pure |
 | <a id="t-fn-sigs"></a>**build function signatures** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Types](#cat-Types) | functor | Gives every function its declared signature, flagged effectful or generic. | [`crates/mapal-lower/src/typing/sigs.rs:53`](../crates/mapal-lower/src/typing/sigs.rs#L53) | compiler heap; pure |
-| <a id="t-type-round"></a>**typing and size inference** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Types](#cat-Types)<br>[Names](#cat-Names)<br>[Diagnostics](#cat-Diagnostics) | process | Per function (or generic instance): types literals by unification, infers sizes and formats of generic calls, computes captures, and records which instances are needed.<br>**made of: **[type one function](#t-analyze-fn), [infer generic sizes and formats](#t-infer-sizes) | [`crates/mapal-lower/src/lib.rs:599`](../crates/mapal-lower/src/lib.rs#L599) | compiler heap; pure per round |
+| <a id="t-type-round"></a>**typing and size inference** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Types](#cat-Types)<br>[Names](#cat-Names)<br>[Diagnostics](#cat-Diagnostics) | process | Per function (or generic instance): types literals by unification, infers sizes and formats of generic calls, computes captures, and records which instances are needed.<br>**made of: **[type one function](#t-analyze-fn), [infer generic sizes and formats](#t-infer-sizes) | [`crates/mapal-lower/src/lib.rs:624`](../crates/mapal-lower/src/lib.rs#L624) | compiler heap; pure per round |
 | <a id="t-analyze-fn"></a>**type one function** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>→ [Types](#cat-Types) | process | Walks a function, unifies literal widths, types map/fold blocks and computes their captures. | [`crates/mapal-lower/src/typing.rs:229`](../crates/mapal-lower/src/typing.rs#L229) | compiler heap; WTy variables and union-find per function |
 | <a id="t-infer-sizes"></a>**infer generic sizes and formats** | [Types](#cat-Types)<br>→ [Names](#cat-Names) | process | Solves the size equations of a generic call to choose its instance. | [`crates/mapal-lower/src/sizes/infer.rs:229`](../crates/mapal-lower/src/sizes/infer.rs#L229) | compiler heap |
-| <a id="t-emit-program"></a>**declare, emit and seal** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | process | Declares each function and body, emits statements and chains through the IR builder, then seals the graph.<br>**made of: **[emit one function](#t-emit-fn) | [`crates/mapal-lower/src/emit.rs:216`](../crates/mapal-lower/src/emit.rs#L216) | compiler heap; builder arena |
+| <a id="t-emit-program"></a>**declare, emit and seal** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Flow](#cat-Flow)<br>[Diagnostics](#cat-Diagnostics) | process | Declares each function and body, emits statements and chains through the IR builder, then seals the graph.<br>**made of: **[emit one function](#t-emit-fn) | [`crates/mapal-lower/src/emit.rs:242`](../crates/mapal-lower/src/emit.rs#L242) | compiler heap; builder arena |
 | <a id="t-emit-fn"></a>**emit one function** | [Syntax](#cat-Syntax)<br>[Types](#cat-Types)<br>[Names](#cat-Names)<br>→ [Flow](#cat-Flow) | process | Binds parameters, threads the IO token for effectful functions, emits the body and return, fail-fast on the first error. | [`crates/mapal-lower/src/emit/decl.rs:260`](../crates/mapal-lower/src/emit/decl.rs#L260) | compiler heap; FnBuilder |
 | <a id="t-widen-check"></a>**prove widen exactness** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics) | process | After sealing, uses the facts to check that each int-to-f32 widen stays within the exact range. | [`crates/mapal-lower/src/convert.rs:35`](../crates/mapal-lower/src/convert.rs#L35) | compiler heap; reads facts stored on the sealed graph |
 
@@ -750,8 +755,8 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Staged pipeline with fail-fast emission** | design pattern | Checks run in stages and are collected; once emission starts the first error stops that function. | [`crates/mapal-lower/src/lib.rs:378`](../crates/mapal-lower/src/lib.rs#L378) | [lower with globals](#t-lower-with), [declare, emit and seal](#t-emit-program) |
-| **Fixed-point rounds (monomorphization)** | algorithm | Repeat typing and emission up to 32 rounds until every called generic instance was declared. | [`crates/mapal-lower/src/lib.rs:40`](../crates/mapal-lower/src/lib.rs#L40) | [lower with globals](#t-lower-with), [typing and size inference](#t-type-round) |
+| **Staged pipeline with fail-fast emission** | design pattern | Checks run in stages and are collected; once emission starts the first error stops that function. | [`crates/mapal-lower/src/lib.rs:387`](../crates/mapal-lower/src/lib.rs#L387) | [lower with globals](#t-lower-with), [declare, emit and seal](#t-emit-program) |
+| **Fixed-point rounds (monomorphization)** | algorithm | Repeat typing and emission up to 32 rounds until every called generic instance was declared. | [`crates/mapal-lower/src/lib.rs:49`](../crates/mapal-lower/src/lib.rs#L49) | [lower with globals](#t-lower-with), [typing and size inference](#t-type-round) |
 | **Union-find over literal types** | algorithm | Integer/float literals of unknown width are variables merged into groups, then pinned to a type. | [`crates/mapal-lower/src/typing/walk_core.rs:376`](../crates/mapal-lower/src/typing/walk_core.rs#L376) | [type one function](#t-analyze-fn) |
 | **Size equation solving (inversion, monotone search, divisor enumeration)** | algorithm | Solves expressions like n*2 = 8 for n by inverting or searching. | [`crates/mapal-lower/src/sizes/infer.rs:477`](../crates/mapal-lower/src/sizes/infer.rs#L477) | [infer generic sizes and formats](#t-infer-sizes) |
 | **Cycle detection by iterative DFS** | algorithm | Finds recursive types and recursive calls with an explicit stack frame. | [`crates/mapal-lower/src/tys.rs:222`](../crates/mapal-lower/src/tys.rs#L222) | [build the type table](#t-types-build), [effect analysis](#t-effects-analyze) |
@@ -814,12 +819,13 @@ flowchart LR
 **Guarantees: **[Accepted means the interpreter's assumptions hold](#g-chk-nat-accept)
 
 <details>
-<summary>Files (4)</summary>
+<summary>Files (5)</summary>
 
 [`crates/mapal-check/src/lib.rs:1`](../crates/mapal-check/src/lib.rs#L1)  
 [`crates/mapal-check/src/exclusivity.rs:1`](../crates/mapal-check/src/exclusivity.rs#L1)  
 [`crates/mapal-check/src/effects.rs:1`](../crates/mapal-check/src/effects.rs#L1)  
-[`crates/mapal-check/src/diag.rs:1`](../crates/mapal-check/src/diag.rs#L1)
+[`crates/mapal-check/src/diag.rs:1`](../crates/mapal-check/src/diag.rs#L1)  
+[`crates/mapal-check/src/unused_arm.rs:1`](../crates/mapal-check/src/unused_arm.rs#L1)
 
 </details>
 
@@ -828,7 +834,7 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-chk-check"></a>**check** | [Flow](#cat-Flow)<br>[Syntax](#cat-Syntax)<br>[Text](#cat-Text)<br>→ [Diagnostics](#cat-Diagnostics) | process | Takes the sealed flow graph, the parse tree and the source, runs both passes, and returns a list of errors; an empty list means accept. No HashMap is used, so the same input always gives the same list. | [`crates/mapal-check/src/lib.rs:41`](../crates/mapal-check/src/lib.rs#L41) | compiler heap; the result is a Vec<Diagnostic> |
+| <a id="t-chk-check"></a>**check** | [Flow](#cat-Flow)<br>[Syntax](#cat-Syntax)<br>[Text](#cat-Text)<br>→ [Diagnostics](#cat-Diagnostics) | process | Takes the sealed flow graph, the parse tree and the source, runs both passes, and returns a list of errors; an empty list means accept. No HashMap is used, so the same input always gives the same list. | [`crates/mapal-check/src/lib.rs:45`](../crates/mapal-check/src/lib.rs#L45) | compiler heap; the result is a Vec<Diagnostic> |
 | <a id="t-chk-excl"></a>**return exclusivity pass** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics) | process | For every function in the flow graph, counts the writers feeding its return value; each beyond the first becomes T0101 at the writing operation's location. | [`crates/mapal-check/src/exclusivity.rs:26`](../crates/mapal-check/src/exclusivity.rs#L26) | reads the sealed CategoryIr on the compiler heap |
 | <a id="t-chk-effects"></a>**effect legality pass** | [Syntax](#cat-Syntax)<br>[Flow](#cat-Flow)<br>[Text](#cat-Text)<br>→ [Diagnostics](#cat-Diagnostics) | process | Walks the parse tree; inside a parallel fan-out branch, any print, clock read or file read becomes T0201. A nested sequential block stays inside the illegal zone.<br>**made of: **[return exclusivity pass](#t-chk-excl) | [`crates/mapal-check/src/effects.rs:34`](../crates/mapal-check/src/effects.rs#L34) | compiler heap: a Walk with a Scope stack |
 
@@ -842,7 +848,7 @@ flowchart LR
 | **Tree walk keyed by node kind with sticky context** | design pattern | A fan-out opens the illegal context, and a sequential block inside it inherits it. | [`crates/mapal-check/src/effects.rs:104`](../crates/mapal-check/src/effects.rs#L104) | [effect legality pass](#t-chk-effects) |
 | **Lexical scope stack** | data structure | Push on entering a block, pop on leaving, to know whether a name is a local binding. | [`crates/mapal-check/src/effects.rs:77`](../crates/mapal-check/src/effects.rs#L77) | [effect legality pass](#t-chk-effects) |
 | **In-edge count on the graph** | algorithm | Counts non-pair edges into the return object to find a second writer. | [`crates/mapal-check/src/exclusivity.rs:26`](../crates/mapal-check/src/exclusivity.rs#L26) | [return exclusivity pass](#t-chk-excl) |
-| **Deterministic ordering** | design pattern | No hash maps; findings come in a fixed order so two runs agree exactly. | [`crates/mapal-check/src/lib.rs:41`](../crates/mapal-check/src/lib.rs#L41) | [check](#t-chk-check) |
+| **Deterministic ordering** | design pattern | No hash maps; findings come in a fixed order so two runs agree exactly. | [`crates/mapal-check/src/lib.rs:45`](../crates/mapal-check/src/lib.rs#L45) | [check](#t-chk-check) |
 
 </details>
 
@@ -913,7 +919,7 @@ flowchart LR
 **Guarantees: **[A sealed graph is always valid](#g-ir.nat.sealed-valid), [Pictures are stable](#g-ir.nat.golden), [Graph algorithms agree with loop structure](#g-ir.nat.algos)
 
 <details>
-<summary>Files (20)</summary>
+<summary>Files (21)</summary>
 
 [`crates/mapal-ir/src/graph.rs:1`](../crates/mapal-ir/src/graph.rs#L1)  
 [`crates/mapal-ir/src/ty.rs:1`](../crates/mapal-ir/src/ty.rs#L1)  
@@ -934,7 +940,8 @@ flowchart LR
 [`crates/mapal-ir/src/mermaid_flow.rs:1`](../crates/mapal-ir/src/mermaid_flow.rs#L1)  
 [`crates/mapal-ir/src/mermaid_cat.rs:1`](../crates/mapal-ir/src/mermaid_cat.rs#L1)  
 [`crates/mapal-ir/src/mermaid_string.rs:1`](../crates/mapal-ir/src/mermaid_string.rs#L1)  
-[`crates/mapal-ir/src/mermaid_diagram.rs:1`](../crates/mapal-ir/src/mermaid_diagram.rs#L1)
+[`crates/mapal-ir/src/mermaid_diagram.rs:1`](../crates/mapal-ir/src/mermaid_diagram.rs#L1)  
+[`crates/mapal-ir/src/stamp.rs:1`](../crates/mapal-ir/src/stamp.rs#L1)
 
 </details>
 
@@ -1095,8 +1102,8 @@ flowchart LR
 | Product, coproduct, loop | What it is | Where it lives |
 |---|---|---|
 | **Products** | Several values held together are one object, a product. Pair builds it, Proj takes a part out, and every binary operation reads a pair. | [`crates/mapal-ir/src/graph.rs:63`](../crates/mapal-ir/src/graph.rs#L63)<br>[`crates/mapal-ir/src/graph.rs:68`](../crates/mapal-ir/src/graph.rs#L68)<br>[`crates/mapal-ir/src/ty.rs:23`](../crates/mapal-ir/src/ty.rs#L23) |
-| **Coproducts (guards)** | A choice between two branches is a coproduct: Phi picks one value by a condition, and the facts record which work belongs to which arm. | [`crates/mapal-ir/src/graph.rs:91`](../crates/mapal-ir/src/graph.rs#L91)<br>[`crates/mapal-ir/src/algo.rs:271`](../crates/mapal-ir/src/algo.rs#L271) |
-| **Loops (traced feedback)** | A loop is a cycle in the graph: LoopEnter feeds the start value into the loop state, LoopBack feeds the next state back, and LoopExit leaves. There is no loop node. | [`crates/mapal-ir/src/graph.rs:158`](../crates/mapal-ir/src/graph.rs#L158)<br>[`crates/mapal-ir/src/graph.rs:160`](../crates/mapal-ir/src/graph.rs#L160)<br>[`crates/mapal-ir/src/graph.rs:162`](../crates/mapal-ir/src/graph.rs#L162)<br>[`crates/mapal-ir/src/graph.rs:38`](../crates/mapal-ir/src/graph.rs#L38)<br>[`crates/mapal-ir/src/algo.rs:80`](../crates/mapal-ir/src/algo.rs#L80) |
+| **Coproducts (guards)** | A choice between two branches is a coproduct: Phi picks one value by a condition, and the facts record which work belongs to which arm. | [`crates/mapal-ir/src/graph.rs:91`](../crates/mapal-ir/src/graph.rs#L91)<br>[`crates/mapal-ir/src/algo.rs:358`](../crates/mapal-ir/src/algo.rs#L358) |
+| **Loops (traced feedback)** | A loop is a cycle in the graph: LoopEnter feeds the start value into the loop state, LoopBack feeds the next state back, and LoopExit leaves. There is no loop node. | [`crates/mapal-ir/src/graph.rs:158`](../crates/mapal-ir/src/graph.rs#L158)<br>[`crates/mapal-ir/src/graph.rs:160`](../crates/mapal-ir/src/graph.rs#L160)<br>[`crates/mapal-ir/src/graph.rs:162`](../crates/mapal-ir/src/graph.rs#L162)<br>[`crates/mapal-ir/src/graph.rs:38`](../crates/mapal-ir/src/graph.rs#L38)<br>[`crates/mapal-ir/src/algo.rs:96`](../crates/mapal-ir/src/algo.rs#L96) |
 
 <details>
 <summary>Operations, the morphisms of Flow (37)</summary>
@@ -1203,8 +1210,8 @@ flowchart LR
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
-| <a id="o-Flow.dest"></a>**Dest** | Where the next operation writes: a fresh object, the return slot, or an existing one. | [`crates/mapal-ir/src/builder.rs:37`](../crates/mapal-ir/src/builder.rs#L37) | compiler heap, argument only | [Lowering](#c-lower) |
-| <a id="o-Flow.fnbuilder"></a>**FnBuilder** | The open builder of one function; emission adds objects and operations through it. | [`crates/mapal-ir/src/builder.rs:438`](../crates/mapal-ir/src/builder.rs#L438) | compiler heap, short-lived per function | [Lowering](#c-lower) |
+| <a id="o-Flow.dest"></a>**Dest** | Where the next operation writes: a fresh object, the return slot, or an existing one. | [`crates/mapal-ir/src/builder.rs:38`](../crates/mapal-ir/src/builder.rs#L38) | compiler heap, argument only | [Lowering](#c-lower) |
+| <a id="o-Flow.fnbuilder"></a>**FnBuilder** | The open builder of one function; emission adds objects and operations through it. | [`crates/mapal-ir/src/builder.rs:481`](../crates/mapal-ir/src/builder.rs#L481) | compiler heap, short-lived per function | [Lowering](#c-lower) |
 | <a id="o-Flow.funckind"></a>**FuncKind** | Named, MapBody or FoldBody. | [`crates/mapal-ir/src/graph.rs:264`](../crates/mapal-ir/src/graph.rs#L264) | field of FuncDef |  |
 | <a id="o-Flow.objectkind"></a>**ObjectKind** | Role of a value: Parameter, Temporary, Constant, Return or LoopMerge. | [`crates/mapal-ir/src/graph.rs:28`](../crates/mapal-ir/src/graph.rs#L28) | field of Object |  |
 | <a id="o-Flow.operation"></a>**Operation** | The kind of one graph edge: Map, Fold, Pair, Proj, Phi, Widen, Narrow, ... | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) | compiler heap, tag on each morphism | [Facts](#c-facts), [Lowering](#c-lower) |
@@ -1221,7 +1228,7 @@ flowchart LR
 | <a id="o-Flow.rewriteresult-rewritereport"></a>**RewriteResult / RewriteReport** | The new graph with rounds taken, how often each pass applied, and whether the graph was skipped as non-canonical. | [`crates/mapal-rewrite/src/driver.rs:50`](../crates/mapal-rewrite/src/driver.rs#L50) | compiler heap | [Rewrites](#c-rewrite) |
 | <a id="o-Flow.naturalitylaw"></a>**NaturalityLaw** | A catalogue of Zip/Enumerate naturality equalities, recorded as data with no pass yet. | [`crates/mapal-rewrite/src/naturality.rs:10`](../crates/mapal-rewrite/src/naturality.rs#L10) | a const table in the compiler binary | [Rewrites](#c-rewrite) |
 | <a id="o-Flow.fusionspec-liftspec-liftkind"></a>**FusionSpec / LiftSpec / LiftKind** | What to fuse (two map bodies) and what to lift (a counted loop into a captured Fold or Map). | [`crates/mapal-rewrite/src/plan.rs:45`](../crates/mapal-rewrite/src/plan.rs#L45) | compiler heap: values inside RewritePlan | [Rewrites](#c-rewrite) |
-| <a id="o-Flow.rewriteplan"></a>**RewritePlan** | The read-only product of an analysis, with channels alias, constify, drop, fuse, inline, lift, embed, drop_loops, unroll, keyed by the input graph's ids. | [`crates/mapal-rewrite/src/plan.rs:65`](../crates/mapal-rewrite/src/plan.rs#L65) | compiler heap: SecondaryMaps, dropped after replay | [Rewrites](#c-rewrite) |
+| <a id="o-Flow.rewriteplan"></a>**RewritePlan** | The read-only product of an analysis, with channels alias, constify, drop, fuse, inline, lift, embed, drop_loops, unroll, keyed by the input graph's ids. | [`crates/mapal-rewrite/src/plan.rs:71`](../crates/mapal-rewrite/src/plan.rs#L71) | compiler heap: SecondaryMaps, dropped after replay | [Rewrites](#c-rewrite) |
 | <a id="o-Flow.staticreport"></a>**StaticReport** | What compile-time evaluation replaced. | [`crates/mapal-rewrite/src/statics.rs:19`](../crates/mapal-rewrite/src/statics.rs#L19) | compiler heap | [Rewrites](#c-rewrite) |
 
 </details>
@@ -1231,7 +1238,7 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **to_mermaid / _flow / _category / _string (+ condensed)** | `CategoryIr` → `Mermaid text` | The dump-ir --mermaid views. | [`crates/mapal-cli/src/main.rs:651`](../crates/mapal-cli/src/main.rs#L651) |
+| **to_mermaid / _flow / _category / _string (+ condensed)** | `CategoryIr` → `Mermaid text` | The dump-ir --mermaid views. | [`crates/mapal-cli/src/main.rs:670`](../crates/mapal-cli/src/main.rs#L670) |
 | **Pair{slot,arity}** | `Object (component)` → `Object (product)` | Put one value into slot k of a tuple, struct or array object; products are built edge by edge. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
 | **Proj{index}** | `Object (product)` → `Object (component)` | Take component k out of a product. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
 | **Add/Sub/Mul/Div/Mod/Neg, Eq/Lt/.., And/Or/Not** | `Object (operand tuple)` → `Object (number or bool)` | Arithmetic, comparison and logic; binary ones read a 2-tuple product. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
@@ -1244,8 +1251,8 @@ flowchart LR
 | **Print / TimeMs / Read** | `Object (IoToken and payload)` → `Object (IoToken and result)` | Effects: output, clock, file read; ordered by threading a world token. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
 | **Widen / Narrow** | `Object (number)` → `Object (number)` | Convert between a narrow float format and f32, and back with rounding. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
 | **Math(MathFn) (Exp, Sqrt, Sin, Cos)** | `Object (float)` → `Object (float)` | A math builtin, realized later by a target-specific form. | [`crates/mapal-ir/src/graph.rs:60`](../crates/mapal-ir/src/graph.rs#L60) |
-| **CategoryIr::out_edges / in_edges** | `ObjectId` → `[MorphismId]` | Adjacency: which arrows leave and enter a value. | [`crates/mapal-ir/src/graph.rs:348`](../crates/mapal-ir/src/graph.rs#L348) |
-| **CategoryIr::owner** | `ObjectId` → `FuncId` | Which function a value belongs to. | [`crates/mapal-ir/src/graph.rs:359`](../crates/mapal-ir/src/graph.rs#L359) |
+| **CategoryIr::out_edges / in_edges** | `ObjectId` → `[MorphismId]` | Adjacency: which arrows leave and enter a value. | [`crates/mapal-ir/src/graph.rs:355`](../crates/mapal-ir/src/graph.rs#L355) |
+| **CategoryIr::owner** | `ObjectId` → `FuncId` | Which function a value belongs to. | [`crates/mapal-ir/src/graph.rs:366`](../crates/mapal-ir/src/graph.rs#L366) |
 | **out_edges / in_edges** | `ObjectId` → `Vec<MorphismId>` | From a value to the operations that read it, or the one that makes it. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) |
 | **owner** | `ObjectId` → `FuncId` | Which function a value belongs to. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) |
 | **Morphism source / target** | `MorphismId` → `ObjectId` | The two ends of an operation. | [`crates/mapal-ir/src/graph.rs:191`](../crates/mapal-ir/src/graph.rs#L191) |
@@ -1255,9 +1262,9 @@ flowchart LR
 | **Emitter::emit_loop** | `LoopStmt` → `LoopMerge / LoopBack / LoopExit` | Emits a loop with carried state, merge, back edge and exits. | [`crates/mapal-lower/src/emit/loops.rs:8`](../crates/mapal-lower/src/emit/loops.rs#L8) |
 | **Emitter::emit_map_fold** | `map/fold stage` → `Map or Fold morphism` | Emits a map or fold whose body is a separately built function with captures as leading inputs. | [`crates/mapal-lower/src/emit/collections.rs:9`](../crates/mapal-lower/src/emit/collections.rs#L9) |
 | **Emitter::emit_print / emit_time / emit_read** | `print/time/read call` → `token-threaded morphism` | Emits effects as operations that take and return the IO token. | [`crates/mapal-lower/src/emit/exprs.rs:458`](../crates/mapal-lower/src/emit/exprs.rs#L458) |
-| **Emitter::emit_stage** | `Stage` → `ObjectId` | Emits one stage of a chain, feeding it the previous stage's value. | [`crates/mapal-lower/src/emit/chains.rs:161`](../crates/mapal-lower/src/emit/chains.rs#L161) |
-| **Emitter::emit_value_match** | `guard arms` → `right-folded Phi chain` | Emits a match on values as nested Phi choices with the default innermost. | [`crates/mapal-lower/src/emit/guards.rs:141`](../crates/mapal-lower/src/emit/guards.rs#L141) |
-| **RewritePlan::resolve_alias** | `ObjectId` → `ObjectId` | Follows alias chains to the object a value now stands for. | [`crates/mapal-rewrite/src/plan.rs:121`](../crates/mapal-rewrite/src/plan.rs#L121) |
+| **Emitter::emit_stage** | `Stage` → `ObjectId` | Emits one stage of a chain, feeding it the previous stage's value. | [`crates/mapal-lower/src/emit/chains.rs:167`](../crates/mapal-lower/src/emit/chains.rs#L167) |
+| **Emitter::emit_value_match** | `guard arms` → `right-folded Phi chain` | Emits a match on values as nested Phi choices with the default innermost. | [`crates/mapal-lower/src/emit/guards.rs:206`](../crates/mapal-lower/src/emit/guards.rs#L206) |
+| **RewritePlan::resolve_alias** | `ObjectId` → `ObjectId` | Follows alias chains to the object a value now stands for. | [`crates/mapal-rewrite/src/plan.rs:127`](../crates/mapal-rewrite/src/plan.rs#L127) |
 | **old id to new id remap** | `ObjectId (old graph)` → `ObjectId (new graph)` | The map built while replaying each object through the builder. | [`crates/mapal-rewrite/src/replay.rs:67`](../crates/mapal-rewrite/src/replay.rs#L67) |
 
 </details>
@@ -1320,10 +1327,10 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-ir.build"></a>**IrBuilder (declare, build_fn, FnBuilder ops, seal)** | [Flow](#cat-Flow): `(empty`<br>[Types](#cat-Types)<br>[Text](#cat-Text)<br>→ [Flow](#cat-Flow): `(CategoryIr` | process | The only way to make a graph: one method per operation that checks types and shape rules and refuses ill-formed edges, then seal freezes it. Called by the lowering stage. | [`crates/mapal-ir/src/builder.rs:172`](../crates/mapal-ir/src/builder.rs#L172) | builder holds growing SlotMaps on the compiler heap; seal moves them into CategoryIr and creates the empty Facts |
-| <a id="t-ir.fnbuild"></a>**FnBuilder primitives (constant, pack, binop, phi, map, fold, begin_loop/loop_back/loop_exit, output, read)** | [Flow](#cat-Flow): `(partial`<br>[Types](#cat-Types)<br>→ [Flow](#cat-Flow): `(partial` | process | Each call appends an object and edge; rejection matrix is IrError. | [`crates/mapal-ir/src/builder.rs:438`](../crates/mapal-ir/src/builder.rs#L438) | compiler heap |
-| <a id="t-ir.seal"></a>**seal** | [Flow](#cat-Flow): `(partial`<br>→ [Flow](#cat-Flow): `(CategoryIr` | process | Freeze: global checks then immutable graph.<br>**made of: **[FnBuilder primitives (constant, pack, binop, phi, map, fold, begin_loop/loop_back/loop_exit, output, read)](#t-ir.fnbuild) | [`crates/mapal-ir/src/builder.rs:266`](../crates/mapal-ir/src/builder.rs#L266) | compiler heap |
-| <a id="t-ir.validate"></a>**validate** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics): `(IrViolation list` | functor | An independent re-check of every graph rule (ownership, edge types, tokens, loops, references); used as the test oracle. | [`crates/mapal-ir/src/validate.rs:98`](../crates/mapal-ir/src/validate.rs#L98) | returns Vec<IrViolation> on the heap |
+| <a id="t-ir.build"></a>**IrBuilder (declare, build_fn, FnBuilder ops, seal)** | [Flow](#cat-Flow): `(empty`<br>[Types](#cat-Types)<br>[Text](#cat-Text)<br>→ [Flow](#cat-Flow): `(CategoryIr` | process | The only way to make a graph: one method per operation that checks types and shape rules and refuses ill-formed edges, then seal freezes it. Called by the lowering stage. | [`crates/mapal-ir/src/builder.rs:183`](../crates/mapal-ir/src/builder.rs#L183) | builder holds growing SlotMaps on the compiler heap; seal moves them into CategoryIr and creates the empty Facts |
+| <a id="t-ir.fnbuild"></a>**FnBuilder primitives (constant, pack, binop, phi, map, fold, begin_loop/loop_back/loop_exit, output, read)** | [Flow](#cat-Flow): `(partial`<br>[Types](#cat-Types)<br>→ [Flow](#cat-Flow): `(partial` | process | Each call appends an object and edge; rejection matrix is IrError. | [`crates/mapal-ir/src/builder.rs:481`](../crates/mapal-ir/src/builder.rs#L481) | compiler heap |
+| <a id="t-ir.seal"></a>**seal** | [Flow](#cat-Flow): `(partial`<br>→ [Flow](#cat-Flow): `(CategoryIr` | process | Freeze: global checks then immutable graph.<br>**made of: **[FnBuilder primitives (constant, pack, binop, phi, map, fold, begin_loop/loop_back/loop_exit, output, read)](#t-ir.fnbuild) | [`crates/mapal-ir/src/builder.rs:296`](../crates/mapal-ir/src/builder.rs#L296) | compiler heap |
+| <a id="t-ir.validate"></a>**validate** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics): `(IrViolation list` | functor | An independent re-check of every graph rule (ownership, edge types, tokens, loops, references); used as the test oracle. | [`crates/mapal-ir/src/validate.rs:106`](../crates/mapal-ir/src/validate.rs#L106) | returns Vec<IrViolation> on the heap |
 | <a id="t-ir.facts"></a>**fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)** | [Flow](#cat-Flow)<br>[Target](#cat-Target): `(capacities where asked`<br>→ [Facts](#cat-Facts) | functor | Each query reads the sealed graph and the facts it depends on and stores its answer once on the graph. | [`crates/mapal-ir/src/algo/site_plans.rs:198`](../crates/mapal-ir/src/algo/site_plans.rs#L198) | cached in CategoryIr.facts OnceLock slots; per-function |
 | <a id="t-ir.scc"></a>**sccs / topo_order / loop_structure** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | process | Find the cycles (loops) and a legal execution order, without recursion. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | compiler heap: Vec<Vec<ObjectId>>, Vec<MorphismId> |
 | <a id="t-ir.mermaid"></a>**to_mermaid / to_mermaid_flow / to_mermaid_category / to_mermaid_string** | [Flow](#cat-Flow)<br>→ [Diagram](#cat-Diagram) | functor | Three views of the graph (flow, category, string diagram), each condensed or full, printed as Mermaid. | [`crates/mapal-ir/src/mermaid_flow.rs:232`](../crates/mapal-ir/src/mermaid_flow.rs#L232) | short-lived Diagram then String |
@@ -1343,10 +1350,10 @@ flowchart LR
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
 | **Arena with typed ids (slotmap)** | data structure | Objects, morphisms and functions live in slot arenas; a typed id cannot be confused with another kind, and side tables are SecondaryMaps keyed by the same id. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)](#t-ir.facts), [validate](#t-ir.validate) |
-| **Gatekeeper builder + sealing (ill-formed is unconstructible)** | design pattern | The only mutable form is IrBuilder; sealing returns an immutable graph, and an independent validator double-checks. | [`crates/mapal-ir/src/builder.rs:172`](../crates/mapal-ir/src/builder.rs#L172) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [seal](#t-ir.seal), [validate](#t-ir.validate) |
+| **Gatekeeper builder + sealing (ill-formed is unconstructible)** | design pattern | The only mutable form is IrBuilder; sealing returns an immutable graph, and an independent validator double-checks. | [`crates/mapal-ir/src/builder.rs:183`](../crates/mapal-ir/src/builder.rs#L183) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [seal](#t-ir.seal), [validate](#t-ir.validate) |
 | **Fact cache stored on the sealed graph (compute once, read after)** | design pattern | One OnceLock per fact and function; dependent facts read stored inputs; never recomputed per call site. | [`crates/mapal-ir/src/facts.rs:25`](../crates/mapal-ir/src/facts.rs#L25) | [fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)](#t-ir.facts) |
 | **Iterative Tarjan strongly connected components** | algorithm | Finds loops as cycles with an explicit work stack, no recursion. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | [sccs / topo_order / loop_structure](#t-ir.scc) |
-| **Kahn topological order** | algorithm | A legal order of operations by a worklist, with loop back edges cut. | [`crates/mapal-ir/src/algo/loops.rs:162`](../crates/mapal-ir/src/algo/loops.rs#L162) | [sccs / topo_order / loop_structure](#t-ir.scc) |
+| **Kahn topological order** | algorithm | A legal order of operations by a worklist, with loop back edges cut. | [`crates/mapal-ir/src/algo/loops.rs:180`](../crates/mapal-ir/src/algo/loops.rs#L180) | [sccs / topo_order / loop_structure](#t-ir.scc) |
 | **Deterministic containers (no HashMap)** | design pattern | Insertion-ordered Vecs and slot maps so dumps, orders and snapshots are byte-stable. | [`crates/mapal-ir/src/lib.rs:1`](../crates/mapal-ir/src/lib.rs#L1) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [to_mermaid / to_mermaid_flow / to_mermaid_category / to_mermaid_string](#t-ir.mermaid) |
 | **Depth guard on types** | design pattern | Type walks are iterative or capped at 64 levels so a hostile deep type cannot overflow the stack. | [`crates/mapal-ir/src/ty.rs:276`](../crates/mapal-ir/src/ty.rs#L276) | [validate](#t-ir.validate) |
 | **Definition as data (tagless-final Arith trait: run or record)** | design pattern | One generic definition of exp/sqrt/sin/cos runs natively (interpreter) or is traced into steps a backend prints. | [`crates/mapal-ir/src/math.rs:178`](../crates/mapal-ir/src/math.rs#L178) | [Trace (record a reference definition as data)](#t-ir.math.trace), [math candidates / admits / choose](#t-ir.math.choose) |
@@ -1409,7 +1416,7 @@ flowchart LR
 **Guarantees: **[Facts agree with the interpreter](#g-nat_facts_hold)
 
 <details>
-<summary>Files (10)</summary>
+<summary>Files (18)</summary>
 
 [`crates/mapal-ir/src/algo.rs:1`](../crates/mapal-ir/src/algo.rs#L1)  
 [`crates/mapal-ir/src/facts.rs:1`](../crates/mapal-ir/src/facts.rs#L1)  
@@ -1420,7 +1427,15 @@ flowchart LR
 [`crates/mapal-ir/src/exp.rs:1`](../crates/mapal-ir/src/exp.rs#L1)  
 [`crates/mapal-ir/src/narrow.rs:1`](../crates/mapal-ir/src/narrow.rs#L1)  
 [`crates/mapal-ir/src/read.rs:1`](../crates/mapal-ir/src/read.rs#L1)  
-[`crates/mapal-ir/src/validate.rs:1`](../crates/mapal-ir/src/validate.rs#L1)
+[`crates/mapal-ir/src/validate.rs:1`](../crates/mapal-ir/src/validate.rs#L1)  
+[`crates/mapal-ir/src/stamp.rs:1`](../crates/mapal-ir/src/stamp.rs#L1)  
+[`crates/mapal-ir/src/algo/guard_own.rs:1`](../crates/mapal-ir/src/algo/guard_own.rs#L1)  
+[`crates/mapal-ir/src/algo/arm_lines.rs:1`](../crates/mapal-ir/src/algo/arm_lines.rs#L1)  
+[`crates/mapal-ir/src/algo/carry_through.rs:1`](../crates/mapal-ir/src/algo/carry_through.rs#L1)  
+[`crates/mapal-ir/src/algo/bounds/merge_steps.rs:1`](../crates/mapal-ir/src/algo/bounds/merge_steps.rs#L1)  
+[`crates/mapal-ir/src/algo/topo_gates.rs:1`](../crates/mapal-ir/src/algo/topo_gates.rs#L1)  
+[`crates/mapal-ir/src/algo/distinct.rs:1`](../crates/mapal-ir/src/algo/distinct.rs#L1)  
+[`crates/mapal-ir/src/algo/face.rs:1`](../crates/mapal-ir/src/algo/face.rs#L1)
 
 </details>
 
@@ -1432,25 +1447,26 @@ Everything the compiler has proven about a graph, stored on the graph and read b
 
 ```mermaid
 flowchart LR
-  n0["AccessPlan / Hazard"]
-  n1["Delta"]
-  n2["MovePlan / CellSite / RowFoldSite…"]
-  n3["ElemPlan / ElemSrc"]
-  n4["EmissionPlan / EmissionClass"]
-  n5["FootprintPlan / Reach / Edge"]
-  n6["GuardSite / GuardArm"]
-  n7["LastUsePlan"]
-  n8["LoopPlan / LoopScc"]
-  n9["PathPlan / Task / Checkpoint"]
-  n10["TensorForm"]
-  n11["TilePlan / TileSite / TileRead"]
-  n12["TripSplit / TripPhase"]
-  n13["FoldCombinePlan / FoldCombine / D…"]
-  n14["StepAlgebra / FmaPair / Regroup"]
-  n0 ~~~ n1 ~~~ n2 ~~~ n3
-  n4 ~~~ n5 ~~~ n6 ~~~ n7
-  n8 ~~~ n9 ~~~ n10 ~~~ n11
-  n12 ~~~ n13 ~~~ n14
+  n0["TilePlan / TileSite / TileRead"]
+  n1["DistinctElems / ReadCoord / RowRe…"]
+  n2["AccessPlan / Hazard"]
+  n3["Delta"]
+  n4["MovePlan / CellSite / RowFoldSite…"]
+  n5["ElemPlan / ElemSrc"]
+  n6["EmissionPlan / EmissionClass"]
+  n7["FootprintPlan / Reach / Edge"]
+  n8["GuardSite / GuardArm"]
+  n9["LastUsePlan"]
+  n10["LoopPlan / LoopScc"]
+  n11["PathPlan / Task / Checkpoint"]
+  n12["TensorForm"]
+  n13["TripSplit / TripPhase"]
+  n14["FoldCombinePlan / FoldCombine / D…"]
+  n0 -->|"TileSite::distinct"| n1
+  n2 ~~~ n3 ~~~ n4 ~~~ n5
+  n6 ~~~ n7 ~~~ n8 ~~~ n9
+  n10 ~~~ n11 ~~~ n12 ~~~ n13
+  n14
   class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11,n12,n13,n14 k_facts
   classDef k_syntax fill:#38bdf830,stroke:#38bdf8,stroke-width:2px
   classDef k_lower fill:#a78bfa30,stroke:#a78bfa,stroke-width:2px
@@ -1472,26 +1488,26 @@ flowchart LR
 ```
 
 <details>
-<summary>Objects (30)</summary>
+<summary>Objects (33)</summary>
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
 | <a id="o-Facts.accessplan-hazard"></a>**AccessPlan / Hazard** | The bytes each operation reads and writes, shared-buffer classes, and the read-after-write, write-after-read, write-after-write ordering edges. | [`crates/mapal-ir/src/access.rs:43`](../crates/mapal-ir/src/access.rs#L43) | compiler heap: FuncFacts.access_plan | [Flow graph](#c-flow) |
-| <a id="o-Facts.delta"></a>**Delta** | Which cells of a carried array one loop trip writes: a row range or a repeating set of pieces. | [`crates/mapal-ir/src/algo.rs:106`](../crates/mapal-ir/src/algo.rs#L106) | compiler heap: SecondaryMap<ObjectId, Delta> in FuncFacts.write_delta |  |
+| <a id="o-Facts.delta"></a>**Delta** | Which cells of a carried array one loop trip writes: a row range or a repeating set of pieces. | [`crates/mapal-ir/src/algo.rs:123`](../crates/mapal-ir/src/algo.rs#L123) | compiler heap: SecondaryMap<ObjectId, Delta> in FuncFacts.write_delta |  |
 | <a id="o-Facts.moveplan-cellsite-rowfoldsite-linearsite"></a>**MovePlan / CellSite / RowFoldSite / LinearSite** | Data-move sites, per-cell map sites, one-value-per-row folds and sums of tile sites. | [`crates/mapal-ir/src/algo/tile_types.rs:336`](../crates/mapal-ir/src/algo/tile_types.rs#L336) | compiler heap: FuncFacts.move_plan, cell_plan, trap_cell_plan, row_fold, whole_fold, linear_plan |  |
 | <a id="o-Facts.elemplan-elemsrc"></a>**ElemPlan / ElemSrc** | Each array's element as a closed function of its index (index itself, broadcast, load, pair, apply). | [`crates/mapal-ir/src/algo/plan_types.rs:301`](../crates/mapal-ir/src/algo/plan_types.rs#L301) | compiler heap: FuncFacts.elem_plan | [Flow graph](#c-flow) |
 | <a id="o-Facts.emissionplan-emissionclass"></a>**EmissionPlan / EmissionClass** | Which objects need bytes, which dissolve into views, and how many consumers each has. | [`crates/mapal-ir/src/algo/plan_types.rs:153`](../crates/mapal-ir/src/algo/plan_types.rs#L153) | compiler heap: FuncFacts.emission_plan |  |
-| <a id="o-Facts.footprintplan-reach-edge"></a>**FootprintPlan / Reach / Edge** | What cells of a producer each consumer cell reads, so edges can be checked as staying within rows. | [`crates/mapal-ir/src/algo/tile_types.rs:412`](../crates/mapal-ir/src/algo/tile_types.rs#L412) | compiler heap: FuncFacts.footprint_plan |  |
-| <a id="o-Facts.guardsite-guardarm"></a>**GuardSite / GuardArm** | Each conditional select with the work exclusive to each arm and whether the arm must be gated (it may trap or is heavy). | [`crates/mapal-ir/src/algo.rs:271`](../crates/mapal-ir/src/algo.rs#L271) | compiler heap: Vec<GuardSite> in FuncFacts.guard_plan and guard_structure |  |
+| <a id="o-Facts.footprintplan-reach-edge"></a>**FootprintPlan / Reach / Edge** | What cells of a producer each consumer cell reads, so edges can be checked as staying within rows; a whole fold reads its captured array at its site's affine cells. Each edge also says how many distinct producer elements its consumer reaches (Edge::distinct), which the CPU task descriptor reads. | [`crates/mapal-ir/src/algo/tile_types.rs:416`](../crates/mapal-ir/src/algo/tile_types.rs#L416) | compiler heap: FuncFacts.footprint_plan |  |
+| <a id="o-Facts.guardsite-guardarm"></a>**GuardSite / GuardArm** | Each conditional select with the work exclusive to each arm and whether the arm must be gated (it acts, may trap or is heavy). Arm membership is lexical: work written before a guard runs where written. | [`crates/mapal-ir/src/algo.rs:358`](../crates/mapal-ir/src/algo.rs#L358) | compiler heap: Vec<GuardSite> in FuncFacts.guard_plan and guard_structure |  |
 | <a id="o-Facts.lastuseplan"></a>**LastUsePlan** | Each value's position, death point, whether it escapes into the output, and whether a loop back edge carries it. | [`crates/mapal-ir/src/algo/last_use.rs:15`](../crates/mapal-ir/src/algo/last_use.rs#L15) | compiler heap: FuncFacts.last_use_plan | [Flow graph](#c-flow) |
-| <a id="o-Facts.loopplan-loopscc"></a>**LoopPlan / LoopScc** | A loop cycle and its canonical shape: initial value, merge, the step that decides to continue, the step that advances, the exit. | [`crates/mapal-ir/src/algo.rs:80`](../crates/mapal-ir/src/algo.rs#L80) | compiler heap (fact slots) | [Flow graph](#c-flow), [Rewrites](#c-rewrite) |
-| <a id="o-Facts.pathplan-task-checkpoint"></a>**PathPlan / Task / Checkpoint** | Independent parallel tasks, which are splittable bulk operations, and where the host must wait for them. | [`crates/mapal-ir/src/algo.rs:205`](../crates/mapal-ir/src/algo.rs#L205) | compiler heap: FuncFacts.path_plan | [Flow graph](#c-flow) |
+| <a id="o-Facts.loopplan-loopscc"></a>**LoopPlan / LoopScc** | A loop cycle and its canonical shape: initial value, merge, the step that decides to continue, the step that advances, the exit. | [`crates/mapal-ir/src/algo.rs:96`](../crates/mapal-ir/src/algo.rs#L96) | compiler heap (fact slots) | [Flow graph](#c-flow), [Rewrites](#c-rewrite) |
+| <a id="o-Facts.pathplan-task-checkpoint"></a>**PathPlan / Task / Checkpoint** | Independent parallel tasks, which are splittable bulk operations, where the host must wait for them, and how any dependency cycle or scalar work across a clock read was split apart (PathRepair). A gated arm's work is keyed at its Phi (fired_at); a task starts at its first working member (run_at) and its fence is read from where the host waits for it. | [`crates/mapal-ir/src/algo.rs:242`](../crates/mapal-ir/src/algo.rs#L242) | compiler heap: FuncFacts.path_plan | [Flow graph](#c-flow) |
 | <a id="o-Facts.tensorform"></a>**TensorForm** | A tile operand described as a dense tensor of at most three axes. | [`crates/mapal-ir/src/algo/tile_types.rs:124`](../crates/mapal-ir/src/algo/tile_types.rs#L124) | compiler heap: computed on demand from a TileRead (TileRead::tensor_form) |  |
-| <a id="o-Facts.tileplan-tilesite-tileread"></a>**TilePlan / TileSite / TileRead** | A sum-of-products (matrix-like) site: its rows, columns, depth, the two operand reads, seed, epilogue and narrow formats. | [`crates/mapal-ir/src/algo/tile_types.rs:501`](../crates/mapal-ir/src/algo/tile_types.rs#L501) | compiler heap: FuncFacts.tile_plan, tile_plan_strided, tile_plan_post, tile_plan_narrow, tile_plan_radix | [Flow graph](#c-flow) |
+| <a id="o-Facts.tileplan-tilesite-tileread"></a>**TilePlan / TileSite / TileRead** | A sum-of-products (matrix-like) site: its rows, columns, depth, the two operand reads, seed, epilogue and narrow formats. | [`crates/mapal-ir/src/algo/tile_types.rs:505`](../crates/mapal-ir/src/algo/tile_types.rs#L505) | compiler heap: FuncFacts.tile_plan, tile_plan_strided, tile_plan_post, tile_plan_narrow, tile_plan_radix | [Flow graph](#c-flow) |
 | <a id="o-Facts.tripsplit-tripphase"></a>**TripSplit / TripPhase** | For a counted loop, the trip intervals cut by guards on the counter and the state each interval carries. | [`crates/mapal-ir/src/algo/plan_types.rs:53`](../crates/mapal-ir/src/algo/plan_types.rs#L53) | compiler heap: Vec<TripSplit> in FuncFacts.trip_split |  |
 | <a id="o-Facts.foldcombineplan-foldcombine-deplaw"></a>**FoldCombinePlan / FoldCombine / DepLaw** | How a fold over blocks of its axis combines partial results, and how each per-row value it reads (factor, shift, rescale, phase) is applied. | [`crates/mapal-ir/src/algo/algebra.rs:377`](../crates/mapal-ir/src/algo/algebra.rs#L377) | compiler heap: FuncFacts.fold_combine |  |
 | <a id="o-Facts.stepalgebra-fmapair-regroup"></a>**StepAlgebra / FmaPair / Regroup** | Which multiply-add pairs may fuse into one rounding and which fold steps may be regrouped into lane partials plus a tree. | [`crates/mapal-ir/src/algo/algebra.rs:61`](../crates/mapal-ir/src/algo/algebra.rs#L61) | compiler heap: FuncFacts.step_algebra |  |
-| <a id="o-Facts.boundsproof"></a>**BoundsProof** | Which Index reads are proven inside their array, and the integer range of each index. | [`crates/mapal-ir/src/algo/bounds.rs:49`](../crates/mapal-ir/src/algo/bounds.rs#L49) | compiler heap: FuncFacts.bounds_proof |  |
+| <a id="o-Facts.boundsproof"></a>**BoundsProof** | Which Index reads are proven inside their array, and the integer range of each index. | [`crates/mapal-ir/src/algo/bounds.rs:50`](../crates/mapal-ir/src/algo/bounds.rs#L50) | compiler heap: FuncFacts.bounds_proof |  |
 | <a id="o-Facts.precisionplan-narrowstore"></a>**PrecisionPlan / NarrowStore** | The precisions each product admits, where rounding happens once, and each site's error bound. | [`crates/mapal-ir/src/algo/precision.rs:16`](../crates/mapal-ir/src/algo/precision.rs#L16) | compiler heap: FuncFacts.precision_plan | [Flow graph](#c-flow) |
 | <a id="o-Facts.radixform-digit-radixtile"></a>**RadixForm / Digit / RadixTile** | An integer index split into digits (x divided by a stride, modulo a radix), which lets convolution and attention reads count as tiles. | [`crates/mapal-ir/src/algo/radix.rs:33`](../crates/mapal-ir/src/algo/radix.rs#L33) | compiler heap: SecondaryMap<ObjectId, RadixForm> in FuncFacts.radix_plan |  |
 | <a id="o-Facts.finiteplan"></a>**FinitePlan** | Which float values are proven free of infinity and NaN by interval arithmetic. | [`crates/mapal-ir/src/algo/range.rs:65`](../crates/mapal-ir/src/algo/range.rs#L65) | compiler heap: FuncFacts.finite_plan |  |
@@ -1500,27 +1516,32 @@ flowchart LR
 | <a id="o-Facts.streamplan-streamgroup"></a>**StreamPlan / StreamGroup** | One pass over windows of an axis (attention-like): the role of each member. | [`crates/mapal-ir/src/algo/stream.rs:412`](../crates/mapal-ir/src/algo/stream.rs#L412) | cached in FuncFacts | [Flow graph](#c-flow) |
 | <a id="o-Facts.unchangedplan-callkeep"></a>**UnchangedPlan / CallKeep** | For each loop-body array the cells that may differ from the previous trip, and for each call the arguments that are the same every time. | [`crates/mapal-ir/src/algo/unchanged.rs:48`](../crates/mapal-ir/src/algo/unchanged.rs#L48) | compiler heap: FuncFacts.unchanged_plan and call_keep |  |
 | <a id="o-Facts.expform-narrowform-mathform"></a>**ExpForm / NarrowForm / MathForm** | The contract of the exponential and of each narrow float format (algorithm constants, error bound, exactness). | [`crates/mapal-ir/src/exp.rs:30`](../crates/mapal-ir/src/exp.rs#L30) | compiler heap: plain values; NarrowForm in narrow.rs |  |
-| <a id="o-Facts.factarms"></a>**FactArms** | Switches that turn individual fact rules off, used only to compare against the older behaviour (all on by default). | [`crates/mapal-ir/src/facts.rs:73`](../crates/mapal-ir/src/facts.rs#L73) | compiler heap: field of Facts, set by CategoryIr::refacted | [Flow graph](#c-flow) |
+| <a id="o-Facts.factarms"></a>**FactArms** | Switches that turn individual fact rules off, used only to compare against the older behaviour (all on by default). | [`crates/mapal-ir/src/facts.rs:87`](../crates/mapal-ir/src/facts.rs#L87) | compiler heap: field of Facts, set by CategoryIr::refacted | [Flow graph](#c-flow) |
 | <a id="o-Facts.funcfacts-facts-fact-store"></a>**FuncFacts / Facts (fact store)** | One write-once slot per function per fact (OnceLock); a query fills its slot on first use and every later call reads it. | [`crates/mapal-ir/src/facts.rs:25`](../crates/mapal-ir/src/facts.rs#L25) | compiler heap: SecondaryMap<FuncId, FuncFacts> inside CategoryIr.facts | [Flow graph](#c-flow) |
 | <a id="o-Facts.residenceplan-residence"></a>**ResidencePlan / Residence** | Per array its bytes and peak live bytes between producer and last reader, giving Chip, L2 or DRAM against a cache size. | [`crates/mapal-ir/src/residence.rs:34`](../crates/mapal-ir/src/residence.rs#L34) | compiler heap: FuncFacts.residence_plan | [Flow graph](#c-flow) |
 | <a id="o-Facts.splitform-accmodel"></a>**SplitForm / AccModel** | A way to do an f32 product on a matrix instruction by cutting operands into exact parts, with its error coefficient. | [`crates/mapal-ir/src/split.rs:62`](../crates/mapal-ir/src/split.rs#L62) | compiler heap: plain values built by SplitForm::of |  |
 | <a id="o-Facts.unitplan-unitgroup-unitmember-rowmap"></a>**UnitPlan / UnitGroup / UnitMember / RowMap** | Groups of sites that share a block of rows so intermediates stay on chip, each member's role and row mapping. | [`crates/mapal-ir/src/unit.rs:120`](../crates/mapal-ir/src/unit.rs#L120) | compiler heap: FuncFacts.unit_plan |  |
 | <a id="o-Facts.unitplan-unitgroup"></a>**UnitPlan / UnitGroup** | Row-block groups of sites that can run together on chip. | [`crates/mapal-ir/src/unit.rs:157`](../crates/mapal-ir/src/unit.rs#L157) | cached in FuncFacts | [Flow graph](#c-flow) |
+| <a id="o-Facts.distinctelems-rowreuse"></a>**DistinctElems / ReadCoord / RowReuse** | The distinct elements a tile operand reads over a block of its iteration space, overlapping (window) axes and radix batch digits included, and how its addresses move a row. | [`crates/mapal-ir/src/algo/distinct.rs:41`](../crates/mapal-ir/src/algo/distinct.rs#L41) | compiler heap: computed on demand from a stored TileSite (TileSite::distinct, row_reuse) |  |
+| <a id="o-Facts.armkey-armlines-armtraps"></a>**Arm stamp (ArmKey) / arm_lines / arm_traps** | Which guard arm each operation was written in (lexical arm membership), the unused lines of each arm, and the arm work that may trap wherever it runs; kept through every rewrite so an arm's work runs only when the arm is taken. | [`crates/mapal-ir/src/stamp.rs:22`](../crates/mapal-ir/src/stamp.rs#L22) | compiler heap: a side table on the sealed graph (arm_at, guard_site); arm_lines and arm_traps stored in FuncFacts |  |
+| <a id="o-Facts.carrythrough"></a>**CarryThrough** | Which output of a function is an input array carried through its loop, so a callee may leave the result in its argument's buffer and nested loops share arrays without copies. | [`crates/mapal-ir/src/algo/carry_through.rs:32`](../crates/mapal-ir/src/algo/carry_through.rs#L32) | compiler heap: FuncFacts.carry_through |  |
 
 </details>
 
 <details open>
-<summary>Arrows (7)</summary>
+<summary>Arrows (9)</summary>
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
 | **Hazard edges within a loop trip** | `MorphismId` → `MorphismId` | Which operation must wait for which, with the kind of conflict. | [`crates/mapal-ir/src/access.rs:96`](../crates/mapal-ir/src/access.rs#L96) |
 | **Fact query by object** | `ObjectId` → `Fact entry` | Every fact answers per-object or per-morphism questions: death, delta, residence, finite, class. | [`crates/mapal-ir/src/algo/last_use.rs:50`](../crates/mapal-ir/src/algo/last_use.rs#L50) |
 | **LastUsePlan::death / position / carried_by** | `ObjectId / MorphismId` → `position / ObjectId` | Where a value dies; the order of an edge; which loop state carries a value across trips. | [`crates/mapal-ir/src/algo/last_use.rs:50`](../crates/mapal-ir/src/algo/last_use.rs#L50) |
-| **fact(f, slot, compute)** | `FuncId` → `Fact value` | Look a fact up in the function's slot and compute it only if the slot is empty. | [`crates/mapal-ir/src/facts.rs:226`](../crates/mapal-ir/src/facts.rs#L226) |
-| **CategoryIr::fact** | `(FuncId, slot)` → `plan value` | Return the stored fact, or compute it once from stored inputs and keep it. | [`crates/mapal-ir/src/facts.rs:226`](../crates/mapal-ir/src/facts.rs#L226) |
-| **CategoryIr::refacted** | `CategoryIr` → `CategoryIr` | Copy the graph with an empty fact store and different arms. | [`crates/mapal-ir/src/facts.rs:203`](../crates/mapal-ir/src/facts.rs#L203) |
+| **fact(f, slot, compute)** | `FuncId` → `Fact value` | Look a fact up in the function's slot and compute it only if the slot is empty. | [`crates/mapal-ir/src/facts.rs:250`](../crates/mapal-ir/src/facts.rs#L250) |
+| **CategoryIr::fact** | `(FuncId, slot)` → `plan value` | Return the stored fact, or compute it once from stored inputs and keep it. | [`crates/mapal-ir/src/facts.rs:250`](../crates/mapal-ir/src/facts.rs#L250) |
+| **CategoryIr::refacted** | `CategoryIr` → `CategoryIr` | Copy the graph with an empty fact store and different arms. | [`crates/mapal-ir/src/facts.rs:225`](../crates/mapal-ir/src/facts.rs#L225) |
 | **ResidencePlan::at** | `ObjectId` → `Residence` | Place of a value given a cache capacity. | [`crates/mapal-ir/src/residence.rs:53`](../crates/mapal-ir/src/residence.rs#L53) |
+| **TileSite::distinct** | `TileSite (Facts)` → `DistinctElems` | Counts an operand's distinct elements over a block: its address as coordinates, overlapping runs merged. | [`crates/mapal-ir/src/algo/distinct.rs:75`](../crates/mapal-ir/src/algo/distinct.rs#L75) |
+| **clock_epoch** | `CategoryIr (Flow)` → `clock epoch per morphism` | How many clock reads precede each morphism in the walk order: the sides of a program's timed region. | [`crates/mapal-ir/src/algo/loops.rs:193`](../crates/mapal-ir/src/algo/loops.rs#L193) |
 
 </details>
 
@@ -1529,13 +1550,13 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-seal"></a>**Seal the graph** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow)<br>[Facts](#cat-Facts) | process | Freezes the builder's graph and pre-allocates one empty fact slot per function. | [`crates/mapal-ir/src/builder.rs:266`](../crates/mapal-ir/src/builder.rs#L266) | compiler heap, once per graph |
-| <a id="t-validate"></a>**Validate the graph** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics) | process | Independently re-checks the graph's shape rules and lists violations; the test oracle for every pass. | [`crates/mapal-ir/src/validate.rs:98`](../crates/mapal-ir/src/validate.rs#L98) | compiler heap, returns Vec<IrViolation> |
-| <a id="t-loops"></a>**Loop facts** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | functor | Finds cycles, orders the graph, and reads each loop's canonical shape, trip splits and per-trip array writes.<br>**made of: **[sccs](#t-sccs), [topo_order](#t-topo_order), [loop_structure](#t-loop_structure), [loop_plan](#t-loop_plan), [trip_split](#t-trip_split), [write_delta](#t-write_delta) | [`crates/mapal-ir/src/algo/loops.rs:425`](../crates/mapal-ir/src/algo/loops.rs#L425) | FuncFacts slots |
+| <a id="t-seal"></a>**Seal the graph** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow)<br>[Facts](#cat-Facts) | process | Freezes the builder's graph and pre-allocates one empty fact slot per function. | [`crates/mapal-ir/src/builder.rs:296`](../crates/mapal-ir/src/builder.rs#L296) | compiler heap, once per graph |
+| <a id="t-validate"></a>**Validate the graph** | [Flow](#cat-Flow)<br>→ [Diagnostics](#cat-Diagnostics) | process | Independently re-checks the graph's shape rules and lists violations; the test oracle for every pass. | [`crates/mapal-ir/src/validate.rs:106`](../crates/mapal-ir/src/validate.rs#L106) | compiler heap, returns Vec<IrViolation> |
+| <a id="t-loops"></a>**Loop facts** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | functor | Finds cycles, orders the graph, and reads each loop's canonical shape, trip splits and per-trip array writes.<br>**made of: **[sccs](#t-sccs), [topo_order](#t-topo_order), [loop_structure](#t-loop_structure), [loop_plan](#t-loop_plan), [trip_split](#t-trip_split), [write_delta](#t-write_delta) | [`crates/mapal-ir/src/algo/loops.rs:699`](../crates/mapal-ir/src/algo/loops.rs#L699) | FuncFacts slots |
 | <a id="t-sccs"></a>**sccs** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | process | Strongly connected sets of objects, which are the loops. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | FuncFacts.sccs |
-| <a id="t-topo_order"></a>**topo_order** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | process | A deterministic evaluation order of a function's operations. | [`crates/mapal-ir/src/algo/loops.rs:162`](../crates/mapal-ir/src/algo/loops.rs#L162) | FuncFacts.topo_order |
-| <a id="t-loop_structure"></a>**loop_structure** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Lists each loop and its merge objects. | [`crates/mapal-ir/src/algo/loops.rs:385`](../crates/mapal-ir/src/algo/loops.rs#L385) | FuncFacts.loop_structure |
-| <a id="t-loop_plan"></a>**loop_plan** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Names init, back route, exit and the decide/advance order of each canonical loop. | [`crates/mapal-ir/src/algo/loops.rs:425`](../crates/mapal-ir/src/algo/loops.rs#L425) | FuncFacts.loop_plans |
+| <a id="t-topo_order"></a>**topo_order** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | process | A deterministic evaluation order of a function's operations. | [`crates/mapal-ir/src/algo/loops.rs:180`](../crates/mapal-ir/src/algo/loops.rs#L180) | FuncFacts.topo_order |
+| <a id="t-loop_structure"></a>**loop_structure** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Lists each loop and its merge objects. | [`crates/mapal-ir/src/algo/loops.rs:653`](../crates/mapal-ir/src/algo/loops.rs#L653) | FuncFacts.loop_structure |
+| <a id="t-loop_plan"></a>**loop_plan** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Names init, back route, exit and the decide/advance order of each canonical loop. | [`crates/mapal-ir/src/algo/loops.rs:699`](../crates/mapal-ir/src/algo/loops.rs#L699) | FuncFacts.loop_plans |
 | <a id="t-trip_split"></a>**trip_split** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Cuts a counted loop's trips where guards on the counter change behaviour. | [`crates/mapal-ir/src/algo/site_plans.rs:336`](../crates/mapal-ir/src/algo/site_plans.rs#L336) | FuncFacts.trip_split |
 | <a id="t-write_delta"></a>**write_delta** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | The contiguous rows or pieces of a carried array that each trip writes. | [`crates/mapal-ir/src/algo/write_delta.rs:36`](../crates/mapal-ir/src/algo/write_delta.rs#L36) | FuncFacts.write_delta |
 | <a id="t-unchanged_plan"></a>**unchanged_plan and call_keep** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Carries write deltas through row-local maps to say what stays the same between trips and calls. | [`crates/mapal-ir/src/algo/unchanged/compute.rs:9`](../crates/mapal-ir/src/algo/unchanged/compute.rs#L9) | FuncFacts.unchanged_plan, call_keep |
@@ -1545,7 +1566,7 @@ flowchart LR
 | <a id="t-last_use_plan"></a>**last_use_plan** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Positions, death points, escapes and loop-carried liveness over two iterations. | [`crates/mapal-ir/src/algo/last_use.rs:142`](../crates/mapal-ir/src/algo/last_use.rs#L142) | FuncFacts.last_use_plan |
 | <a id="t-access_plan"></a>**access_plan** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Reads, writes, storage classes and hazard edges per loop trip. | [`crates/mapal-ir/src/access.rs:126`](../crates/mapal-ir/src/access.rs#L126) | FuncFacts.access_plan |
 | <a id="t-residence_plan"></a>**residence_plan** | [Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Peak live bytes from producer to last reader, compared to a cache size. | [`crates/mapal-ir/src/residence.rs:65`](../crates/mapal-ir/src/residence.rs#L65) | FuncFacts.residence_plan |
-| <a id="t-path_plan"></a>**path_plan and guard_plan** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Splits work into independent tasks, finds host checkpoints, and records which conditional arms must be gated. | [`crates/mapal-ir/src/algo/paths.rs:16`](../crates/mapal-ir/src/algo/paths.rs#L16) | FuncFacts.path_plan, guard_plan, guard_structure |
+| <a id="t-path_plan"></a>**path_plan and guard_plan** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Splits work into independent tasks, finds host checkpoints, and records which conditional arms must be gated. The tasks always form an acyclic graph: if the first grouping makes a cycle, the cycle is cut by stage, or merged as a last resort, and the plan records which (PathPlan::repair). | [`crates/mapal-ir/src/algo/paths.rs:18`](../crates/mapal-ir/src/algo/paths.rs#L18) | FuncFacts.path_plan, guard_plan, guard_structure |
 | <a id="t-bounds_proof"></a>**bounds_proof and finite_plan** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | process | Proves indices in range and values finite using integer and float interval arithmetic narrowed by the conditions that hold where a value is used. | [`crates/mapal-ir/src/algo/bounds/compute.rs:9`](../crates/mapal-ir/src/algo/bounds/compute.rs#L9) | FuncFacts.bounds_proof, finite_plan |
 | <a id="t-sites"></a>**Site recognition** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts)<br>→ [Facts](#cat-Facts) | functor | Recognizes maps and folds as tiles, row folds, cells and data moves and gives each element as a closed function of its index.<br>**made of: **[elem_plan and map_law](#t-elem_plan), [tile_plan and variants](#t-tile_plan), [radix_plan](#t-radix_plan), [cell_plan, row_fold, whole_fold, move_plan, footprint_plan](#t-cell_plan) | [`crates/mapal-ir/src/algo/site_plans.rs:198`](../crates/mapal-ir/src/algo/site_plans.rs#L198) | FuncFacts slots |
 | <a id="t-elem_plan"></a>**elem_plan and map_law** | [Flow](#cat-Flow)<br>→ [Facts](#cat-Facts) | process | Each array element as a closed function of its index, piecewise where cells outside a range are a capture's own. | [`crates/mapal-ir/src/algo/elem.rs:20`](../crates/mapal-ir/src/algo/elem.rs#L20) | FuncFacts.elem_plan |
@@ -1567,10 +1588,10 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Fact cache on the sealed graph** | design pattern | Each query is a pure function of the sealed graph, computed once into a write-once slot and read after that. | [`crates/mapal-ir/src/facts.rs:226`](../crates/mapal-ir/src/facts.rs#L226) | [loop_plan](#t-loop_plan), [tile_plan and variants](#t-tile_plan), [last_use_plan](#t-last_use_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
+| **Fact cache on the sealed graph** | design pattern | Each query is a pure function of the sealed graph, computed once into a write-once slot and read after that. | [`crates/mapal-ir/src/facts.rs:250`](../crates/mapal-ir/src/facts.rs#L250) | [loop_plan](#t-loop_plan), [tile_plan and variants](#t-tile_plan), [last_use_plan](#t-last_use_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
 | **Arena with typed ids** | data structure | Objects, morphisms and functions sit in slot maps keyed by distinct id types; secondary maps hang per-id data off them with deterministic order. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) | [Seal the graph](#t-seal), [sccs](#t-sccs), [topo_order](#t-topo_order) |
 | **Strongly connected components** | algorithm | Loop detection by finding cycles in the object graph. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | [loop_structure](#t-loop_structure), [loop_plan](#t-loop_plan) |
-| **Topological order** | algorithm | Evaluation order with insertion-order tie-breaks. | [`crates/mapal-ir/src/algo/loops.rs:162`](../crates/mapal-ir/src/algo/loops.rs#L162) | [last_use_plan](#t-last_use_plan), [bounds_proof and finite_plan](#t-bounds_proof), [path_plan and guard_plan](#t-path_plan) |
+| **Topological order** | algorithm | Evaluation order with insertion-order tie-breaks. | [`crates/mapal-ir/src/algo/loops.rs:180`](../crates/mapal-ir/src/algo/loops.rs#L180) | [last_use_plan](#t-last_use_plan), [bounds_proof and finite_plan](#t-bounds_proof), [path_plan and guard_plan](#t-path_plan) |
 | **Liveness with two-iteration loop carry** | algorithm | Positions and death points of values, with a value live across a loop back edge marked carried. | [`crates/mapal-ir/src/algo/last_use.rs:142`](../crates/mapal-ir/src/algo/last_use.rs#L142) | [residence_plan](#t-residence_plan), [unit_plan](#t-unit_plan) |
 | **Interval analysis narrowed by conditions** | algorithm | Integer and float ranges tightened by the guards, loop bounds and phi arms where a value is used. | [`crates/mapal-ir/src/algo/bounds/compute.rs:9`](../crates/mapal-ir/src/algo/bounds/compute.rs#L9) | [bounds_proof and finite_plan](#t-bounds_proof) |
 | **Digit decomposition of indices** | algorithm | Index arithmetic with constant division and remainder is split into per-digit affine terms to detect implicit matrix products. | [`crates/mapal-ir/src/algo/radix.rs:263`](../crates/mapal-ir/src/algo/radix.rs#L263) | [radix_plan](#t-radix_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
@@ -1578,8 +1599,8 @@ flowchart LR
 | **Working-set peak over a live interval** | algorithm | A value's residence from the peak live bytes between producer and last reader against cache size. | [`crates/mapal-ir/src/residence.rs:65`](../crates/mapal-ir/src/residence.rs#L65) | [residence_plan](#t-residence_plan) |
 | **A-priori error bound (gamma-n)** | algorithm | A closed-form rounding error bound for sums of products used as the correctness gate. | [`crates/mapal-ir/src/algo/precision.rs:83`](../crates/mapal-ir/src/algo/precision.rs#L83) | [precision_plan](#t-precision_plan) |
 | **Online combine (running max and rescale)** | algorithm | Per-block partials combined by the fold's own operator, with exp rescale for a running max. | [`crates/mapal-ir/src/algo/algebra.rs:290`](../crates/mapal-ir/src/algo/algebra.rs#L290) | [fold_combine](#t-fold_combine), [stream_plan](#t-stream_plan) |
-| **Independent validator** | design pattern | A second pass re-derives the graph invariants without sharing builder code. | [`crates/mapal-ir/src/validate.rs:98`](../crates/mapal-ir/src/validate.rs#L98) | [Validate the graph](#t-validate) |
-| **Fact arms (OFF switches)** | design pattern | Each rule can be switched off for comparison, never per hardware. | [`crates/mapal-ir/src/facts.rs:73`](../crates/mapal-ir/src/facts.rs#L73) | [bounds_proof and finite_plan](#t-bounds_proof), [unchanged_plan and call_keep](#t-unchanged_plan), [stream_plan](#t-stream_plan) |
+| **Independent validator** | design pattern | A second pass re-derives the graph invariants without sharing builder code. | [`crates/mapal-ir/src/validate.rs:106`](../crates/mapal-ir/src/validate.rs#L106) | [Validate the graph](#t-validate) |
+| **Fact arms (OFF switches)** | design pattern | Each rule can be switched off for comparison, never per hardware. | [`crates/mapal-ir/src/facts.rs:87`](../crates/mapal-ir/src/facts.rs#L87) | [bounds_proof and finite_plan](#t-bounds_proof), [unchanged_plan and call_keep](#t-unchanged_plan), [stream_plan](#t-stream_plan) |
 
 </details>
 
@@ -1640,8 +1661,8 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-rewrite"></a>**rewrite: the fixpoint pipeline** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow) | functor | Runs inline, unroll, lift, constant fold, CSE, DCE and map fusion round after round until nothing changes (at most 32 rounds); the identity on non-canonical loops.<br>**made of: **[Analysis passes](#t-analyze), [Replay](#t-replay) | [`crates/mapal-rewrite/src/driver.rs:70`](../crates/mapal-rewrite/src/driver.rs#L70) | compiler heap; returns a new graph |
-| <a id="t-analyze"></a>**Analysis passes** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow): `RewritePlan` | process | Each pass reads the graph and fills plan channels without changing the graph. | [`crates/mapal-rewrite/src/driver.rs:87`](../crates/mapal-rewrite/src/driver.rs#L87) | compiler heap |
+| <a id="t-rewrite"></a>**rewrite: the fixpoint pipeline** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow) | functor | Runs inline, unroll, lift, constant fold, CSE, DCE and map fusion round after round until nothing changes (at most 32 rounds); the identity on non-canonical loops.<br>**made of: **[Analysis passes](#t-analyze), [Replay](#t-replay) | [`crates/mapal-rewrite/src/driver.rs:100`](../crates/mapal-rewrite/src/driver.rs#L100) | compiler heap; returns a new graph |
+| <a id="t-analyze"></a>**Analysis passes** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow): `RewritePlan` | process | Each pass reads the graph and fills plan channels without changing the graph. | [`crates/mapal-rewrite/src/driver.rs:111`](../crates/mapal-rewrite/src/driver.rs#L111) | compiler heap |
 | <a id="t-analyze_const_fold"></a>**Constant folding and identities** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow): `RewritePlan` | process | Folds constant scalars and forwards identities at the oracle's exact semantics, never folding a trap. | [`crates/mapal-rewrite/src/equations.rs:24`](../crates/mapal-rewrite/src/equations.rs#L24) | RewritePlan.constify, alias |
 | <a id="t-analyze_cse"></a>**Common-subexpression elimination** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow): `RewritePlan` | process | Merges duplicate pure computations; an element view outside guard arms is keyed by constant index value. | [`crates/mapal-rewrite/src/graph_rewrites.rs:341`](../crates/mapal-rewrite/src/graph_rewrites.rs#L341) | RewritePlan.alias |
 | <a id="t-analyze_dce"></a>**Dead-code elimination** | [Flow](#cat-Flow)<br>→ [Flow](#cat-Flow): `RewritePlan` | process | Drops dead cones of pure, non-trapping, terminating operations. | [`crates/mapal-rewrite/src/graph_rewrites.rs:34`](../crates/mapal-rewrite/src/graph_rewrites.rs#L34) | RewritePlan.drop |
@@ -1660,15 +1681,15 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Plan then replay** | design pattern | Every pass only decides (graph to plan, pure); one shared replayer is the only code that builds graphs. | [`crates/mapal-rewrite/src/plan.rs:65`](../crates/mapal-rewrite/src/plan.rs#L65) | [rewrite: the fixpoint pipeline](#t-rewrite), [Inlining](#t-analyze_inline), [Loop lifting](#t-analyze_lift), [Common-subexpression elimination](#t-analyze_cse) |
-| **Fixpoint iteration with round cap** | algorithm | Rounds repeat until all plans are empty or 32 rounds, with validation after each rebuild. | [`crates/mapal-rewrite/src/driver.rs:87`](../crates/mapal-rewrite/src/driver.rs#L87) | [rewrite: the fixpoint pipeline](#t-rewrite) |
-| **Value-numbering CSE** | algorithm | Operations with the same op and same source are merged; views key by constant index value outside guard arms. | [`crates/mapal-rewrite/src/graph_rewrites.rs:395`](../crates/mapal-rewrite/src/graph_rewrites.rs#L395) | [Common-subexpression elimination](#t-analyze_cse) |
+| **Plan then replay** | design pattern | Every pass only decides (graph to plan, pure); one shared replayer is the only code that builds graphs. | [`crates/mapal-rewrite/src/plan.rs:71`](../crates/mapal-rewrite/src/plan.rs#L71) | [rewrite: the fixpoint pipeline](#t-rewrite), [Inlining](#t-analyze_inline), [Loop lifting](#t-analyze_lift), [Common-subexpression elimination](#t-analyze_cse) |
+| **Fixpoint iteration with round cap** | algorithm | Rounds repeat until all plans are empty or 32 rounds, with validation after each rebuild. | [`crates/mapal-rewrite/src/driver.rs:111`](../crates/mapal-rewrite/src/driver.rs#L111) | [rewrite: the fixpoint pipeline](#t-rewrite) |
+| **Value-numbering CSE** | algorithm | Operations with the same op and same source are merged; views key by constant index value outside guard arms. | [`crates/mapal-rewrite/src/graph_rewrites.rs:554`](../crates/mapal-rewrite/src/graph_rewrites.rs#L554) | [Common-subexpression elimination](#t-analyze_cse) |
 | **Liveness-based DCE** | algorithm | Backward reachability from outputs and effects; anything that may trap or diverge is pinned live. | [`crates/mapal-rewrite/src/graph_rewrites.rs:34`](../crates/mapal-rewrite/src/graph_rewrites.rs#L34) | [Dead-code elimination](#t-analyze_dce) |
 | **Functor law as rewrite rule** | design pattern | Map fusion justified by map g after map f equals map (g after f); each pass names its law and preconditions. | [`crates/mapal-rewrite/src/functor_laws.rs:32`](../crates/mapal-rewrite/src/functor_laws.rs#L32) | [Map fusion](#t-analyze_map_fusion) |
 | **Body substitution (inlining and fusion synthesis)** | algorithm | A callee or fused body is rebuilt in the caller with its input mapped to the call source and fresh ids. | [`crates/mapal-rewrite/src/replay/inline.rs:13`](../crates/mapal-rewrite/src/replay/inline.rs#L13) | [Replay](#t-replay), [Inlining](#t-analyze_inline), [Map fusion](#t-analyze_map_fusion) |
 | **Evaluate at compile time with the oracle** | design pattern | Static values are computed by the interpreter itself, so they are exact on every number face. | [`crates/mapal-rewrite/src/statics.rs:34`](../crates/mapal-rewrite/src/statics.rs#L34) | [Static folding](#t-fold_static) |
-| **By-value intake and no-op shortcut** | design pattern | The graph is moved in; an all-empty round returns it without a rebuild. | [`crates/mapal-rewrite/src/driver.rs:70`](../crates/mapal-rewrite/src/driver.rs#L70) | [rewrite: the fixpoint pipeline](#t-rewrite) |
-| **Random program generator (testgen)** | design pattern | A proptest script of steps is built into a sealed graph or source text, used to validate rules on programs they were not designed on; checked in parallel. | [`crates/mapal-rewrite/tests/testgen/mod.rs:203`](../crates/mapal-rewrite/tests/testgen/mod.rs#L203) | [Rewrite preserves the interpreter's result](#g-nat_semantics), [Facts agree with the interpreter](#g-nat_facts_hold) |
+| **By-value intake and no-op shortcut** | design pattern | The graph is moved in; an all-empty round returns it without a rebuild. | [`crates/mapal-rewrite/src/driver.rs:100`](../crates/mapal-rewrite/src/driver.rs#L100) | [rewrite: the fixpoint pipeline](#t-rewrite) |
+| **Random program generator (testgen)** | design pattern | A proptest script of steps is built into a sealed graph or source text, used to validate rules on programs they were not designed on; checked in parallel. | [`crates/mapal-rewrite/tests/testgen/mod.rs:269`](../crates/mapal-rewrite/tests/testgen/mod.rs#L269) | [Rewrite preserves the interpreter's result](#g-nat_semantics), [Facts agree with the interpreter](#g-nat_facts_hold) |
 | **Rule data table** | data structure | The Zip/Enumerate naturality laws kept as a const table. | [`crates/mapal-rewrite/src/naturality.rs:30`](../crates/mapal-rewrite/src/naturality.rs#L30) | [rewrite: the fixpoint pipeline](#t-rewrite) |
 
 </details>
@@ -1679,9 +1700,9 @@ flowchart LR
 
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
-| [Rewrite preserves the interpreter's result](#g-nat_semantics) | Evaluating the graph before and after rewriting gives the same result, traps included. | [`crates/mapal-rewrite/tests/property.rs:67`](../crates/mapal-rewrite/tests/property.rs#L67) |
+| [Rewrite preserves the interpreter's result](#g-nat_semantics) | Evaluating the graph before and after rewriting gives the same result, traps included. | [`crates/mapal-rewrite/tests/property.rs:70`](../crates/mapal-rewrite/tests/property.rs#L70) |
 | [Replaying nothing changes nothing](#g-nat_identity) | Replaying with an empty plan reproduces a valid graph equal to the original for every example. | [`crates/mapal-rewrite/tests/identity.rs:55`](../crates/mapal-rewrite/tests/identity.rs#L55) |
-| [Rewrite is deterministic and idempotent](#g-nat_idempotent) | Rewriting twice equals rewriting once, and the same input always gives the same output. | [`crates/mapal-rewrite/tests/property.rs:151`](../crates/mapal-rewrite/tests/property.rs#L151) |
+| [Rewrite is deterministic and idempotent](#g-nat_idempotent) | Rewriting twice equals rewriting once, and the same input always gives the same output. | [`crates/mapal-rewrite/tests/property.rs:223`](../crates/mapal-rewrite/tests/property.rs#L223) |
 
 <a id="c-interp"></a>
 
@@ -1727,13 +1748,16 @@ flowchart LR
 **Guarantees: **[Same graph, same result](#g-interp.nat.det), [The default face lies inside the bound](#g-interp.nat.bound), [Traps and divergence are outcomes, not panics](#g-interp.nat.traps), [Compiled code agrees with the interpreter within the bound](#g-interp.nat.oracle)
 
 <details>
-<summary>Files (5)</summary>
+<summary>Files (8)</summary>
 
 [`crates/mapal-interp/src/lib.rs:1`](../crates/mapal-interp/src/lib.rs#L1)  
 [`crates/mapal-interp/src/eval.rs:1`](../crates/mapal-interp/src/eval.rs#L1)  
 [`crates/mapal-interp/src/loops.rs:1`](../crates/mapal-interp/src/loops.rs#L1)  
 [`crates/mapal-interp/src/value.rs:1`](../crates/mapal-interp/src/value.rs#L1)  
-[`crates/mapal-interp/src/bound.rs:1`](../crates/mapal-interp/src/bound.rs#L1)
+[`crates/mapal-interp/src/bound.rs:1`](../crates/mapal-interp/src/bound.rs#L1)  
+[`crates/mapal-interp/src/bound/past.rs:1`](../crates/mapal-interp/src/bound/past.rs#L1)  
+[`crates/mapal-interp/src/bound/unary.rs:1`](../crates/mapal-interp/src/bound/unary.rs#L1)  
+[`crates/mapal-interp/src/bound/guard.rs:1`](../crates/mapal-interp/src/bound/guard.rs#L1)
 
 </details>
 
@@ -1756,11 +1780,12 @@ flowchart LR
   n8["TrapKind"]
   n9["Embedded static value"]
   n10["RValue / interpreter result"]
+  n11["Vals (values past the bound)"]
   n1 -->|"Abort::into_outcome"| n0
   n2 ~~~ n3 ~~~ n4 ~~~ n5
   n6 ~~~ n7 ~~~ n8 ~~~ n9
-  n10
-  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10 k_interp
+  n10 ~~~ n11
+  class n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11 k_interp
   classDef k_syntax fill:#38bdf830,stroke:#38bdf8,stroke-width:2px
   classDef k_lower fill:#a78bfa30,stroke:#a78bfa,stroke-width:2px
   classDef k_check fill:#f472b630,stroke:#f472b6,stroke-width:2px
@@ -1781,12 +1806,12 @@ flowchart LR
 ```
 
 <details open>
-<summary>Objects (11)</summary>
+<summary>Objects (12)</summary>
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
-| <a id="o-Values.bound"></a>**Bound** | A printed value's error bound split by source: member rounding, summation order, fma, comparison flip, math builtin. | [`crates/mapal-interp/src/bound.rs:60`](../crates/mapal-interp/src/bound.rs#L60) | Vec<Bound> returned by run_bound, one per print |  |
-| <a id="o-Values.tape"></a>**Tape** | Record of every float operation of the exact run: operands, partial derivatives, own deviation. | [`crates/mapal-interp/src/bound.rs:146`](../crates/mapal-interp/src/bound.rs#L146) | thread-local TAPE (RefCell<Option<Tape>>) during run_bound |  |
+| <a id="o-Values.bound"></a>**Bound** | A printed value's error bound split by source: member rounding, summation order, fma, comparison flip, math builtin. | [`crates/mapal-interp/src/bound.rs:109`](../crates/mapal-interp/src/bound.rs#L109) | Vec<Bound> returned by run_bound, one per print |  |
+| <a id="o-Values.tape"></a>**Tape** | Record of every float operation of the exact run: operands, partial derivatives, own deviation. | [`crates/mapal-interp/src/bound.rs:272`](../crates/mapal-interp/src/bound.rs#L272) | thread-local TAPE (RefCell<Option<Tape>>) during run_bound |  |
 | <a id="o-Values.evalctx"></a>**EvalCtx** | Working state of one function evaluation: value of each object, staged product slots, guard sites, gated morphisms. | [`crates/mapal-interp/src/eval.rs:20`](../crates/mapal-interp/src/eval.rs#L20) | compiler heap, one per function call |  |
 | <a id="o-Values.runresult-outcome-bound"></a>**RunResult / Outcome / Bound** | Output text, how it ended, each printed float's composed bound. | [`crates/mapal-interp/src/lib.rs:40`](../crates/mapal-interp/src/lib.rs#L40) | compiler heap | [Command line](#c-cli) |
 | <a id="o-Values.runresult"></a>**RunResult** | Outcome plus the printed output text. | [`crates/mapal-interp/src/lib.rs:33`](../crates/mapal-interp/src/lib.rs#L33) | returned by value; output is a String |  |
@@ -1794,8 +1819,9 @@ flowchart LR
 | <a id="o-Values.outcome"></a>**Outcome** | How a run ended: Done(value), Diverged, Trapped(kind), ReadFailed(message). | [`crates/mapal-interp/src/value.rs:61`](../crates/mapal-interp/src/value.rs#L61) | returned by value |  |
 | <a id="o-Values.rvalue"></a>**RValue** | A runtime value: scalar, tuple, struct, array (shared), world token with its log, tracked scalar (for bounds), unit. | [`crates/mapal-interp/src/value.rs:14`](../crates/mapal-interp/src/value.rs#L14) | compiler process heap while the oracle runs; arrays in Rc<Vec<RValue>> |  |
 | <a id="o-Values.trapkind"></a>**TrapKind** | DivZero or IndexOob. | [`crates/mapal-interp/src/value.rs:51`](../crates/mapal-interp/src/value.rs#L51) | inside Outcome |  |
-| <a id="o-Values.embedded-static-value"></a>**Embedded static value** | A value the interpreter computed at compile time and spliced into the graph as constants. | [`crates/mapal-rewrite/src/plan.rs:65`](../crates/mapal-rewrite/src/plan.rs#L65) | compiler heap, then constants inside the new graph | [Rewrites](#c-rewrite) |
-| <a id="o-Values.rvalue-interpreter-result"></a>**RValue / interpreter result** | The interpreter's value for a program or call, compared before and after a rewrite (floats within tolerance). | [`crates/mapal-rewrite/tests/property.rs:47`](../crates/mapal-rewrite/tests/property.rs#L47) | test heap | [Rewrites](#c-rewrite) |
+| <a id="o-Values.embedded-static-value"></a>**Embedded static value** | A value the interpreter computed at compile time and spliced into the graph as constants. | [`crates/mapal-rewrite/src/plan.rs:71`](../crates/mapal-rewrite/src/plan.rs#L71) | compiler heap, then constants inside the new graph | [Rewrites](#c-rewrite) |
+| <a id="o-Values.rvalue-interpreter-result"></a>**RValue / interpreter result** | The interpreter's value for a program or call, compared before and after a rewrite (floats within tolerance). | [`crates/mapal-rewrite/tests/property.rs:50`](../crates/mapal-rewrite/tests/property.rs#L50) | test heap | [Rewrites](#c-rewrite) |
+| <a id="o-Values.vals-past"></a>**Vals (values past the bound)** | The values beyond the composed bound of a gated float result, tracked case by case from the one value they leave through, so the value gate compares a past value to what the interpreter prints. | [`crates/mapal-interp/src/bound/past.rs:26`](../crates/mapal-interp/src/bound/past.rs#L26) | interpreter heap while a bound run is checked |  |
 
 </details>
 
@@ -1806,7 +1832,7 @@ flowchart LR
 |---|---|---|---|
 | **component** | `RValue (product)` → `RValue (slot k)` | Take a component of a runtime product. | [`crates/mapal-interp/src/eval/helpers.rs:64`](../crates/mapal-interp/src/eval/helpers.rs#L64) |
 | **eval_fn** | `FuncId and RValue (argument)` → `RValue (result)` | Evaluate one function on an argument. | [`crates/mapal-interp/src/eval.rs:84`](../crates/mapal-interp/src/eval.rs#L84) |
-| **native_observable** | `RunResult` → `(stdout, exit code)` | What the compiled program must print and exit with. | [`crates/mapal-interp/src/lib.rs:252`](../crates/mapal-interp/src/lib.rs#L252) |
+| **native_observable** | `RunResult` → `(stdout, exit code)` | What the compiled program must print and exit with. | [`crates/mapal-interp/src/lib.rs:260`](../crates/mapal-interp/src/lib.rs#L260) |
 | **render** | `Value` → `String` | Print a scalar the way the program shows it. | [`crates/mapal-interp/src/value.rs:113`](../crates/mapal-interp/src/value.rs#L113) |
 | **Abort::into_outcome** | `Abort` → `Outcome` | Lift an early exit to the public outcome. | [`crates/mapal-interp/src/value.rs:97`](../crates/mapal-interp/src/value.rs#L97) |
 
@@ -1822,7 +1848,7 @@ flowchart LR
 | <a id="t-interp.loop"></a>**run_loop (guard-first loop driver)** | [Flow](#cat-Flow): `(loop SCC`<br>[Facts](#cat-Facts): `(loop_plan`<br>→ [Values](#cat-Values) | process | Per trip: decide and exit first, advance only if continuing, so speculative reads never happen on the exit step. | [`crates/mapal-interp/src/loops.rs:31`](../crates/mapal-interp/src/loops.rs#L31) | EvalCtx.env, staging buffers reset per trip |
 | <a id="t-interp.guard"></a>**Phi handler (gated arms)** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts): `(guard_plan`<br>→ [Values](#cat-Values) | process | Arm work that may trap or is heavy runs only when the condition picks that arm. | [`crates/mapal-interp/src/eval.rs:107`](../crates/mapal-interp/src/eval.rs#L107) | EvalCtx.guards and EvalCtx.gated |
 | <a id="t-interp.cone"></a>**eval_values / eval_values_once / static_cone** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts): `(static roots`<br>→ [Values](#cat-Values) | process | Evaluate only the cone of values feeding chosen root objects; used to embed compile-time constants. | [`crates/mapal-interp/src/lib.rs:127`](../crates/mapal-interp/src/lib.rs#L127) | SecondaryMap of the wanted objects; results Vec<Option<RValue>> |
-| <a id="t-interp.bound"></a>**run_bound (record tape, reverse sweep)** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts): `(precision_plan, step_algebra`<br>→ [Values](#cat-Values): `(Bound` | functor | Run exactly, record each float op, then one backward pass per printed value gives how far fast realizations may differ (reduced-precision members, summation order, fma, math builtins). | [`crates/mapal-interp/src/bound.rs:170`](../crates/mapal-interp/src/bound.rs#L170) | thread-local Tape; Bound per print |
+| <a id="t-interp.bound"></a>**run_bound (record tape, reverse sweep)** | [Flow](#cat-Flow)<br>[Facts](#cat-Facts): `(precision_plan, step_algebra`<br>→ [Values](#cat-Values): `(Bound` | functor | Run exactly, record each float op, then one backward pass per printed value gives how far fast realizations may differ (reduced-precision members, summation order, fma, math builtins). | [`crates/mapal-interp/src/bound.rs:295`](../crates/mapal-interp/src/bound.rs#L295) | thread-local Tape; Bound per print |
 | <a id="t-interp.weakest"></a>**run_weakest** | [Flow](#cat-Flow)<br>→ [Values](#cat-Values): `(RunResult` | process | Run with every admitted reduced-precision multiply taken at its coarsest grid, giving the opposite extreme of the oracle. | [`crates/mapal-interp/src/lib.rs:85`](../crates/mapal-interp/src/lib.rs#L85) | thread-local WEAKEST flag in eval.rs |
 | <a id="t-interp.math"></a>**Math and Narrow ops via ir Native Arith** | [Values](#cat-Values): `(scalar`<br>[Types](#cat-Types)<br>→ [Values](#cat-Values): `(scalar` | process | Evaluate exp/sqrt/sin/cos and narrow rounding with the same definitions a backend prints. | [`crates/mapal-interp/src/eval.rs:107`](../crates/mapal-interp/src/eval.rs#L107) | Native<B> in crates/mapal-ir/src/math.rs |
 
@@ -1836,10 +1862,10 @@ flowchart LR
 | **Fuel (step budget) for total evaluation** | design pattern | A u64 budget decremented per step so every run halts with Done, Diverged or Trapped. | [`crates/mapal-interp/src/eval.rs:62`](../crates/mapal-interp/src/eval.rs#L62) | [run / run_ordered](#t-interp.run), [eval_fn_within (walk operations in topological order)](#t-interp.eval), [eval_values / eval_values_once / static_cone](#t-interp.cone) |
 | **Result as early-exit channel (Abort)** | design pattern | Traps, divergence and read failure travel as Err and are lifted once at the entry. | [`crates/mapal-interp/src/value.rs:86`](../crates/mapal-interp/src/value.rs#L86) | [run / run_ordered](#t-interp.run), [eval_fn_within (walk operations in topological order)](#t-interp.eval) |
 | **Guard-first loop evaluation** | algorithm | Decide and exit cone evaluated before the advance cone. | [`crates/mapal-interp/src/loops.rs:31`](../crates/mapal-interp/src/loops.rs#L31) | [run_loop (guard-first loop driver)](#t-interp.loop) |
-| **Reverse-mode derivative tape (first-order error composition)** | algorithm | Record partial derivatives forward, sweep backward per output to compose deviations along the program. | [`crates/mapal-interp/src/bound.rs:249`](../crates/mapal-interp/src/bound.rs#L249) | [run_bound (record tape, reverse sweep)](#t-interp.bound) |
+| **Reverse-mode derivative tape (first-order error composition)** | algorithm | Record partial derivatives forward, sweep backward per output to compose deviations along the program. | [`crates/mapal-interp/src/bound.rs:379`](../crates/mapal-interp/src/bound.rs#L379) | [run_bound (record tape, reverse sweep)](#t-interp.bound) |
 | **Shared immutable arrays (Rc) with staging slots for products** | data structure | Arrays are reference counted; products are assembled in staging buffers slot by slot, matching Pair edges. | [`crates/mapal-interp/src/eval/helpers.rs:74`](../crates/mapal-interp/src/eval/helpers.rs#L74) | [eval_fn_within (walk operations in topological order)](#t-interp.eval) |
-| **Cone evaluation (evaluate only what a root reads)** | algorithm | Restrict the walk to the set of objects feeding wanted roots. | [`crates/mapal-interp/src/lib.rs:201`](../crates/mapal-interp/src/lib.rs#L201) | [eval_values / eval_values_once / static_cone](#t-interp.cone) |
-| **Thread-local recorders (tape, weakest flag, read failure)** | design pattern | Optional modes switched by scoped thread-local state so the common path has no extra parameters. | [`crates/mapal-interp/src/bound.rs:170`](../crates/mapal-interp/src/bound.rs#L170) | [run_bound (record tape, reverse sweep)](#t-interp.bound), [run_weakest](#t-interp.weakest) |
+| **Cone evaluation (evaluate only what a root reads)** | algorithm | Restrict the walk to the set of objects feeding wanted roots. | [`crates/mapal-interp/src/lib.rs:202`](../crates/mapal-interp/src/lib.rs#L202) | [eval_values / eval_values_once / static_cone](#t-interp.cone) |
+| **Thread-local recorders (tape, weakest flag, read failure)** | design pattern | Optional modes switched by scoped thread-local state so the common path has no extra parameters. | [`crates/mapal-interp/src/bound.rs:295`](../crates/mapal-interp/src/bound.rs#L295) | [run_bound (record tape, reverse sweep)](#t-interp.bound), [run_weakest](#t-interp.weakest) |
 
 </details>
 
@@ -1850,7 +1876,7 @@ flowchart LR
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
 | [Same graph, same result](#g-interp.nat.det) | Running twice gives the identical outcome and output (no hash maps, no clocks in the value path). | [`crates/mapal-interp/tests/determinism.rs:59`](../crates/mapal-interp/tests/determinism.rs#L59)<br>[`crates/mapal-interp/tests/determinism.rs:49`](../crates/mapal-interp/tests/determinism.rs#L49) |
-| [The default face lies inside the bound](#g-interp.nat.bound) | The weakest-precision run differs from the exact run by at most the composed error bound. | [`crates/mapal-interp/tests/bound.rs:86`](../crates/mapal-interp/tests/bound.rs#L86)<br>[`crates/mapal-interp/tests/bound.rs:124`](../crates/mapal-interp/tests/bound.rs#L124) |
+| [The default face lies inside the bound](#g-interp.nat.bound) | The weakest-precision run differs from the exact run by at most the composed error bound. | [`crates/mapal-interp/tests/bound.rs:87`](../crates/mapal-interp/tests/bound.rs#L87)<br>[`crates/mapal-interp/tests/bound.rs:136`](../crates/mapal-interp/tests/bound.rs#L136) |
 | [Traps and divergence are outcomes, not panics](#g-interp.nat.traps) | An out-of-range index, a zero division or running out of steps gives Trapped or Diverged rather than a crash. | [`crates/mapal-interp/tests/traps.rs:111`](../crates/mapal-interp/tests/traps.rs#L111)<br>[`crates/mapal-interp/tests/traps.rs:40`](../crates/mapal-interp/tests/traps.rs#L40)<br>[`crates/mapal-interp/tests/divergence.rs:60`](../crates/mapal-interp/tests/divergence.rs#L60) |
 | [Compiled code agrees with the interpreter within the bound](#g-interp.nat.oracle) | The compiled program's printed values equal the interpreter's within the interpreter's bound; the check lives in the backend tests. | [`crates/backends/llvm/tests/differential/basics.rs:10`](../crates/backends/llvm/tests/differential/basics.rs#L10)<br>[`crates/backends/llvm/tests/differential/batching.rs:274`](../crates/backends/llvm/tests/differential/batching.rs#L274) |
 
@@ -1966,9 +1992,9 @@ flowchart LR
 | <a id="o-Target.devicequery"></a>**DeviceQuery** | What the driver reports about device 0 (compute capability, SMs, registers, shared memory, L2, clocks, memory bus). | [`crates/backends/llvm/src/profile/calib.rs:61`](../crates/backends/llvm/src/profile/calib.rs#L61) | compiler process stack, built from cuDeviceGetAttribute answers |  |
 | <a id="o-Target.gpu"></a>**Gpu** | The facts of one GPU SM and chip: threads per warp, number of SMs, registers, shared memory, L2 bytes, clock, capabilities, and an optional measured cost table. | [`crates/backends/llvm/src/profile/facts.rs:113`](../crates/backends/llvm/src/profile/facts.rs#L113) | compiler process: inside TargetProfile (Copy struct, no heap) | [LLVM backend](#c-llvm) |
 | <a id="o-Target.matrixop-mmashape-mmafmt"></a>**MatrixOp / MmaShape / MmaFmt** | One matrix-multiply instruction as geometry (rows x columns x depth, operand formats, where operands live, rate per clock). | [`crates/backends/llvm/src/profile/matrix.rs:79`](../crates/backends/llvm/src/profile/matrix.rs#L79) | compiler process: static tables inside Caps | [LLVM backend](#c-llvm) |
-| <a id="o-Target.placefacts"></a>**PlaceFacts** | The extra measured numbers the machine model reads: per-operation efficiency curves, primitive rates and latencies, L2 keep, hit curve, sustained clock, each with where it came from. | [`crates/backends/llvm/src/profile/facts.rs:220`](../crates/backends/llvm/src/profile/facts.rs#L220) | compiler process: a static table per part (PLACE_RTX_5080 and others) referenced from TargetProfile::place | [LLVM backend](#c-llvm) |
+| <a id="o-Target.placefacts"></a>**PlaceFacts** | The extra measured numbers the machine model reads: per-operation efficiency curves, primitive rates and latencies, L2 keep, hit curve, sustained clock, each with where it came from. | [`crates/backends/llvm/src/profile/facts.rs:229`](../crates/backends/llvm/src/profile/facts.rs#L229) | compiler process: a static table per part (PLACE_RTX_5080 and others) referenced from TargetProfile::place | [LLVM backend](#c-llvm) |
 | <a id="o-Target.targetprofile"></a>**TargetProfile** | One part's whole description: name, CPU or GPU class, cache sizes, vector widths, and (for a GPU) the Gpu facts plus measured costs. | [`crates/backends/llvm/src/profile/target.rs:8`](../crates/backends/llvm/src/profile/target.rs#L8) | compiler process: a const in the binary's read-only data (hand profiles such as RTX_5080) or one built at start-up and leaked into a static (native-gpu) | [LLVM backend](#c-llvm) |
-| <a id="o-Target.costover"></a>**CostOver** | A list of optional overrides, one slot per DeviceCost field, read from a calibration line. | [`crates/backends/llvm/src/profile/device_cost.rs:367`](../crates/backends/llvm/src/profile/device_cost.rs#L367) | compiler process stack |  |
+| <a id="o-Target.costover"></a>**CostOver** | A list of optional overrides, one slot per DeviceCost field, read from a calibration line. | [`crates/backends/llvm/src/profile/device_cost.rs:379`](../crates/backends/llvm/src/profile/device_cost.rs#L379) | compiler process stack |  |
 | <a id="o-Target.src"></a>**Src** | A tag that goes with every number: measured, queried, declared, derived or nominal. Derived and nominal numbers are marked as less certain. | [`crates/mapal-place/src/fact.rs:7`](../crates/mapal-place/src/fact.rs#L7) | compiler process: inside every Fact |  |
 
 </details>
@@ -1978,7 +2004,7 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **calib_line** | `calibration text, key` → `CostOver` | Reads one device's line into numbers. | [`crates/backends/llvm/src/profile/calib.rs:264`](../crates/backends/llvm/src/profile/calib.rs#L264) |
+| **calib_line** | `calibration text, key` → `CostOver` | Reads one device's line into numbers. | [`crates/backends/llvm/src/profile/calib.rs:265`](../crates/backends/llvm/src/profile/calib.rs#L265) |
 | **calib_supply** | `calibration key` → `calibration text` | Finds the calibration text: env file, cache file, then the committed line, or none. | [`crates/backends/llvm/src/profile/calib.rs:36`](../crates/backends/llvm/src/profile/calib.rs#L36) |
 | **caps_of_cc** | `compute capability` → `Caps` | Turns the compute capability into the instruction abilities once, at the boundary. | [`crates/backends/llvm/src/profile/matrix.rs:343`](../crates/backends/llvm/src/profile/matrix.rs#L343) |
 | **native_gpu** | `device query + calib file` → `TargetProfile` | Query the driver and read measured calibration; never a name lookup. | [`crates/backends/llvm/src/profile/native.rs:92`](../crates/backends/llvm/src/profile/native.rs#L92) |
@@ -1988,10 +2014,10 @@ flowchart LR
 | **DeviceQuery::calib_key** | `DeviceQuery` → `calibration key (String)` | Turns the physical facts into the key that finds this part's calibration line. | [`crates/backends/llvm/src/profile/calib.rs:138`](../crates/backends/llvm/src/profile/calib.rs#L138) |
 | **DeviceQuery::device** | `CUDA driver` → `DeviceQuery` | Asks the driver (libcuda opened at run time) for device 0's attributes. | [`crates/backends/llvm/src/profile/calib.rs:111`](../crates/backends/llvm/src/profile/calib.rs#L111) |
 | **DeviceQuery::profile** | `DeviceQuery, calibration text` → `TargetProfile` | Builds the profile of this machine's GPU from the query and the measured rates. | [`crates/backends/llvm/src/profile/calib.rs:149`](../crates/backends/llvm/src/profile/calib.rs#L149) |
-| **Gpu::dram_bytes_per_us_per_sm** | `Gpu` → `rate` | The share of memory bandwidth one SM gets. | [`crates/backends/llvm/src/profile/plan.rs:526`](../crates/backends/llvm/src/profile/plan.rs#L526) |
-| **Gpu::l2_keep_bytes** | `Gpu` → `bytes` | How many bytes of a repeatedly read set the L2 actually keeps. | [`crates/backends/llvm/src/profile/plan.rs:382`](../crates/backends/llvm/src/profile/plan.rs#L382) |
-| **Gpu::warps_per_scheduler** | `Gpu, grid size` → `count` | How full a grid keeps the chip's schedulers. | [`crates/backends/llvm/src/profile/plan.rs:539`](../crates/backends/llvm/src/profile/plan.rs#L539) |
-| **TargetProfile::gpu** | `TargetProfile` → `Gpu (optional)` | Picks out the GPU facts, if this is a GPU profile. | [`crates/backends/llvm/src/profile/target.rs:586`](../crates/backends/llvm/src/profile/target.rs#L586) |
+| **Gpu::dram_bytes_per_us_per_sm** | `Gpu` → `rate` | The share of memory bandwidth one SM gets. | [`crates/backends/llvm/src/profile/plan.rs:574`](../crates/backends/llvm/src/profile/plan.rs#L574) |
+| **Gpu::l2_keep_bytes** | `Gpu` → `bytes` | How many bytes of a repeatedly read set the L2 actually keeps. | [`crates/backends/llvm/src/profile/plan.rs:402`](../crates/backends/llvm/src/profile/plan.rs#L402) |
+| **Gpu::warps_per_scheduler** | `Gpu, grid size` → `count` | How full a grid keeps the chip's schedulers. | [`crates/backends/llvm/src/profile/plan.rs:587`](../crates/backends/llvm/src/profile/plan.rs#L587) |
+| **TargetProfile::gpu** | `TargetProfile` → `Gpu (optional)` | Picks out the GPU facts, if this is a GPU profile. | [`crates/backends/llvm/src/profile/target.rs:650`](../crates/backends/llvm/src/profile/target.rs#L650) |
 
 </details>
 
@@ -2005,7 +2031,7 @@ flowchart LR
 | <a id="t-query"></a>**Ask the driver** | [Target](#cat-Target): `CUDA driver`<br>→ [Target](#cat-Target): `DeviceQuery` | process | Loads libcuda.so.1 at run time and reads attributes. | [`crates/backends/llvm/src/profile/detect.rs:8`](../crates/backends/llvm/src/profile/detect.rs#L8) | compiler process stack |
 | <a id="t-supply"></a>**Find the calibration** | [Target](#cat-Target): `calibration key`<br>→ [Target](#cat-Target): `calibration text` | process | Env file, cache file, committed line in that order. | [`crates/backends/llvm/src/profile/calib.rs:36`](../crates/backends/llvm/src/profile/calib.rs#L36) | reads a file from disk; text kept in the process |
 | <a id="t-assemble"></a>**Assemble the profile** | [Target](#cat-Target): `DeviceQuery`<br>[Target](#cat-Target): `CostOver`<br>→ [Target](#cat-Target): `TargetProfile` | functor | Fills Gpu, Caps and DeviceCost; fills the PlaceFacts fields from the calibration's place.* keys. | [`crates/backends/llvm/src/profile/calib.rs:149`](../crates/backends/llvm/src/profile/calib.rs#L149) | compiler process heap, then leaked |
-| <a id="t-choose-rungs"></a>**Choose optimization switches from properties** | [Target](#cat-Target): `Gpu`<br>[Target](#cat-Target): `site fill`<br>→ [Schedule](#cat-Schedule): `GpuRungs` | functor | Maps a chip and a site's fill to the switches, using thresholds that sit between the nearest measured winner and loser. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | compiler process, pure function evaluated per site while emitting |
+| <a id="t-choose-rungs"></a>**Choose optimization switches from properties** | [Target](#cat-Target): `Gpu`<br>[Target](#cat-Target): `site fill`<br>→ [Schedule](#cat-Schedule): `GpuRungs` | functor | Maps a chip and a site's fill to the switches, using thresholds that sit between the nearest measured winner and loser. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | compiler process, pure function evaluated per site while emitting |
 
 </details>
 
@@ -2019,9 +2045,9 @@ flowchart LR
 | **Capabilities as geometry** | design pattern | Instructions are described by what they move and compute, so rules never compare versions. | [`crates/backends/llvm/src/profile/caps.rs:12`](../crates/backends/llvm/src/profile/caps.rs#L12) | [Assemble the profile](#t-assemble) |
 | **Probe sweep to knee** | algorithm | Each primitive is swept over how much work a unit keeps in flight; rate is the best point, concurrency the least in flight reaching 90 percent of it. | [`benches/local/place_calib.cu:1`](../benches/local/place_calib.cu#L1) | [Calibration probes](#t-measure) |
 | **Static table per part** | data structure | A constant struct per known part, plus a lookup by physical key for new ones. | [`crates/backends/llvm/src/profile/place_rtx_5080.rs:66`](../crates/backends/llvm/src/profile/place_rtx_5080.rs#L66) | [Assemble the profile](#t-assemble) |
-| **Threshold between nearest winner and loser** | algorithm | Each rule's cut is placed between the closest measured case that won and the closest that lost, then replayed. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | [Choose optimization switches from properties](#t-choose-rungs) |
+| **Threshold between nearest winner and loser** | algorithm | Each rule's cut is placed between the closest measured case that won and the closest that lost, then replayed. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | [Choose optimization switches from properties](#t-choose-rungs) |
 | **Plan and replay** | design pattern | Decisions are stored as data (a tsv of measurements) and a test replays them against the rule code. | [`crates/backends/llvm/src/rung_replay.tsv:1`](../crates/backends/llvm/src/rung_replay.tsv#L1) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
-| **ON/OFF measurement arms** | design pattern | Every optimization switch can be forced on or off from the command line for A/B timing; defaults come from the rules only. | [`crates/backends/llvm/src/gpu_arms.rs:544`](../crates/backends/llvm/src/gpu_arms.rs#L544) | [Choose optimization switches from properties](#t-choose-rungs) |
+| **ON/OFF measurement arms** | design pattern | Every optimization switch can be forced on or off from the command line for A/B timing; defaults come from the rules only. | [`crates/backends/llvm/src/gpu_arms.rs:604`](../crates/backends/llvm/src/gpu_arms.rs#L604) | [Choose optimization switches from properties](#t-choose-rungs) |
 
 </details>
 
@@ -2032,8 +2058,8 @@ flowchart LR
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
 | [The native profile is the query plus the calibration](#g-nt-native-reads-claims) | For every device query and calibration line, the native profile equals the one built from those two inputs alone (no name lookup). | [`crates/backends/llvm/src/rules/native_tests.rs:50`](../crates/backends/llvm/src/rules/native_tests.rs#L50) |
-| [The rules agree with every cited measurement](#g-nt-rung-replay) | For every recorded measurement, what the rules decide matches the measured winner, or the line is marked open. | [`crates/backends/llvm/src/rules/tests.rs:124`](../crates/backends/llvm/src/rules/tests.rs#L124) |
-| [The rules ignore names](#g-nt-no-names) | Two parts with the same properties take the same switches. | [`crates/backends/llvm/src/rules/tests.rs:407`](../crates/backends/llvm/src/rules/tests.rs#L407) |
+| [The rules agree with every cited measurement](#g-nt-rung-replay) | For every recorded measurement, what the rules decide matches the measured winner, or the line is marked open. | [`crates/backends/llvm/src/rules/tests.rs:179`](../crates/backends/llvm/src/rules/tests.rs#L179) |
+| [The rules ignore names](#g-nt-no-names) | Two parts with the same properties take the same switches. | [`crates/backends/llvm/src/rules/tests.rs:519`](../crates/backends/llvm/src/rules/tests.rs#L519) |
 
 <a id="c-machine"></a>
 
@@ -2246,11 +2272,11 @@ flowchart LR
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
 | <a id="o-Schedule.chain"></a>**Chain** | A chain of dependent launches that become one persistent kernel. | [`crates/backends/llvm/src/func/calls.rs:267`](../crates/backends/llvm/src/func/calls.rs#L267) | compiler heap | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.block-slices-stage"></a>**Block / Slices / Stage** | Rows per block, a row cut over blocks, and the staged shared-memory window. | [`crates/backends/llvm/src/func/flow.rs:204`](../crates/backends/llvm/src/func/flow.rs#L204) | compiler heap | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.umember-ukind-usrc"></a>**UMember / UKind / USrc** | A member (fold, cell, or tile), its kind, and where each input comes from. | [`crates/backends/llvm/src/func/flow.rs:84`](../crates/backends/llvm/src/func/flow.rs#L84) | compiler heap | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.unit"></a>**Unit** | A row-block group: one launch, rows threads, ordered members, operands, optional slices or stream. | [`crates/backends/llvm/src/func/flow.rs:105`](../crates/backends/llvm/src/func/flow.rs#L105) | compiler heap, inside ResidentPlan.units | [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.block-slices-stage"></a>**Block / Slices / Stage** | Rows per block, a row cut over blocks, and the staged shared-memory window. | [`crates/backends/llvm/src/func/flow.rs:210`](../crates/backends/llvm/src/func/flow.rs#L210) | compiler heap | [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.umember-ukind-usrc"></a>**UMember / UKind / USrc** | A member (fold, cell, or tile), its kind, and where each input comes from. | [`crates/backends/llvm/src/func/flow.rs:87`](../crates/backends/llvm/src/func/flow.rs#L87) | compiler heap | [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.unit"></a>**Unit** | A row-block group: one launch, rows threads, ordered members, operands, optional slices or stream. | [`crates/backends/llvm/src/func/flow.rs:108`](../crates/backends/llvm/src/func/flow.rs#L108) | compiler heap, inside ResidentPlan.units | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.arithmetic"></a>**Arithmetic** | What the kernel computes with: separate mul-add, ordered FMA, TF32/half/split matrix instructions. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:8`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L8) | compiler stack | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.combine"></a>**Combine** | How partial sums are joined: none, split atomic, workspace, stream-K. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:89`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L89) | field of Launch | [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.combine"></a>**Combine** | How partial sums are joined: none, split atomic, workspace, stream-K. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:100`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L100) | field of Launch | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.launch"></a>**Launch** | The concrete kernel choice the emitter uses: tile kind, block size, grid, combine, optimization switches. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:60`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L60) | compiler process stack, Copy | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.mmawalk"></a>**MmaWalk** | Tile grid rounds across SMs versus a stream-K walk on the matrix pipes. | [`crates/backends/llvm/src/func/gpu/mma_plan.rs:389`](../crates/backends/llvm/src/func/gpu/mma_plan.rs#L389) | compiler stack | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.sitecand"></a>**SiteCand** | One candidate launch of a site's table with its arms and flipped axes. | [`crates/backends/llvm/src/func/gpu/site_table.rs:18`](../crates/backends/llvm/src/func/gpu/site_table.rs#L18) | compiler heap | [LLVM backend](#c-llvm) |
@@ -2269,8 +2295,8 @@ flowchart LR
 | <a id="o-Schedule.residentplan"></a>**ResidentPlan** | The whole decision record of one function: uploads, keeps, device-built producers, carries, arena, units, merged launches. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) | compiler heap, a pure function of Flow, profile and optimization switches; computed before the walk | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.retaincell"></a>**RetainCell** | A cell whose output differs from the previous trip only in a row range, so later trips launch only that range. | [`crates/backends/llvm/src/func/resident.rs:315`](../crates/backends/llvm/src/func/resident.rs#L315) | compiler heap | [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.retained"></a>**Retained** | A tile site over a carried array that recomputes only the rows the last trip wrote. | [`crates/backends/llvm/src/func/retain.rs:29`](../crates/backends/llvm/src/func/retain.rs#L29) | compiler heap | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.stream"></a>**Stream** | One pass over windows of an axis (attention shape): rows per block, window, threads, cp.async, split-KV, matrix format. | [`crates/backends/llvm/src/func/stream.rs:52`](../crates/backends/llvm/src/func/stream.rs#L52) | compiler heap | [LLVM backend](#c-llvm) |
-| <a id="o-Schedule.gpuarms"></a>**GpuArms** | The user's measurement flags: which optimization switches to force ON or OFF, plus placement search arms. | [`crates/backends/llvm/src/gpu_arms.rs:544`](../crates/backends/llvm/src/gpu_arms.rs#L544) | compiler process: options passed down from the command line | [Hardware facts and rules](#c-hardware), [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.stream"></a>**Stream** | One pass over windows of an axis (attention shape): rows per block, window, threads, cp.async, split-KV, matrix format, the planned unroll of its loops, and (few rows a block) the producer's lanes a key with the cells repeated in copies. | [`crates/backends/llvm/src/func/stream.rs:57`](../crates/backends/llvm/src/func/stream.rs#L57) | compiler heap | [LLVM backend](#c-llvm) |
+| <a id="o-Schedule.gpuarms"></a>**GpuArms** | The user's measurement flags: which optimization switches to force ON or OFF, plus placement search arms. | [`crates/backends/llvm/src/gpu_arms.rs:604`](../crates/backends/llvm/src/gpu_arms.rs#L604) | compiler process: options passed down from the command line | [Hardware facts and rules](#c-hardware), [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.gpurungs"></a>**GpuRungs** | The set of on/off optimization switches chosen for one site (wide tile, async copy, split, stream-K, machine-place, ...). | [`crates/backends/llvm/src/gpu_rungs.rs:31`](../crates/backends/llvm/src/gpu_rungs.rs#L31) | compiler process: Copy struct inside each Launch | [Hardware facts and rules](#c-hardware), [LLVM backend](#c-llvm) |
 | <a id="o-Schedule.place-band-pm-place-null"></a>**PLACE_BAND_PM / PLACE_NULL** | The model's error band by bounding term and the measurement null (2 percent), derived from the replay's residuals. | [`crates/backends/llvm/src/place/search.rs:18`](../crates/backends/llvm/src/place/search.rs#L18) | constants in read-only data |  |
 | <a id="o-Schedule.emitter-lowering"></a>**Emitter (Lowering)** | One present kernel family (naive cell, FMA tile, mma, wgmma, wgmma warp-specialized) acting as a Lowering over one site and profile. | [`crates/backends/llvm/src/place/emitter.rs:9`](../crates/backends/llvm/src/place/emitter.rs#L9) | compiler stack | [LLVM backend](#c-llvm) |
@@ -2307,15 +2333,15 @@ flowchart LR
 | **flag apply** | `CLI flag text` → `EmitOpts update` | Each --gpu-off=name and similar flag toggles one arm. | [`crates/backends/llvm/src/flags.rs:8`](../crates/backends/llvm/src/flags.rs#L8) |
 | **member source** | `UMember input slot` → `USrc` | Where an input comes from: another member, global memory, the cell index, or a closed-form law. | [`crates/backends/llvm/src/func/flow.rs:52`](../crates/backends/llvm/src/func/flow.rs#L52) |
 | **kernel_id** | `TileSite, profile, contract` → `u64 id` | Content hash naming a kernel so equal sites share one. | [`crates/backends/llvm/src/func/gpu/split_plan.rs:325`](../crates/backends/llvm/src/func/gpu/split_plan.rs#L325) |
-| **launch_in** | `TileSite, TargetProfile, Order, arms` → `Launch` | The launch a site gets under an emission's order. | [`crates/backends/llvm/src/func/gpu/launch_lines.rs:338`](../crates/backends/llvm/src/func/gpu/launch_lines.rs#L338) |
-| **launch_split** | `TileSite, TargetProfile` → `Launch (split form)` | The launch with the k fold cut or streamed. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:198`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L198) |
+| **launch_in** | `TileSite, TargetProfile, Order, arms` → `Launch` | The launch a site gets under an emission's order. | [`crates/backends/llvm/src/func/gpu/launch_lines.rs:378`](../crates/backends/llvm/src/func/gpu/launch_lines.rs#L378) |
+| **launch_split** | `TileSite, TargetProfile` → `Launch (split form)` | The launch with the k fold cut or streamed. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:209`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L209) |
 | **arena offset** | `ObjectId` → `byte offset` | Where a member sits in the arena slab. | [`crates/backends/llvm/src/func/resident/arena.rs:181`](../crates/backends/llvm/src/func/resident/arena.rs#L181) |
 | **chain stream** | `MorphismId` → `stream number` | Which stream each straight-line device site goes on. | [`crates/backends/llvm/src/func/resident/plan.rs:405`](../crates/backends/llvm/src/func/resident/plan.rs#L405) |
 | **upload / keep / elem** | `ObjectId` → `copy decision` | Per object: copy in after producer, never copy out, or copy out one element. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) |
 | **devgen / skip** | `MorphismId` → `Gen or skipped` | Per producer: build it on the device, or skip it because every reader is device-built. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) |
 | **free_after** | `MorphismId` → `objects freed` | Which device buffers die right after this morphism. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) |
 | **zero_by / zero_after** | `atomic site` → `kernel or step that zeroes its output` | The kernel or earliest step that clears an atomic site's output bytes. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) |
-| **launch_of** | `Schedule` → `Launch` | Turns a placed schedule back into the kernel geometry the emitter lowers. | [`crates/backends/llvm/src/place/launch.rs:361`](../crates/backends/llvm/src/place/launch.rs#L361) |
+| **launch_of** | `Schedule` → `Launch` | Turns a placed schedule back into the kernel geometry the emitter lowers. | [`crates/backends/llvm/src/place/launch.rs:377`](../crates/backends/llvm/src/place/launch.rs#L377) |
 | **lowering_of** | `Launch` → `emitter id` | Names which emitter a launch belongs to. | [`crates/backends/llvm/src/place/search.rs:536`](../crates/backends/llvm/src/place/search.rs#L536) |
 | **machine_of** | `TargetProfile` → `Machine` | Reads every physical fact and its source into the target-neutral machine; missing facts become marked intervals. | [`crates/backends/llvm/src/place/machine.rs:7`](../crates/backends/llvm/src/place/machine.rs#L7) |
 | **schedule_of** | `Launch` → `Schedule` | Writes the rules' launch as a schedule, so the rules' choice can be the search's incumbent. | [`crates/backends/llvm/src/place/launch.rs:161`](../crates/backends/llvm/src/place/launch.rs#L161) |
@@ -2325,14 +2351,14 @@ flowchart LR
 | **warm_of** | `TileSite` → `which operands are already resident` | Reads the residence facts to know operands kept from the previous call. | [`crates/backends/llvm/src/place/site.rs:58`](../crates/backends/llvm/src/place/site.rs#L58) |
 | **Emitter::declare** | `Machine, Site, Schedule` → `Declared` | Each kernel family states its footprint and per-trip instruction counts. | [`crates/backends/llvm/src/place/lowering.rs:6`](../crates/backends/llvm/src/place/lowering.rs#L6) |
 | **grid_spread_pm** | `blocks, SMs` → `per mille` | How evenly a grid spreads across SMs. | [`crates/backends/llvm/src/rules.rs:74`](../crates/backends/llvm/src/rules.rs#L74) |
-| **row_split_pays** | `Gpu, row bytes` → `bool` | Split a long row fold across blocks. | [`crates/backends/llvm/src/rules.rs:169`](../crates/backends/llvm/src/rules.rs#L169) |
-| **rungs** | `Gpu, warps per scheduler, Face` → `GpuRungs` | The main rule chain: the chip's numbers plus the site's fill give the optimization switch values. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) |
-| **split_rate_pays** | `Gpu, tile` → `bool` | Does a split-precision matrix product beat the plain FMA tile at its achieved rate. | [`crates/backends/llvm/src/rules.rs:229`](../crates/backends/llvm/src/rules.rs#L229) |
-| **stream_ld_pays** | `Gpu, bytes read once` → `bool` | Mark a read-once operand as streaming so it does not push other data out of L2. | [`crates/backends/llvm/src/rules.rs:485`](../crates/backends/llvm/src/rules.rs#L485) |
+| **row_split_pays** | `Gpu, row bytes, host-issue` → `bool` | Split a long row fold across blocks, where the time saved beats the launches the split adds, each priced as the longer of its device boundary and the host's issue of it. | [`crates/backends/llvm/src/rules.rs:175`](../crates/backends/llvm/src/rules.rs#L175) |
+| **rungs** | `Gpu, warps per scheduler, Face` → `GpuRungs` | The main rule chain: the chip's numbers plus the site's fill give the optimization switch values. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) |
+| **split_rate_pays** | `Gpu, tile` → `bool` | Does a split-precision matrix product beat the plain FMA tile at its achieved rate. | [`crates/backends/llvm/src/rules.rs:240`](../crates/backends/llvm/src/rules.rs#L240) |
+| **stream_ld_pays** | `Gpu, bytes read once` → `bool` | Mark a read-once operand as streaming so it does not push other data out of L2. | [`crates/backends/llvm/src/rules.rs:496`](../crates/backends/llvm/src/rules.rs#L496) |
 | **streamk_epi_pays** | `Gpu, operand bytes` → `bool` | Does stream-K with an epilogue pay. | [`crates/backends/llvm/src/rules.rs:134`](../crates/backends/llvm/src/rules.rs#L134) |
 | **vec_cells_pay** | `Gpu, grids` → `bool` | Do vector cells beat scalar ones given the DRAM share. | [`crates/backends/llvm/src/rules.rs:91`](../crates/backends/llvm/src/rules.rs#L91) |
 | **wide_fma_pays** | `Gpu, blocks, wave` → `bool` | Does the wider FMA tile win at this grid size. | [`crates/backends/llvm/src/rules.rs:59`](../crates/backends/llvm/src/rules.rs#L59) |
-| **ws_persist_pays** | `Gpu, tiles, stages` → `bool` | Does a persistent warp-specialized kernel pay. | [`crates/backends/llvm/src/rules.rs:312`](../crates/backends/llvm/src/rules.rs#L312) |
+| **ws_persist_pays** | `Gpu, tiles, stages` → `bool` | Does a persistent warp-specialized kernel pay. | [`crates/backends/llvm/src/rules.rs:323`](../crates/backends/llvm/src/rules.rs#L323) |
 | **Lowering::slots** | `Machine, Site, op` → `Vec<Schedule>` | A lowering lists its tile schedules that fit the chip's capacities. | [`crates/mapal-place/src/lower.rs:125`](../crates/mapal-place/src/lower.rs#L125) |
 | **Lowering::declare** | `Machine, Site, Schedule` → `Declared or Refusal` | Checks constraints and gives the counts. | [`crates/mapal-place/src/lower.rs:125`](../crates/mapal-place/src/lower.rs#L125) |
 | **Lowering::search_domain / point** | `prefix of coordinates` → `allowed values / Schedule` | Exposes the schedule space as coordinates for the branch and bound. | [`crates/mapal-place/src/lower.rs:125`](../crates/mapal-place/src/lower.rs#L125) |
@@ -2396,7 +2422,7 @@ flowchart LR
 | **Incumbent with error band** | design pattern | The rules' choice stays unless the model's pick beats it by more than the measured error band, so a re-measured rate does not churn emission. | [`crates/mapal-place/src/search.rs:37`](../crates/mapal-place/src/search.rs#L37) | [Branch and bound search](#t-search) |
 | **Incumbent and candidate** | design pattern | The rules' launch is always a point of the model's space, and wins unless beaten beyond the band. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [Place one site](#t-place-site) |
 | **Memo by search key** | design pattern | A search is cached by site, part, face, arms and order in a thread-local map; related per-site memos are cleared when a search ends. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [Place one site](#t-place-site) |
-| **Scoped guards (RAII)** | design pattern | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:97`](../crates/backends/llvm/src/place/site.rs#L97) | [Placement at launch time](#t-placed-hook) |
+| **Scoped guards (RAII)** | design pattern | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:150`](../crates/backends/llvm/src/place/site.rs#L150) | [Placement at launch time](#t-placed-hook) |
 | **Forced launch for lowering** | design pattern | A thread-local FORCED launch replaces whatever the emitter would derive, so a candidate can be lowered and checked in isolation. | [`crates/backends/llvm/src/place/search.rs:70`](../crates/backends/llvm/src/place/search.rs#L70) | [Lower to check a candidate](#t-gate-lower) |
 | **Plan and replay** | design pattern | Measured arms are stored as data and every change is re-scored against them. | [`crates/backends/llvm/src/place_replay.tsv:1`](../crates/backends/llvm/src/place_replay.tsv#L1) | [The pick agrees with the measured winner](#g-nt-replay), [The error band is the replay's residuals](#g-nt-band) |
 | **Coordinate domains** | data structure | A lowering's schedule space as a list of coordinates whose allowed values depend on earlier ones, so dominated choices are narrowed before the search. | [`crates/backends/llvm/src/place/emitter.rs:76`](../crates/backends/llvm/src/place/emitter.rs#L76) | [Branch and bound search](#t-search) |
@@ -2413,10 +2439,10 @@ flowchart LR
 | [The closed form equals the LRU simulation](#g-nt-lru) | For lockstep grids the closed form equals the exact cache simulation byte for byte; for walks and staggers it is within a slice or five percent. | [`crates/mapal-place/tests/props.rs:69`](../crates/mapal-place/tests/props.rs#L69) |
 | [Time is monotone and above the bound](#g-nt-monotone) | A faster machine or a smaller site never raises the price, and the price is never below the admissible bound. | [`crates/mapal-place/tests/props.rs:322`](../crates/mapal-place/tests/props.rs#L322) |
 | [The pick does not depend on enumeration order](#g-nt-order) | Reversing every domain gives the same pick, and noise flips only picks marked open. | [`crates/mapal-place/tests/search.rs:189`](../crates/mapal-place/tests/search.rs#L189) |
-| [The pick agrees with the measured winner](#g-nt-replay) | For every row of the replay corpus the model's pick is scored against the measured winner and the rules' pick; the count of agreements may not fall. | [`crates/backends/llvm/src/place_replay.rs:455`](../crates/backends/llvm/src/place_replay.rs#L455) |
-| [The floor is admissible on every replay arm](#g-nt-floor) | For every replayed arm, the cheap floor is never above the full price. | [`crates/backends/llvm/src/place_replay.rs:261`](../crates/backends/llvm/src/place_replay.rs#L261) |
+| [The pick agrees with the measured winner](#g-nt-replay) | For every row of the replay corpus the model's pick is scored against the measured winner and the rules' pick; the count of agreements may not fall. | [`crates/backends/llvm/src/place_replay.rs:457`](../crates/backends/llvm/src/place_replay.rs#L457) |
+| [The floor is admissible on every replay arm](#g-nt-floor) | For every replayed arm, the cheap floor is never above the full price. | [`crates/backends/llvm/src/place_replay.rs:263`](../crates/backends/llvm/src/place_replay.rs#L263) |
 | [The host launches the kernel the device module holds](#g-nt-host-device) | The host launches exactly the kernel the device module contains, including when the pick is kept. | [`crates/backends/llvm/src/place/tests.rs:156`](../crates/backends/llvm/src/place/tests.rs#L156) |
-| [The error band is the replay's residuals](#g-nt-band) | The error band written in the compiler equals the one recomputed from the replay data. | [`crates/backends/llvm/src/place_replay.rs:682`](../crates/backends/llvm/src/place_replay.rs#L682) |
+| [The error band is the replay's residuals](#g-nt-band) | The error band written in the compiler equals the one recomputed from the replay data. | [`crates/backends/llvm/src/place_replay.rs:684`](../crates/backends/llvm/src/place_replay.rs#L684) |
 
 <a id="c-llvm"></a>
 
@@ -2471,7 +2497,7 @@ flowchart LR
 **Guarantees: **[A native run agrees with the interpreter](#g-host.nat_differential), [Emission is deterministic](#g-host.nat_golden), [Data movement equals what the facts require](#g-res.nat_movement), [The device agrees with the interpreter within the bound](#g-ker.nat_values), [A switch on and off compute the same values](#g-ker.nat_arms), [A merged launch equals separate launches](#g-mrg.nat_values), [Streamed attention agrees with the interpreter](#g-mrg.nat_attention)
 
 <details>
-<summary>Files (35)</summary>
+<summary>Files (38)</summary>
 
 [`crates/backends/llvm/src/lib.rs:1`](../crates/backends/llvm/src/lib.rs#L1)  
 [`crates/backends/llvm/src/module.rs:1`](../crates/backends/llvm/src/module.rs#L1)  
@@ -2479,7 +2505,6 @@ flowchart LR
 [`crates/backends/llvm/src/loops.rs:1`](../crates/backends/llvm/src/loops.rs#L1)  
 [`crates/backends/llvm/src/math.rs:1`](../crates/backends/llvm/src/math.rs#L1)  
 [`crates/backends/llvm/src/narrow.rs:1`](../crates/backends/llvm/src/narrow.rs#L1)  
-[`crates/backends/llvm/src/reuse.rs:1`](../crates/backends/llvm/src/reuse.rs#L1)  
 [`crates/backends/llvm/src/func/mod.rs:1`](../crates/backends/llvm/src/func/mod.rs#L1)  
 [`crates/backends/llvm/src/func/drive.rs:1`](../crates/backends/llvm/src/func/drive.rs#L1)  
 [`crates/backends/llvm/src/func/ops.rs:1`](../crates/backends/llvm/src/func/ops.rs#L1)  
@@ -2507,7 +2532,11 @@ flowchart LR
 [`crates/backends/llvm/src/rules.rs:1`](../crates/backends/llvm/src/rules.rs#L1)  
 [`crates/backends/llvm/src/flags.rs:1`](../crates/backends/llvm/src/flags.rs#L1)  
 [`crates/backends/llvm/src/place.rs:1`](../crates/backends/llvm/src/place.rs#L1)  
-[`crates/backends/llvm/src/place_replay.rs:1`](../crates/backends/llvm/src/place_replay.rs#L1)
+[`crates/backends/llvm/src/place_replay.rs:1`](../crates/backends/llvm/src/place_replay.rs#L1)  
+[`crates/backends/llvm/src/func/gpu/window_plan.rs:1`](../crates/backends/llvm/src/func/gpu/window_plan.rs#L1)  
+[`crates/backends/llvm/src/func/gpu/k_window.rs:1`](../crates/backends/llvm/src/func/gpu/k_window.rs#L1)  
+[`crates/backends/llvm/src/func/gpu/kgroup_plan.rs:1`](../crates/backends/llvm/src/func/gpu/kgroup_plan.rs#L1)  
+[`crates/backends/llvm/src/func/frame/carry.rs:1`](../crates/backends/llvm/src/func/frame/carry.rs#L1)
 
 </details>
 
@@ -2574,12 +2603,12 @@ flowchart LR
 | <a id="o-Code.emitopts-cuda"></a>**EmitOpts (CUDA)** | Only a perf-timing switch. | [`crates/backends/cuda/src/lib.rs:87`](../crates/backends/cuda/src/lib.rs#L87) | compiler stack | [CUDA backend](#c-cuda) |
 | <a id="o-Code.prodstruct"></a>**ProdStruct** | A struct generated for a product type. | [`crates/backends/cuda/src/module.rs:302`](../crates/backends/cuda/src/module.rs#L302) | compiler heap; a struct definition in the .cu | [CUDA backend](#c-cuda) |
 | <a id="o-Code.mapal-gsync"></a>**@mapal_gsync** | The grid barrier used between levels of a persistent kernel. | [`crates/backends/llvm/src/func/calls/kernel.rs:13`](../crates/backends/llvm/src/func/calls/kernel.rs#L13) | device function in the device module; barrier counter in GPU global memory |  |
-| <a id="o-Code.unitgen"></a>**UnitGen** | Builder for the kernel text of a unit. | [`crates/backends/llvm/src/func/flow.rs:443`](../crates/backends/llvm/src/func/flow.rs#L443) | compiler heap, short-lived |  |
-| <a id="o-Code.unitkernel"></a>**UnitKernel** | Kernel text of one unit plus the helper bodies it calls. | [`crates/backends/llvm/src/func/flow.rs:383`](../crates/backends/llvm/src/func/flow.rs#L383) | compiler heap |  |
-| <a id="o-Code.loopbuf"></a>**LoopBuf** | How a loop state's buffers are shared between trips: its own buffer, or a coloured set of spares. | [`crates/backends/llvm/src/func/frame.rs:313`](../crates/backends/llvm/src/func/frame.rs#L313) | compiler heap, decided before the walk |  |
-| <a id="o-Code.root"></a>**Root** | Whose bytes a view points at: an object, a loop-state position, or outside the function. | [`crates/backends/llvm/src/func/frame.rs:337`](../crates/backends/llvm/src/func/frame.rs#L337) | compiler heap, map keys |  |
-| <a id="o-Code.loop"></a>**Loop** | A canonical loop of the function: its LoopPlan and the set of morphisms in its body. | [`crates/backends/llvm/src/func/frame.rs:328`](../crates/backends/llvm/src/func/frame.rs#L328) | compiler heap, Vec inside FnEmit |  |
-| <a id="o-Code.parorder"></a>**ParOrder** | For the parallel entry: which task each morphism belongs to and which tasks come before which. | [`crates/backends/llvm/src/func/frame.rs:346`](../crates/backends/llvm/src/func/frame.rs#L346) | compiler heap |  |
+| <a id="o-Code.unitgen"></a>**UnitGen** | Builder for the kernel text of a unit. | [`crates/backends/llvm/src/func/flow.rs:452`](../crates/backends/llvm/src/func/flow.rs#L452) | compiler heap, short-lived |  |
+| <a id="o-Code.unitkernel"></a>**UnitKernel** | Kernel text of one unit plus the helper bodies it calls. | [`crates/backends/llvm/src/func/flow.rs:389`](../crates/backends/llvm/src/func/flow.rs#L389) | compiler heap |  |
+| <a id="o-Code.loopbuf"></a>**LoopBuf** | How a loop state's buffers are shared between trips: its own buffer, or a coloured set of spares. | [`crates/backends/llvm/src/func/frame.rs:379`](../crates/backends/llvm/src/func/frame.rs#L379) | compiler heap, decided before the walk |  |
+| <a id="o-Code.root"></a>**Root** | Whose bytes a view points at: an object, a loop-state position, or outside the function. | [`crates/backends/llvm/src/func/frame.rs:403`](../crates/backends/llvm/src/func/frame.rs#L403) | compiler heap, map keys |  |
+| <a id="o-Code.loop"></a>**Loop** | A canonical loop of the function: its LoopPlan and the set of morphisms in its body. | [`crates/backends/llvm/src/func/frame.rs:394`](../crates/backends/llvm/src/func/frame.rs#L394) | compiler heap, Vec inside FnEmit |  |
+| <a id="o-Code.parorder"></a>**ParOrder** | For the parallel entry: which task each morphism belongs to and which tasks come before which. | [`crates/backends/llvm/src/func/frame.rs:413`](../crates/backends/llvm/src/func/frame.rs#L413) | compiler heap |  |
 | <a id="o-Code.mapal-site-reg"></a>**%mapal_site_reg** | Registry row of a table, handed to the runtime before init. | [`crates/backends/llvm/src/func/gpu.rs:160`](../crates/backends/llvm/src/func/gpu.rs#L160) | private constant @mapal_sites in the host module |  |
 | <a id="o-Code.mapal-cand"></a>**%mapal_cand** | One row of a site's candidate table: kernel id, reduce id, zero bytes, workspace, grid, block, smem. | [`crates/backends/llvm/src/func/gpu/site_table.rs:8`](../crates/backends/llvm/src/func/gpu/site_table.rs#L8) | constant table in the host module; C twin read by the runtime |  |
 | <a id="o-Code.device-module-text"></a>**device module text** | The nvptx64 LLVM unit: one kernel per live site, cell, generator, row fold, unit. | [`crates/backends/llvm/src/func/gpu/device_text.rs:9`](../crates/backends/llvm/src/func/gpu/device_text.rs#L9) | compiler heap String; <exe>.dev.ll on disk |  |
@@ -2588,10 +2617,10 @@ flowchart LR
 | <a id="o-Code.kernel-text-builder"></a>**Kernel text builder** | String builder for one kernel, separate from the host function around the site. | [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:580`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L580) | compiler heap, short-lived |  |
 | <a id="o-Code.hzspec"></a>**HzSpec** | Parsed merged-launch description read back from the host text. | [`crates/backends/llvm/src/func/horizontal/device.rs:8`](../crates/backends/llvm/src/func/horizontal/device.rs#L8) | compiler heap |  |
 | <a id="o-Code.fnattrs"></a>**FnAttrs** | Per function: is it clean (reads only, never traps or prints) and does it loop; decides readonly/nounwind/willreturn. | [`crates/backends/llvm/src/func/mod.rs:40`](../crates/backends/llvm/src/func/mod.rs#L40) | compiler heap: two SecondaryMaps keyed by FuncId |  |
-| <a id="o-Code.fnemit-llvm"></a>**FnEmit (LLVM)** | All the state of emitting one function: slot name of each object, the alloca block, the body text, the facts it reads. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) | compiler heap, one per function, dropped after emit_ordered returns its text |  |
-| <a id="o-Code.hostemit"></a>**HostEmit** | Where the host waits for tasks: checkpoints, pinned tasks, waits that must fire before a loop. | [`crates/backends/llvm/src/func/mod.rs:240`](../crates/backends/llvm/src/func/mod.rs#L240) | compiler heap, inside FnEmit |  |
-| <a id="o-Code.tilectx"></a>**TileCtx** | The per-site numbers a CPU matrix tile is emitted with: tile sizes, packing, offsets. | [`crates/backends/llvm/src/func/mod.rs:705`](../crates/backends/llvm/src/func/mod.rs#L705) | compiler stack/heap while a site is emitted |  |
-| <a id="o-Code.emiterror-llvm"></a>**EmitError (LLVM)** | Why an emission was refused: an unsupported feature at a source place, or an internal break. | [`crates/backends/llvm/src/lib.rs:93`](../crates/backends/llvm/src/lib.rs#L93) | compiler stack; carries a SourceLoc (Diagnostics) |  |
+| <a id="o-Code.fnemit-llvm"></a>**FnEmit (LLVM)** | All the state of emitting one function: slot name of each object, the alloca block, the body text, the facts it reads. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) | compiler heap, one per function, dropped after emit_ordered returns its text |  |
+| <a id="o-Code.hostemit"></a>**HostEmit** | Where the host waits for tasks: checkpoints, pinned tasks, waits that must fire before a loop. | [`crates/backends/llvm/src/func/mod.rs:252`](../crates/backends/llvm/src/func/mod.rs#L252) | compiler heap, inside FnEmit |  |
+| <a id="o-Code.tilectx"></a>**TileCtx** | The per-site numbers a CPU matrix tile is emitted with: tile sizes, packing, offsets. | [`crates/backends/llvm/src/func/mod.rs:723`](../crates/backends/llvm/src/func/mod.rs#L723) | compiler stack/heap while a site is emitted |  |
+| <a id="o-Code.emiterror-llvm"></a>**EmitError (LLVM)** | Why an emission was refused: an unsupported feature at a source place, or an internal break. | [`crates/backends/llvm/src/lib.rs:92`](../crates/backends/llvm/src/lib.rs#L92) | compiler stack; carries a SourceLoc (Diagnostics) |  |
 | <a id="o-Code.order"></a>**Order** | How a tile's sum over k may be ordered: sequential, fixed split, or free. | [`crates/backends/llvm/src/opts.rs:22`](../crates/backends/llvm/src/opts.rs#L22) | compiler stack |  |
 | <a id="o-Code.mapal-comment-lines"></a>**; mapal.* comment lines** | Evidence lines in the module text (plan, host, ptx) read by the checker scripts. | [`crates/backends/llvm/src/emit.rs:172`](../crates/backends/llvm/src/emit.rs#L172) | comments inside .ll text |  |
 | <a id="o-Code.emission"></a>**Emission** | Host LLVM IR text, optional device LLVM IR, resolved profile name, fold orders. | [`crates/backends/llvm/src/opts.rs:198`](../crates/backends/llvm/src/opts.rs#L198) | compiler heap Strings | [Command line](#c-cli) |
@@ -2599,17 +2628,17 @@ flowchart LR
 | <a id="o-Code.foldorder"></a>**FoldOrder** | A split fold compiled in fixed order, kept so the interpreter can replay the same grouping. | [`crates/backends/llvm/src/opts.rs:40`](../crates/backends/llvm/src/opts.rs#L40) | compiler heap, Vec inside Emission |  |
 | <a id="o-Code.strglobal"></a>**StrGlobal** | One string literal turned into a private LLVM global with its byte length. | [`crates/backends/llvm/src/module.rs:12`](../crates/backends/llvm/src/module.rs#L12) | compiler heap: SecondaryMap<ObjectId, StrGlobal>; at run time a constant in the module's read-only data |  |
 | <a id="o-Code.ptx"></a>**Ptx** | The PTX ISA version and SM a module declares and llc is told by -mattr. | [`crates/backends/llvm/src/profile/caps.rs:80`](../crates/backends/llvm/src/profile/caps.rs#L80) | compiler stack; a ; mapal.ptx comment |  |
-| <a id="o-Code.reuse"></a>**Reuse** | How a tile operand is reused across the i axis (new row each step, same row, shifting window). | [`crates/backends/llvm/src/reuse.rs:27`](../crates/backends/llvm/src/reuse.rs#L27) | compiler stack |  |
-| <a id="o-Code.mapal-gpu-c-mapal-choice-h-as-embedded-text"></a>**mapal_gpu.c / mapal_choice.h as embedded text** | The C runtime and its header are embedded into the mapal binary and written next to each GPU build. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | include_str! in the mapal executable; written to <exe>.mapal_gpu.c | [Runtime](#c-runtime) |
-| <a id="o-Code.ptx-file"></a>**PTX file** | The device program made by opt and llc. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | disk <exe>.ptx; its path goes to the program in MAPAL_PTX | [Command line](#c-cli) |
-| <a id="o-Code.executable"></a>**Executable** | The linked native program. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | disk | [Command line](#c-cli) |
+| <a id="o-Code.mapal-gpu-c-mapal-choice-h-as-embedded-text"></a>**mapal_gpu.c / mapal_choice.h as embedded text** | The C runtime and its header are embedded into the mapal binary and written next to each GPU build. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | include_str! in the mapal executable; written to <exe>.mapal_gpu.c | [Runtime](#c-runtime) |
+| <a id="o-Code.ptx-file"></a>**PTX file** | The device program made by opt and llc. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | disk <exe>.ptx; its path goes to the program in MAPAL_PTX | [Command line](#c-cli) |
+| <a id="o-Code.executable"></a>**Executable** | The linked native program. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | disk | [Command line](#c-cli) |
 | <a id="o-Code.libmapal-rt-a"></a>**libmapal_rt.a** | The Rust runtime as a static library. | [`crates/mapal-rt/Cargo.toml:1`](../crates/mapal-rt/Cargo.toml#L1) | file in target/<profile>/ next to the mapal binary | [Runtime](#c-runtime) |
 | <a id="o-Code.zero-ptx"></a>**zero_ptx** | PTX text of the runtime's own zero-fill kernel. | [`crates/mapal-rt/gpu/mapal_gpu_fills.inc:39`](../crates/mapal-rt/gpu/mapal_gpu_fills.inc#L39) | a static string in the C runtime; loaded to the device at init | [Runtime](#c-runtime) |
+| <a id="o-Code.wintile-winsched"></a>**WinTile / WinSched** | The register-blocked window kernel's geometry (cells a thread, loads, registers) and its straight-line load schedule. | [`crates/backends/llvm/src/func/gpu/window_plan.rs:35`](../crates/backends/llvm/src/func/gpu/window_plan.rs#L35) | compiler stack |  |
 
 </details>
 
 <details>
-<summary>Arrows (17)</summary>
+<summary>Arrows (22)</summary>
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
@@ -2620,16 +2649,21 @@ flowchart LR
 | **site_registry** | `host text` → `@mapal_sites constant` | One registry row per distinct table the host launches. | [`crates/backends/llvm/src/func/gpu.rs:124`](../crates/backends/llvm/src/func/gpu.rs#L124) |
 | **compose** | `member kernel texts` → `merged kernel text` | Joins member kernels into one grid, each on its own block range. | [`crates/backends/llvm/src/func/horizontal/device.rs:248`](../crates/backends/llvm/src/func/horizontal/device.rs#L248) |
 | **attrs** | `FuncId (Flow)` → `clean / loopy flags` | Which functions may be marked readonly nounwind (willreturn when loop-free). | [`crates/backends/llvm/src/func/mod.rs:46`](../crates/backends/llvm/src/func/mod.rs#L46) |
-| **slot** | `ObjectId (Flow)` → `LLVM alloca name` | Each materialized object has one stack slot; erased objects (tokens, unit) have none. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) |
-| **fnames** | `FuncId (Flow)` → `LLVM function name` | The entry becomes @mapal_main, every other function @fn<ordinal>, so output is deterministic. | [`crates/backends/llvm/src/emit.rs:217`](../crates/backends/llvm/src/emit.rs#L217) |
+| **slot** | `ObjectId (Flow)` → `LLVM alloca name` | Each materialized object has one stack slot; erased objects (tokens, unit) have none. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) |
+| **fnames** | `FuncId (Flow)` → `LLVM function name` | The entry becomes @mapal_main, every other function @fn<ordinal>, so output is deterministic. | [`crates/backends/llvm/src/emit.rs:224`](../crates/backends/llvm/src/emit.rs#L224) |
 | **collect_str_globals** | `CategoryIr (Flow)` → `StrGlobal per string object` | One global per string literal object. | [`crates/backends/llvm/src/module.rs:299`](../crates/backends/llvm/src/module.rs#L299) |
-| **i_reuse** | `TileSite, TileRead (Facts)` → `Reuse` | Classifies how an operand moves across tile rows. | [`crates/backends/llvm/src/reuse.rs:53`](../crates/backends/llvm/src/reuse.rs#L53) |
 | **mark / pack of capture paths** | `Ty (Types)` → `array pointer paths` | Which arrays inside a function input arrive by address. | [`crates/backends/llvm/src/ty.rs:67`](../crates/backends/llvm/src/ty.rs#L67) |
 | **lower_ty** | `Ty (Types)` → `LLVM type text` | A Mapal type becomes the LLVM type string of its slot. | [`crates/backends/llvm/src/ty.rs:23`](../crates/backends/llvm/src/ty.rs#L23) |
-| **emit** | `CategoryIr` → `Emission` | Call the LLVM emitter; turn an Unsupported error into a source position message. | [`crates/mapal-cli/src/main.rs:273`](../crates/mapal-cli/src/main.rs#L273) |
-| **write** | `text` → `file` | Write a side file. | [`crates/mapal-cli/src/main.rs:317`](../crates/mapal-cli/src/main.rs#L317) |
+| **emit** | `CategoryIr` → `Emission` | Call the LLVM emitter; turn an Unsupported error into a source position message. | [`crates/mapal-cli/src/main.rs:279`](../crates/mapal-cli/src/main.rs#L279) |
+| **write** | `text` → `file` | Write a side file. | [`crates/mapal-cli/src/main.rs:323`](../crates/mapal-cli/src/main.rs#L323) |
 | **scan PTX for entries** | `PTX text` → `fn_entry table` | Find every kernel name and resolve it once at load. | [`crates/mapal-rt/gpu/mapal_gpu_modscan.inc:166`](../crates/mapal-rt/gpu/mapal_gpu_modscan.inc#L166) |
 | **scan PTX for tensor-map recipes** | `PTX text` → `tmap_e table` | Read the copy recipes the compiler left in comments of the module. | [`crates/mapal-rt/gpu/mapal_gpu_modscan.inc:68`](../crates/mapal-rt/gpu/mapal_gpu_modscan.inc#L68) |
+| **window_fit** | `TileSite, DistinctElems (Facts)` → `WinTile` | Picks the window kernel's geometry where the cost model prices it below one cell a thread. | [`crates/backends/llvm/src/func/gpu/window_plan.rs:331`](../crates/backends/llvm/src/func/gpu/window_plan.rs#L331) |
+| **plan_regs** | `Stream, Gpu (reg_cap)` → `Stream (unroll, residency)` | Unrolls the streamed kernel's loops only as far as the operands they keep in flight fit the registers the declared residency leaves a thread (the register file per scheduler); lowers the residency where even one step does not fit. | [`crates/backends/llvm/src/func/stream.rs:484`](../crates/backends/llvm/src/func/stream.rs#L484) |
+| **lane_form** | `StreamGroup, Gpu (warp)` → `Stream (lanes)` | Admits a stream block of a whole panel batch of few rows whose threads outnumber its row groups: the producer's products split along its own k over a key's lanes, the cells repeated in copies, each copy's consumer over its share of the window; the stream rule prices it with the other geometries, each SM's window stream at the rate its blocks keep in flight. | [`crates/backends/llvm/src/func/stream/choice.rs:865`](../crates/backends/llvm/src/func/stream/choice.rs#L865) |
+| **kgroup_fit** | `TileSite, DistinctElems, ResidencePlan (Facts)` → `Launch (k-groups)` | Cuts an under-filled one-cell kernel's fold into groups inside the block, combined by a shared-memory tree, where the cost model prices it below one chain a cell; a block's bytes stream at the one-SM L2 rate only where the residence plan keeps both operands in the L2. | [`crates/backends/llvm/src/func/gpu/kgroup_plan.rs:53`](../crates/backends/llvm/src/func/gpu/kgroup_plan.rs#L53) |
+| **panel_split** | `TileSite (row_reuse), TargetProfile (cores, tile_j)` → `panel-major slices` | Cuts a packed CPU matmul site along the column panels of its row-invariant operand where the panels cover the cores; each slice packs the panels it consumes into its own lane's buffer. | [`crates/backends/llvm/src/func/panels.rs:27`](../crates/backends/llvm/src/func/panels.rs#L27) |
+| **lane_order** | `sysfs CPU topology` → `lane → CPU placement` | Orders the CPUs cores first, one L3 domain after another; a pool lane (the host first) is pinned to its CPU of that order only while it runs a task the compiler registered core-lanes, and gets its own mask back when it leaves the task; a hold takes a core no other process's hold has (a non-blocking flock on the core's lock file), so two programs' tile tasks running at once sit on different cores. | [`crates/mapal-rt/src/topo.rs:108`](../crates/mapal-rt/src/topo.rs#L108) |
 
 </details>
 
@@ -2678,8 +2712,8 @@ flowchart LR
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
 | <a id="t-host.emit_detailed"></a>**emit_detailed** | [Flow](#cat-Flow): `CategoryIr (Flow)`<br>[Code](#cat-Code): `EmitOpts`<br>[Target](#cat-Target): `TargetProfile (Target)`<br>→ [Code](#cat-Code): `Emission` | process | The public entry: rebuilds facts under the fact arms asked for, resolves the profile, picks the face, then emits a host module (and a device module on GPU profiles).<br>**made of: **[emit_module](#t-host.emit_module) | [`crates/backends/llvm/src/emit.rs:21`](../crates/backends/llvm/src/emit.rs#L21) | compiler process, pure over its inputs (profile is an explicit input) |
-| <a id="t-host.emit_module"></a>**emit_module** | [Flow](#cat-Flow): `CategoryIr (Flow)`<br>→ [Code](#cat-Code): `Emission.text (Code)` | functor | Flow to LLVM IR text: checks loops are canonical, emits every function, adds only the declarations the text uses, and ends with the main wrapper.<br>**made of: **[FnEmit::emit_ordered](#t-host.emit_fn), [emit_loop](#t-host.emit_loop) | [`crates/backends/llvm/src/emit.rs:217`](../crates/backends/llvm/src/emit.rs#L217) | compiler heap; output String |
-| <a id="t-host.emit_fn"></a>**FnEmit::emit_ordered** | [Flow](#cat-Flow): `FuncDef (Flow)`<br>→ [Code](#cat-Code): `LLVM function text (Code)` | functor | One function: allocate slots, walk morphisms in topological order, then return and free.<br>**made of: **[emit_morphism](#t-host.emit_morphism) | [`crates/backends/llvm/src/func/drive.rs:130`](../crates/backends/llvm/src/func/drive.rs#L130) | compiler heap |
+| <a id="t-host.emit_module"></a>**emit_module** | [Flow](#cat-Flow): `CategoryIr (Flow)`<br>→ [Code](#cat-Code): `Emission.text (Code)` | functor | Flow to LLVM IR text: checks loops are canonical, emits every function, adds only the declarations the text uses, and ends with the main wrapper.<br>**made of: **[FnEmit::emit_ordered](#t-host.emit_fn), [emit_loop](#t-host.emit_loop) | [`crates/backends/llvm/src/emit.rs:224`](../crates/backends/llvm/src/emit.rs#L224) | compiler heap; output String |
+| <a id="t-host.emit_fn"></a>**FnEmit::emit_ordered** | [Flow](#cat-Flow): `FuncDef (Flow)`<br>→ [Code](#cat-Code): `LLVM function text (Code)` | functor | One function: allocate slots, walk morphisms in topological order, then return and free.<br>**made of: **[emit_morphism](#t-host.emit_morphism) | [`crates/backends/llvm/src/func/drive.rs:203`](../crates/backends/llvm/src/func/drive.rs#L203) | compiler heap |
 | <a id="t-host.emit_morphism"></a>**emit_morphism** | [Flow](#cat-Flow): `Operation (Flow)`<br>→ [Code](#cat-Code): `LLVM instructions (Code)` | functor | The operation table: each Flow operation becomes its instructions, applied one morphism at a time. | [`crates/backends/llvm/src/func/ops.rs:15`](../crates/backends/llvm/src/func/ops.rs#L15) | compiler heap |
 | <a id="t-host.emit_loop"></a>**emit_loop** | [Facts](#cat-Facts): `LoopPlan (Facts)`<br>→ [Code](#cat-Code): `header / advance / exit blocks (Code)` | functor | A canonical loop becomes guard-first branches: decide cone, branch, advance cone, back edge. | [`crates/backends/llvm/src/loops.rs:22`](../crates/backends/llvm/src/loops.rs#L22) | compiler heap |
 | <a id="t-host.emit_parallel"></a>**emit_parallel** | [Facts](#cat-Facts): `PathPlan (Facts)`<br>→ [Code](#cat-Code): `task functions + mapal_par_* calls (Code)` | process | Splits independent paths into tasks launched on the mapal-rt pool and waits where the plan says. | [`crates/backends/llvm/src/func/drive/parallel.rs:6`](../crates/backends/llvm/src/func/drive/parallel.rs#L6) | emitted code runs on host threads; handle on host heap |
@@ -2696,12 +2730,12 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Slot per object, mem2reg left to LLVM** | design pattern | Every value gets a stack cell written once; LLVM turns them into registers. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) | [FnEmit::emit_ordered](#t-host.emit_fn), [emit_morphism](#t-host.emit_morphism) |
+| **Slot per object, mem2reg left to LLVM** | design pattern | Every value gets a stack cell written once; LLVM turns them into registers. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) | [FnEmit::emit_ordered](#t-host.emit_fn), [emit_morphism](#t-host.emit_morphism) |
 | **Guard-first loop CFG** | design pattern | The loop header decides first, so the exit trip still runs the decide cone. | [`crates/backends/llvm/src/loops.rs:22`](../crates/backends/llvm/src/loops.rs#L22) | [emit_loop](#t-host.emit_loop) |
 | **Fixpoint over the call graph (attribute capability)** | algorithm | A function is clean only if every callee is clean; loops block willreturn. | [`crates/backends/llvm/src/func/mod.rs:46`](../crates/backends/llvm/src/func/mod.rs#L46) | [FnEmit::emit_ordered](#t-host.emit_fn) |
-| **Arena of typed ids (SecondaryMap)** | data structure | Per-object and per-morphism side tables keyed by slotmap ids. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) | [emit_module](#t-host.emit_module), [FnEmit::emit_ordered](#t-host.emit_fn) |
-| **Declare only what is used** | design pattern | Runtime declarations are added by searching the emitted text for the call. | [`crates/backends/llvm/src/emit.rs:217`](../crates/backends/llvm/src/emit.rs#L217) | [emit_module](#t-host.emit_module) |
-| **Strategy ladder with a predicate per optimization switch** | design pattern | Each CPU tile optimization switch has one test (packing_site, window1d_site, conv_site, sme_tile_site) and one emitter. | [`crates/backends/llvm/src/func/mod.rs:526`](../crates/backends/llvm/src/func/mod.rs#L526) | [emit_tiled_map (tile ladder)](#t-host.emit_tiled_map) |
+| **Arena of typed ids (SecondaryMap)** | data structure | Per-object and per-morphism side tables keyed by slotmap ids. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) | [emit_module](#t-host.emit_module), [FnEmit::emit_ordered](#t-host.emit_fn) |
+| **Declare only what is used** | design pattern | Runtime declarations are added by searching the emitted text for the call. | [`crates/backends/llvm/src/emit.rs:224`](../crates/backends/llvm/src/emit.rs#L224) | [emit_module](#t-host.emit_module) |
+| **Strategy ladder with a predicate per optimization switch** | design pattern | Each CPU tile optimization switch has one test (packing_site, window1d_site, conv_site, sme_tile_site) and one emitter. | [`crates/backends/llvm/src/func/mod.rs:543`](../crates/backends/llvm/src/func/mod.rs#L543) | [emit_tiled_map (tile ladder)](#t-host.emit_tiled_map) |
 | **Loop buffer colouring** | algorithm | Next-state bytes take a spare buffer not read while they are written. | [`crates/backends/llvm/src/func/frame/loop_buffers.rs:52`](../crates/backends/llvm/src/func/frame/loop_buffers.rs#L52) | [emit_loop](#t-host.emit_loop) |
 | **Text builder as the artifact** | design pattern | The String is the translation unit; no intermediate LLVM object model. | [`crates/backends/llvm/src/opts.rs:198`](../crates/backends/llvm/src/opts.rs#L198) | [emit_module](#t-host.emit_module) |
 
@@ -2816,14 +2850,14 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-ker.launch_in"></a>**launch_in** | [Facts](#cat-Facts): `TileSite (Facts)`<br>[Target](#cat-Target): `TargetProfile (Target)`<br>→ [Schedule](#cat-Schedule): `Launch (Schedule)` | functor | Chooses a kernel and its grid from the site and the hardware properties. | [`crates/backends/llvm/src/func/gpu/launch_lines.rs:338`](../crates/backends/llvm/src/func/gpu/launch_lines.rs#L338) | compiler heap |
+| <a id="t-ker.launch_in"></a>**launch_in** | [Facts](#cat-Facts): `TileSite (Facts)`<br>[Target](#cat-Target): `TargetProfile (Target)`<br>→ [Schedule](#cat-Schedule): `Launch (Schedule)` | functor | Chooses a kernel and its grid from the site and the hardware properties. | [`crates/backends/llvm/src/func/gpu/launch_lines.rs:378`](../crates/backends/llvm/src/func/gpu/launch_lines.rs#L378) | compiler heap |
 | <a id="t-ker.site_cands"></a>**site_cands** | [Code](#cat-Code): `TileSite`<br>[Code](#cat-Code): `Launch`<br>→ [Code](#cat-Code): `Vec<SiteCand>` | functor | A table of candidate launches, the rules' choice first. | [`crates/backends/llvm/src/func/gpu/site_table.rs:105`](../crates/backends/llvm/src/func/gpu/site_table.rs#L105) | compiler heap |
 | <a id="t-ker.device_module"></a>**device_module** | [Code](#cat-Code): `Launch, cells, gens, epis, units, rowfolds`<br>→ [Code](#cat-Code): `device module text (Code)` | functor | Collects every live kernel and writes the nvptx module.<br>**made of: **[lowered_text / Kernel](#t-ker.kernel_text) | [`crates/backends/llvm/src/func/gpu/device_text.rs:9`](../crates/backends/llvm/src/func/gpu/device_text.rs#L9) | compiler heap |
 | <a id="t-ker.kernel_text"></a>**lowered_text / Kernel** | [Code](#cat-Code): `Launch + TileSite`<br>→ [Code](#cat-Code): `kernel LLVM text` | functor | Writes one tile kernel: panel loops, FMA or matrix instructions, epilogue. | [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:539`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L539) | compiler heap |
 | <a id="t-ker.cell_kernel"></a>**cell_kernel_text** | [Schedule](#cat-Schedule): `Cell (Schedule)`<br>→ [Code](#cat-Code): `cell kernel text` | functor | One thread per output cell, the host's own body text. | [`crates/backends/llvm/src/func/gpu/cell_kernels.rs:90`](../crates/backends/llvm/src/func/gpu/cell_kernels.rs#L90) | compiler heap |
 | <a id="t-ker.site_call"></a>**site_call** | [Code](#cat-Code): `SiteTable`<br>→ [Code](#cat-Code): `call @mapal_gpu_site` | process | Emits the host call with the table constant. | [`crates/backends/llvm/src/func/gpu/emit_site.rs:10`](../crates/backends/llvm/src/func/gpu/emit_site.rs#L10) | emitted host code |
 | <a id="t-ker.init_call"></a>**init_call** | [Code](#cat-Code): `host rungs`<br>→ [Code](#cat-Code): `call @mapal_gpu_init(flags)` | process | First call of main: hands the runtime its flags after registering site tables. | [`crates/backends/llvm/src/func/gpu.rs:97`](../crates/backends/llvm/src/func/gpu.rs#L97) | emitted host code |
-| <a id="t-ker.ptx"></a>**opt then llc** | [Code](#cat-Code): `device module text`<br>→ [Code](#cat-Code): `PTX file` | process | opt -O3 then llc for the profile's arch, with the declared PTX attribute. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | external tools; files <exe>.dev.ll, .dev.opt.ll, .ptx |
+| <a id="t-ker.ptx"></a>**opt then llc** | [Code](#cat-Code): `device module text`<br>→ [Code](#cat-Code): `PTX file` | process | opt -O3 then llc for the profile's arch, with the declared PTX attribute. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | external tools; files <exe>.dev.ll, .dev.opt.ll, .ptx |
 | <a id="t-ker.load_pick"></a>**load-time dispatch** | [Code](#cat-Code): `@mapal_sites`<br>[Code](#cat-Code): `PTX`<br>→ [Code](#cat-Code): `picked candidate per site` | process | At module load the runtime resolves each table to one candidate from shared-memory limits and occupancy. | [`crates/mapal-rt/gpu/mapal_gpu_init.inc:33`](../crates/mapal-rt/gpu/mapal_gpu_init.inc#L33) | host heap in the runtime |
 
 </details>
@@ -2835,8 +2869,8 @@ flowchart LR
 |---|---|---|---|---|
 | **Candidate table, chosen at load** | design pattern | Compile time lists launches; the runtime picks one from device limits. | [`crates/backends/llvm/src/func/gpu/site_table.rs:28`](../crates/backends/llvm/src/func/gpu/site_table.rs#L28) | [site_cands](#t-ker.site_cands), [site_call](#t-ker.site_call), [load-time dispatch](#t-ker.load_pick) |
 | **Content-hashed kernel ids** | algorithm | FNV hash of body and profile names a kernel so equal kernels merge. | [`crates/backends/llvm/src/func/gpu/site_table.rs:256`](../crates/backends/llvm/src/func/gpu/site_table.rs#L256) | [device_module](#t-ker.device_module) |
-| **Rule table over hardware properties** | design pattern | Choices read geometry (SMs, registers, L2, bandwidth), never a part name. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | [launch_in](#t-ker.launch_in) |
-| **Stream-K / split-K** | algorithm | Cut the k fold across blocks, add partials atomically or via workspace. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:89`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L89) | [launch_in](#t-ker.launch_in), [lowered_text / Kernel](#t-ker.kernel_text) |
+| **Rule table over hardware properties** | design pattern | Choices read geometry (SMs, registers, L2, bandwidth), never a part name. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | [launch_in](#t-ker.launch_in) |
+| **Stream-K / split-K** | algorithm | Cut the k fold across blocks, add partials atomically or via workspace. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:100`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L100) | [launch_in](#t-ker.launch_in), [lowered_text / Kernel](#t-ker.kernel_text) |
 | **Software-pipelined panels** | algorithm | Next panel loads while this one computes (cp.async, TMA). | [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:580`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L580) | [lowered_text / Kernel](#t-ker.kernel_text) |
 
 </details>
@@ -2882,15 +2916,15 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-mrg.unit_of"></a>**unit_of (flow)** | [Facts](#cat-Facts): `UnitGroup, footprint_plan, Reach (Facts)`<br>→ [Schedule](#cat-Schedule): `Unit (Schedule)` | functor | A consumer joins its producer's group when everything it reads from the producer lies in the same work unit, or is a halo the group recomputes. | [`crates/backends/llvm/src/func/flow/units.rs:289`](../crates/backends/llvm/src/func/flow/units.rs#L289) | compiler heap |
-| <a id="t-mrg.block_choice"></a>**block_choice / geo** | [Code](#cat-Code): `Unit`<br>[Code](#cat-Code): `TargetProfile`<br>→ [Code](#cat-Code): `Block, Geo` | functor | Rows per block and the resource budget from registers, shared memory and the roofline of fused versus separate launches. | [`crates/backends/llvm/src/func/flow/slices.rs:329`](../crates/backends/llvm/src/func/flow/slices.rs#L329) | compiler heap |
+| <a id="t-mrg.unit_of"></a>**unit_of (flow)** | [Facts](#cat-Facts): `UnitGroup, footprint_plan, Reach (Facts)`<br>→ [Schedule](#cat-Schedule): `Unit (Schedule)` | functor | A consumer joins its producer's group when everything it reads from the producer lies in the same work unit, or is a halo the group recomputes; a cell reading numbers joins too, a host number (a loop counter) as a by-value launch argument, a device number as a member fold's value or its one-element buffer, and a whole fold reading a member grows the group. | [`crates/backends/llvm/src/func/flow/units.rs:379`](../crates/backends/llvm/src/func/flow/units.rs#L379) | compiler heap |
+| <a id="t-mrg.block_choice"></a>**block_choice / geo** | [Code](#cat-Code): `Unit`<br>[Code](#cat-Code): `TargetProfile`<br>→ [Code](#cat-Code): `Block, Geo` | functor | Rows per block and the resource budget from registers, shared memory and the roofline of fused versus separate launches. | [`crates/backends/llvm/src/func/flow/slices.rs:336`](../crates/backends/llvm/src/func/flow/slices.rs#L336) | compiler heap |
 | <a id="t-mrg.unit_kernel"></a>**unit_kernel** | [Code](#cat-Code): `Unit`<br>→ [Code](#cat-Code): `UnitKernel (Code)` | functor | One kernel for the group: members in order as phases, values kept in registers or shared memory unless a reader outside needs them. | [`crates/backends/llvm/src/func/flow/unit_kernel.rs:8`](../crates/backends/llvm/src/func/flow/unit_kernel.rs#L8) | compiler heap |
-| <a id="t-mrg.stream_geo"></a>**stream_geo** | [Facts](#cat-Facts): `StreamGroup (Facts)`<br>→ [Code](#cat-Code): `Stream, Geo` | functor | Walks one axis in windows with running max and sum so axis-wide values are never stored. | [`crates/backends/llvm/src/func/stream.rs:429`](../crates/backends/llvm/src/func/stream.rs#L429) | compiler heap |
-| <a id="t-mrg.mma_fmt"></a>**mma_fmt** | [Code](#cat-Code): `Unit members, roles, Gpu`<br>→ [Code](#cat-Code): `matrix format or none` | functor | Whether every product in the stream fits one warp matrix instruction. | [`crates/backends/llvm/src/func/stream.rs:97`](../crates/backends/llvm/src/func/stream.rs#L97) | compiler stack |
+| <a id="t-mrg.stream_geo"></a>**stream_geo** | [Facts](#cat-Facts): `StreamGroup (Facts)`<br>→ [Code](#cat-Code): `Stream, Geo` | functor | Walks one axis in windows with running max and sum so axis-wide values are never stored. | [`crates/backends/llvm/src/func/stream.rs:640`](../crates/backends/llvm/src/func/stream.rs#L640) | compiler heap |
+| <a id="t-mrg.mma_fmt"></a>**mma_fmt** | [Code](#cat-Code): `Unit members, roles, Gpu`<br>→ [Code](#cat-Code): `matrix format or none` | functor | Whether every product in the stream fits one warp matrix instruction. | [`crates/backends/llvm/src/func/stream.rs:142`](../crates/backends/llvm/src/func/stream.rs#L142) | compiler stack |
 | <a id="t-mrg.side_by_side"></a>**side_by_side** | [Code](#cat-Code): `Vec<Shape>`<br>[Code](#cat-Code): `Gpu`<br>→ [Code](#cat-Code): `merged blocks or Refuse` | functor | Whether launches with no hazard between them fit one grid at no loss in waves. | [`crates/backends/llvm/src/func/horizontal.rs:150`](../crates/backends/llvm/src/func/horizontal.rs#L150) | compiler stack |
 | <a id="t-mrg.hz_launch"></a>**hz_launch** | [Code](#cat-Code): `HzGroup`<br>→ [Code](#cat-Code): `one merged launch call` | process | Captures each member's launch and issues the group after its last member. | [`crates/backends/llvm/src/func/horizontal/emit.rs:396`](../crates/backends/llvm/src/func/horizontal/emit.rs#L396) | emitted host code |
 | <a id="t-mrg.persistent_fit"></a>**persistent_fit / chain_ns** | [Code](#cat-Code): `levels of Shapes`<br>[Code](#cat-Code): `Gpu`<br>→ [Code](#cat-Code): `grid size or Refuse; time` | functor | A chain is one co-resident kernel when it fits and beats separate launches. | [`crates/backends/llvm/src/func/calls.rs:80`](../crates/backends/llvm/src/func/calls.rs#L80) | compiler stack |
-| <a id="t-mrg.zero"></a>**zero-fold / zero-hoist** | [Facts](#cat-Facts): `access_plan hazards (Facts)`<br>[Code](#cat-Code): `atomic sites`<br>→ [Code](#cat-Code): `zero_by, zero_after` | functor | A zero pass becomes extra stores in an earlier kernel, or is issued after the earliest step that allows it. | [`crates/backends/llvm/src/func/zero.rs:645`](../crates/backends/llvm/src/func/zero.rs#L645) | compiler heap |
+| <a id="t-mrg.zero"></a>**zero-fold / zero-hoist** | [Facts](#cat-Facts): `access_plan hazards (Facts)`<br>[Code](#cat-Code): `atomic sites`<br>→ [Code](#cat-Code): `zero_by, zero_after` | functor | A zero pass becomes extra stores in an earlier kernel, or is issued after the earliest step that allows it. | [`crates/backends/llvm/src/func/zero.rs:659`](../crates/backends/llvm/src/func/zero.rs#L659) | compiler heap |
 
 </details>
 
@@ -2899,8 +2933,8 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Footprint rule (producer cells read lie inside the unit)** | design pattern | Group membership is decided only by what each work unit reads, not by an operator name. | [`crates/backends/llvm/src/func/flow/units.rs:289`](../crates/backends/llvm/src/func/flow/units.rs#L289) | [unit_of (flow)](#t-mrg.unit_of) |
-| **Online softmax / running rescale** | algorithm | A running maximum and sum are rescaled as windows arrive. | [`crates/backends/llvm/src/func/stream.rs:52`](../crates/backends/llvm/src/func/stream.rs#L52) | [stream_geo](#t-mrg.stream_geo) |
+| **Footprint rule (producer cells read lie inside the unit)** | design pattern | Group membership is decided only by what each work unit reads, not by an operator name. | [`crates/backends/llvm/src/func/flow/units.rs:379`](../crates/backends/llvm/src/func/flow/units.rs#L379) | [unit_of (flow)](#t-mrg.unit_of) |
+| **Online softmax / running rescale** | algorithm | A running maximum and sum are rescaled as windows arrive. | [`crates/backends/llvm/src/func/stream.rs:57`](../crates/backends/llvm/src/func/stream.rs#L57) | [stream_geo](#t-mrg.stream_geo) |
 | **Tree and warp-shuffle reduction** | algorithm | Row totals by tree in shared memory or by shuffles. | [`crates/backends/llvm/src/func/flow/gen_slices.rs:322`](../crates/backends/llvm/src/func/flow/gen_slices.rs#L322) | [unit_kernel](#t-mrg.unit_kernel) |
 | **Hazard graph (RAW/WAR/WAW) as the merge test** | design pattern | Launches merge only if the access plan leaves them unordered. | [`crates/backends/llvm/src/func/horizontal.rs:150`](../crates/backends/llvm/src/func/horizontal.rs#L150) | [side_by_side](#t-mrg.side_by_side), [persistent_fit / chain_ns](#t-mrg.persistent_fit) |
 | **Grid barrier** | algorithm | A level barrier inside a persistent kernel. | [`crates/backends/llvm/src/func/calls/kernel.rs:13`](../crates/backends/llvm/src/func/calls/kernel.rs#L13) | [persistent_fit / chain_ns](#t-mrg.persistent_fit) |
@@ -2950,7 +2984,7 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-pol.rungs"></a>**rules::optimization switches** | [Target](#cat-Target): `Gpu (Target)`<br>[Code](#cat-Code): `Face`<br>→ [Code](#cat-Code): `GpuRungs` | functor | Each optimization switch decides from properties such as FFMA per DRAM byte, registers per thread, L2 per SM. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | compiler stack |
+| <a id="t-pol.rungs"></a>**rules::optimization switches** | [Target](#cat-Target): `Gpu (Target)`<br>[Code](#cat-Code): `Face`<br>→ [Code](#cat-Code): `GpuRungs` | functor | Each optimization switch decides from properties such as FFMA per DRAM byte, registers per thread, L2 per SM. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | compiler stack |
 | <a id="t-pol.arms"></a>**arms applied over rules** | [Code](#cat-Code): `GpuRungs`<br>[Code](#cat-Code): `GpuArms`<br>→ [Code](#cat-Code): `effective GpuRungs` | process | on forces, off removes; default arms are empty. | [`crates/backends/llvm/src/func/gpu.rs:275`](../crates/backends/llvm/src/func/gpu.rs#L275) | compiler stack |
 | <a id="t-pol.place"></a>**placed (machine-place search)** | [Code](#cat-Code): `TileSite`<br>[Machine](#cat-Machine)<br>→ [Code](#cat-Code): `Placed` | functor | A cost model over candidate lowerings picks a launch; a pick that does not clear the band keeps the rules' launch. Off by default.<br>**made of: **[machine_of](#t-pol.machine) | [`crates/backends/llvm/src/place/search.rs:435`](../crates/backends/llvm/src/place/search.rs#L435) | compiler heap; thread-local memo |
 | <a id="t-pol.machine"></a>**machine_of** | [Target](#cat-Target): `TargetProfile (Target)`<br>→ [Machine](#cat-Machine) | functor | Profile facts become machine facts with source and spread. | [`crates/backends/llvm/src/place/machine.rs:7`](../crates/backends/llvm/src/place/machine.rs#L7) | compiler heap, cached per profile |
@@ -2963,8 +2997,8 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Plan + replay** | design pattern | Rules are checked by replaying every cited measurement. | [`crates/backends/llvm/src/rules/tests.rs:124`](../crates/backends/llvm/src/rules/tests.rs#L124) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
-| **ON/OFF measurement arms** | design pattern | Every optimization switch has an off arm for A/B; defaults come from rules, not flags. | [`crates/backends/llvm/src/gpu_arms.rs:544`](../crates/backends/llvm/src/gpu_arms.rs#L544) | [arms applied over rules](#t-pol.arms) |
+| **Plan + replay** | design pattern | Rules are checked by replaying every cited measurement. | [`crates/backends/llvm/src/rules/tests.rs:179`](../crates/backends/llvm/src/rules/tests.rs#L179) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
+| **ON/OFF measurement arms** | design pattern | Every optimization switch has an off arm for A/B; defaults come from rules, not flags. | [`crates/backends/llvm/src/gpu_arms.rs:604`](../crates/backends/llvm/src/gpu_arms.rs#L604) | [arms applied over rules](#t-pol.arms) |
 | **Roofline cost** | algorithm | Time is the larger of flops over rate and bytes over bandwidth. | [`crates/backends/llvm/src/profile/tiles.rs:550`](../crates/backends/llvm/src/profile/tiles.rs#L550) | [placed (machine-place search)](#t-pol.place), [rules::optimization switches](#t-pol.rungs) |
 | **Candidate search with admissible floor** | algorithm | The search prunes candidates whose lower bound cannot beat the best. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [placed (machine-place search)](#t-pol.place) |
 | **Memoization by key (thread-local)** | data structure | Searches and machines are cached per key inside one emission. | [`crates/backends/llvm/src/place/search.rs:96`](../crates/backends/llvm/src/place/search.rs#L96) | [placed (machine-place search)](#t-pol.place) |
@@ -2982,8 +3016,8 @@ flowchart LR
 | [Data movement equals what the facts require](#g-res.nat_movement) | The copies and allocations emitted are exactly those the dataflow facts need. | [`crates/backends/llvm/tests/resident.rs:206`](../crates/backends/llvm/tests/resident.rs#L206)<br>[`crates/backends/llvm/tests/resident.rs:239`](../crates/backends/llvm/tests/resident.rs#L239) |
 | [The device agrees with the interpreter within the bound](#g-ker.nat_values) | GPU results equal the interpreter's inside the stated error bound. | [`crates/backends/llvm/tests/large_gemm.rs:253`](../crates/backends/llvm/tests/large_gemm.rs#L253)<br>[`crates/backends/llvm/tests/site_choice/choice.rs:12`](../crates/backends/llvm/tests/site_choice/choice.rs#L12) |
 | [A switch on and off compute the same values](#g-ker.nat_arms) | Each switch only moves operands; turning it off changes speed, not values. | [`crates/backends/llvm/tests/site_choice/choice.rs:12`](../crates/backends/llvm/tests/site_choice/choice.rs#L12)<br>[`crates/backends/llvm/tests/site_choice/choice.rs:137`](../crates/backends/llvm/tests/site_choice/choice.rs#L137) |
-| [A merged launch equals separate launches](#g-mrg.nat_values) | A merged group gives the same values as its members launched alone. | [`crates/backends/llvm/tests/horizontal.rs:215`](../crates/backends/llvm/tests/horizontal.rs#L215)<br>[`crates/backends/llvm/tests/horizontal.rs:342`](../crates/backends/llvm/tests/horizontal.rs#L342) |
-| [Streamed attention agrees with the interpreter](#g-mrg.nat_attention) | The one-pass attention kernel matches the interpreter within the bound. | [`crates/backends/llvm/tests/flash_attention/stream_facts.rs:89`](../crates/backends/llvm/tests/flash_attention/stream_facts.rs#L89)<br>[`crates/backends/llvm/tests/flash_attention/generated.rs:434`](../crates/backends/llvm/tests/flash_attention/generated.rs#L434) |
+| [A merged launch equals separate launches](#g-mrg.nat_values) | A merged group gives the same values as its members launched alone. | [`crates/backends/llvm/tests/horizontal.rs:211`](../crates/backends/llvm/tests/horizontal.rs#L211)<br>[`crates/backends/llvm/tests/horizontal.rs:342`](../crates/backends/llvm/tests/horizontal.rs#L342) |
+| [Streamed attention agrees with the interpreter](#g-mrg.nat_attention) | The one-pass attention kernel matches the interpreter within the bound. | [`crates/backends/llvm/tests/flash_attention/stream_facts.rs:89`](../crates/backends/llvm/tests/flash_attention/stream_facts.rs#L89)<br>[`crates/backends/llvm/tests/flash_attention/generated.rs:440`](../crates/backends/llvm/tests/flash_attention/generated.rs#L440) |
 
 <a id="c-cuda"></a>
 
@@ -3122,13 +3156,20 @@ flowchart LR
 **Guarantees: **[Emulator agrees with the device](#g-nt-emu-device), [Print agrees with the interpreter](#g-nt-print-oracle)
 
 <details>
-<summary>Files (5)</summary>
+<summary>Files (12)</summary>
 
 [`crates/mapal-rt/src/lib.rs:1`](../crates/mapal-rt/src/lib.rs#L1)  
 [`crates/mapal-rt/gpu/mapal_gpu.c:1`](../crates/mapal-rt/gpu/mapal_gpu.c#L1)  
 [`crates/mapal-rt/gpu/mapal_choice.h:1`](../crates/mapal-rt/gpu/mapal_choice.h#L1)  
 [`crates/mapal-rt/gpu/mapal_gpu_emu.c:1`](../crates/mapal-rt/gpu/mapal_gpu_emu.c#L1)  
-[`crates/mapal-rt/tests/read.rs:1`](../crates/mapal-rt/tests/read.rs#L1)
+[`crates/mapal-rt/tests/read.rs:1`](../crates/mapal-rt/tests/read.rs#L1)  
+[`crates/mapal-rt/src/topo.rs:1`](../crates/mapal-rt/src/topo.rs#L1)  
+[`crates/mapal-rt/src/place.rs:1`](../crates/mapal-rt/src/place.rs#L1)  
+[`crates/mapal-rt/src/load.rs:1`](../crates/mapal-rt/src/load.rs#L1)  
+[`crates/mapal-rt/src/trace.rs:1`](../crates/mapal-rt/src/trace.rs#L1)  
+[`crates/mapal-rt/src/par.rs:1`](../crates/mapal-rt/src/par.rs#L1)  
+[`crates/mapal-rt/src/pool.rs:1`](../crates/mapal-rt/src/pool.rs#L1)  
+[`crates/mapal-rt/src/run.rs:1`](../crates/mapal-rt/src/run.rs#L1)
 
 </details>
 
@@ -3144,17 +3185,17 @@ flowchart LR
   n1["device twin"]
   n2["loop buffer"]
   n3["packed panel"]
-  n4["heap array buffer"]
-  n5["per-object slot"]
-  n6["tile registers / shared memory"]
-  n7["%Frame"]
-  n8["device arena slab"]
-  n9["task pool run"]
-  n10["DeviceSlot (uint64_t* slot)"]
-  n11["stream chain"]
-  n12["PinnedRange"]
-  n13["mapal_gpu_site"]
-  n14["module trap word"]
+  n4["lane panel buffer"]
+  n5["heap array buffer"]
+  n6["per-object slot"]
+  n7["tile registers / shared memory"]
+  n8["%Frame"]
+  n9["device arena slab"]
+  n10["task pool run"]
+  n11["DeviceSlot (uint64_t* slot)"]
+  n12["stream chain"]
+  n13["PinnedRange"]
+  n14["mapal_gpu_site"]
   n0 ~~~ n1 ~~~ n2 ~~~ n3
   n4 ~~~ n5 ~~~ n6 ~~~ n7
   n8 ~~~ n9 ~~~ n10 ~~~ n11
@@ -3180,7 +3221,7 @@ flowchart LR
 ```
 
 <details>
-<summary>Objects (32)</summary>
+<summary>Objects (33)</summary>
 
 | Object | What it is | Defined at | Lives in | Provided by |
 |---|---|---|---|---|
@@ -3188,10 +3229,11 @@ flowchart LR
 | <a id="o-Run.device-twin"></a>**device twin** | __device__ copy of a token-free function used inside kernels. | [`crates/backends/cuda/src/kernel.rs:461`](../crates/backends/cuda/src/kernel.rs#L461) | GPU code; per-thread locals in registers or local memory | [CUDA backend](#c-cuda) |
 | <a id="o-Run.loop-buffer"></a>**loop buffer** | A per-buffer cudaMalloc inside loop cones; carried arrays swap pointers at the back edge. | [`crates/backends/cuda/src/loops.rs:61`](../crates/backends/cuda/src/loops.rs#L61) | GPU global memory | [CUDA backend](#c-cuda) |
 | <a id="o-Run.packed-panel"></a>**packed panel** | A right-hand matrix repacked tile by tile for the CPU matmul loop. | [`crates/backends/llvm/src/func/core/packs.rs:8`](../crates/backends/llvm/src/func/core/packs.rs#L8) | host heap/stack scratch, 64-byte aligned | [LLVM backend](#c-llvm) |
-| <a id="o-Run.heap-array-buffer"></a>**heap array buffer** | Bytes of an array result, allocated and freed at last use. | [`crates/backends/llvm/src/func/core/ptrs.rs:367`](../crates/backends/llvm/src/func/core/ptrs.rs#L367) | host heap via mapal-rt @mapal_rt_alloc | [LLVM backend](#c-llvm) |
-| <a id="o-Run.per-object-slot"></a>**per-object slot** | The stack cell of one value, written once by its producing operation. | [`crates/backends/llvm/src/func/frame.rs:197`](../crates/backends/llvm/src/func/frame.rs#L197) | host stack (alloca in the entry block); registers after LLVM mem2reg | [LLVM backend](#c-llvm) |
+| <a id="o-Run.lane-panel-buffer"></a>**lane panel buffer** | The panel a CPU matmul slice packs and consumes, one buffer per pool thread, kept across calls. | [`crates/mapal-rt/src/mem.rs:193`](../crates/mapal-rt/src/mem.rs#L193) | host heap, page-aligned, one per thread | [LLVM backend](#c-llvm) |
+| <a id="o-Run.heap-array-buffer"></a>**heap array buffer** | Bytes of an array result, allocated and freed at last use. | [`crates/backends/llvm/src/func/core/ptrs.rs:385`](../crates/backends/llvm/src/func/core/ptrs.rs#L385) | host heap via mapal-rt @mapal_rt_alloc | [LLVM backend](#c-llvm) |
+| <a id="o-Run.per-object-slot"></a>**per-object slot** | The stack cell of one value, written once by its producing operation. | [`crates/backends/llvm/src/func/frame.rs:198`](../crates/backends/llvm/src/func/frame.rs#L198) | host stack (alloca in the entry block); registers after LLVM mem2reg | [LLVM backend](#c-llvm) |
 | <a id="o-Run.tile-registers-shared-memory"></a>**tile registers / shared memory** | Accumulators sit in registers; panels staged in shared memory (cp.async or TMA). | [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:580`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L580) | GPU registers and shared memory | [LLVM backend](#c-llvm) |
-| <a id="o-Run.frame"></a>**%Frame** | The struct holding every object's value of one function call. | [`crates/backends/llvm/src/func/mod.rs:196`](../crates/backends/llvm/src/func/mod.rs#L196) | host stack frame, or the mapal-rt frame arena when too large (@mapal_rt_frame_alloc) | [LLVM backend](#c-llvm) |
+| <a id="o-Run.frame"></a>**%Frame** | The struct holding every object's value of one function call. | [`crates/backends/llvm/src/func/mod.rs:199`](../crates/backends/llvm/src/func/mod.rs#L199) | host stack frame, or the mapal-rt frame arena when too large (@mapal_rt_frame_alloc) | [LLVM backend](#c-llvm) |
 | <a id="o-Run.device-arena-slab"></a>**device arena slab** | The function's one cuMemAlloc, aligned to 256 bytes. | [`crates/backends/llvm/src/func/resident.rs:461`](../crates/backends/llvm/src/func/resident.rs#L461) | GPU global memory | [LLVM backend](#c-llvm) |
 | <a id="o-Run.task-pool-run"></a>**task pool run** | The handle of one parallel run of split tasks. | [`crates/backends/llvm/src/module.rs:284`](../crates/backends/llvm/src/module.rs#L284) | host heap inside mapal-rt (FlowParRun) | [LLVM backend](#c-llvm) |
 | <a id="o-Run.deviceslot-uint64-t-slot"></a>**DeviceSlot (uint64_t* slot)** | A u64 device address in a frame slot, filled lazily by mapal_gpu_alloc / mapal_gpu_arena. | [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:35`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L35) | a host stack or frame slot owned by the emitted code; the bytes are in GPU global memory | [LLVM backend](#c-llvm) |
@@ -3206,16 +3248,16 @@ flowchart LR
 | <a id="o-Run.arena-device"></a>**Arena (device)** | One big device allocation that many buffers share, released as a whole. | [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:42`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L42) | GPU global memory; the table of arenas is a malloc'd array on the host |  |
 | <a id="o-Run.tmap-e-tensor-map-recipe"></a>**tmap_e (tensor-map recipe)** | How to build a copy descriptor for a kernel that uses bulk tile copies, read from the module text. | [`crates/mapal-rt/gpu/mapal_gpu_launch.inc:23`](../crates/mapal-rt/gpu/mapal_gpu_launch.inc#L23) | host heap; encoded descriptors are passed as kernel arguments |  |
 | <a id="o-Run.taskstate"></a>**TaskState** | Waiting, Running or Done. | [`crates/mapal-rt/src/sched.rs:39`](../crates/mapal-rt/src/sched.rs#L39) | one atomic byte per task |  |
-| <a id="o-Run.frameslot-frame"></a>**FrameSlot (FRAME)** | Scratch memory of one function call, released when the call returns. | [`crates/mapal-rt/src/mem.rs:149`](../crates/mapal-rt/src/mem.rs#L149) | host heap; per-thread Vec of (address, layout) in a thread_local |  |
+| <a id="o-Run.frameslot-frame"></a>**FrameSlot (FRAME)** | Scratch memory of one function call, released when the call returns. | [`crates/mapal-rt/src/mem.rs:153`](../crates/mapal-rt/src/mem.rs#L153) | host heap; per-thread Vec of (address, layout) in a thread_local |  |
 | <a id="o-Run.trap"></a>**Trap** | A language error (divide by zero, index out of range): a code 0 or 1 that ends the process with exit 101. | [`crates/mapal-rt/src/lib.rs:98`](../crates/mapal-rt/src/lib.rs#L98) | a u32 argument; in a parallel run the first one is kept in Run.trap (an atomic u64) |  |
 | <a id="o-Run.arenablock-arena"></a>**ArenaBlock (ARENA)** | One heap block handed out by mapal_rt_alloc; all blocks are released together at the end. | [`crates/mapal-rt/src/mem.rs:55`](../crates/mapal-rt/src/mem.rs#L55) | host heap; the list of (address, layout) is a Vec behind one global mutex |  |
 | <a id="o-Run.readfailure"></a>**ReadFailure** | A failed file read: a message and a position in the program order; exit code 103. | [`crates/mapal-rt/src/read.rs:100`](../crates/mapal-rt/src/read.rs#L100) | host heap, a Mutex<Vec<(i64, String)>> |  |
-| <a id="o-Run.flowparrun"></a>**FlowParRun** | The opaque handle the emitted code holds for a Run. | [`crates/mapal-rt/src/sched.rs:113`](../crates/mapal-rt/src/sched.rs#L113) | host heap; the pointer sits in an emitted stack slot |  |
-| <a id="o-Run.pool"></a>**Pool** | The worker threads, one queue and one parking spot per lane. | [`crates/mapal-rt/src/sched.rs:145`](../crates/mapal-rt/src/sched.rs#L145) | process-wide (global_pool); queues are Mutex<VecDeque<Work>> |  |
-| <a id="o-Run.run"></a>**Run** | One parallel region: its tasks, the frame pointer they share, the first trap, and a wake-up signal. | [`crates/mapal-rt/src/sched.rs:90`](../crates/mapal-rt/src/sched.rs#L90) | host heap behind an Arc |  |
+| <a id="o-Run.flowparrun"></a>**FlowParRun** | The opaque handle the emitted code holds for a Run. | [`crates/mapal-rt/src/sched.rs:123`](../crates/mapal-rt/src/sched.rs#L123) | host heap; the pointer sits in an emitted stack slot |  |
+| <a id="o-Run.pool"></a>**Pool** | The worker threads, one queue and one parking spot per lane. | [`crates/mapal-rt/src/sched.rs:155`](../crates/mapal-rt/src/sched.rs#L155) | process-wide (global_pool); queues are Mutex<VecDeque<Work>> |  |
+| <a id="o-Run.run"></a>**Run** | One parallel region: its tasks, the frame pointer they share, the first trap, and a wake-up signal. | [`crates/mapal-rt/src/sched.rs:100`](../crates/mapal-rt/src/sched.rs#L100) | host heap behind an Arc |  |
 | <a id="o-Run.taskdef"></a>**TaskDef** | What one parallel task is: its kernel function, element count, rank, slice size, width. | [`crates/mapal-rt/src/sched.rs:14`](../crates/mapal-rt/src/sched.rs#L14) | host heap, filled by the emitted program's mapal_par_task calls |  |
-| <a id="o-Run.taskbuild-taskrt"></a>**TaskBuild / TaskRt** | A task while the graph is being built (definition, dependents, count of unmet dependencies), and after it is sealed (atomic counters). | [`crates/mapal-rt/src/sched.rs:79`](../crates/mapal-rt/src/sched.rs#L79) | host heap: Mutex<Vec<TaskBuild>> turned into a Box<[TaskRt]> by seal |  |
-| <a id="o-Run.work-slice"></a>**Work (slice)** | A range [lo, hi) of one task, queued for a worker. | [`crates/mapal-rt/src/sched.rs:117`](../crates/mapal-rt/src/sched.rs#L117) | host heap, inside a per-lane VecDeque |  |
+| <a id="o-Run.taskbuild-taskrt"></a>**TaskBuild / TaskRt** | A task while the graph is being built (definition, dependents, count of unmet dependencies), and after it is sealed (atomic counters). | [`crates/mapal-rt/src/sched.rs:84`](../crates/mapal-rt/src/sched.rs#L84) | host heap: Mutex<Vec<TaskBuild>> turned into a Box<[TaskRt]> by seal |  |
+| <a id="o-Run.work-slice"></a>**Work (slice)** | A range [lo, hi) of one task, queued for a worker. | [`crates/mapal-rt/src/sched.rs:127`](../crates/mapal-rt/src/sched.rs#L127) | host heap, inside a per-lane VecDeque |  |
 
 </details>
 
@@ -3242,15 +3284,15 @@ flowchart LR
 | **mapal_gpu_trap_arm / trap_poll / trap_word** | `device trap word` → `host trap` | After a launch, arm a check that reads the device trap word at the next print, clock read, copy-back or exit and raises it as an ordinary trap. | [`crates/mapal-rt/gpu/mapal_gpu_gen.inc:100`](../crates/mapal-rt/gpu/mapal_gpu_gen.inc#L100) |
 | **mapal_gpu_zero / zero_for** | `device bytes` → `zeroed bytes` | Zero a buffer with the runtime's own tiny kernel, unless the site's chosen variant needs none. | [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:134`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L134) |
 | **mapal_print_str / emit** | `value` → `stdout text` | Print a value with the same formatter the interpreter uses, and flush. | [`crates/mapal-rt/src/lib.rs:53`](../crates/mapal-rt/src/lib.rs#L53) |
-| **mapal_par_begin** | `task count` → `FlowParRun` | Open a parallel region. | [`crates/mapal-rt/src/par.rs:46`](../crates/mapal-rt/src/par.rs#L46) |
-| **mapal_par_dep** | `two task indexes` → `dependency edge` | Say that one task must finish before another starts. | [`crates/mapal-rt/src/par.rs:98`](../crates/mapal-rt/src/par.rs#L98) |
-| **mapal_par_launch / pin / wait / finish** | `FlowParRun` → `FlowParRun` | Start the region, keep a task on the calling thread, wait for chosen tasks, wait for all and close. | [`crates/mapal-rt/src/par.rs:118`](../crates/mapal-rt/src/par.rs#L118) |
-| **mapal_par_task** | `FlowParRun, TaskDef` → `FlowParRun` | Add a task to the region. | [`crates/mapal-rt/src/par.rs:60`](../crates/mapal-rt/src/par.rs#L60) |
-| **mapal_par_trap / mapal_par_check** | `Trap` → `Run.trap` | Record a trap raised inside a task; raise it at the right point of the program order. | [`crates/mapal-rt/src/par.rs:210`](../crates/mapal-rt/src/par.rs#L210) |
+| **mapal_par_begin** | `task count` → `FlowParRun` | Open a parallel region. | [`crates/mapal-rt/src/par.rs:72`](../crates/mapal-rt/src/par.rs#L72) |
+| **mapal_par_dep** | `two task indexes` → `dependency edge` | Say that one task must finish before another starts. | [`crates/mapal-rt/src/par.rs:124`](../crates/mapal-rt/src/par.rs#L124) |
+| **mapal_par_launch / pin / wait / finish** | `FlowParRun` → `FlowParRun` | Start the region, keep a task on the calling thread, wait for chosen tasks, wait for all and close. | [`crates/mapal-rt/src/par.rs:144`](../crates/mapal-rt/src/par.rs#L144) |
+| **mapal_par_task** | `FlowParRun, TaskDef` → `FlowParRun` | Add a task to the region. | [`crates/mapal-rt/src/par.rs:86`](../crates/mapal-rt/src/par.rs#L86) |
+| **mapal_par_trap / mapal_par_check** | `Trap` → `Run.trap` | Record a trap raised inside a task; raise it at the right point of the program order. | [`crates/mapal-rt/src/par.rs:329`](../crates/mapal-rt/src/par.rs#L329) |
 | **mapal_read / mapal_read_task** | `path, bytes` → `array bytes` | Read a data file into an array, relative to the recorded source directory (or MAPAL_DATA_DIR). | [`crates/mapal-rt/src/read.rs:66`](../crates/mapal-rt/src/read.rs#L66) |
 | **mapal_rt_alloc** | `size and alignment` → `ArenaBlock` | Get a block that lives until the program ends. | [`crates/mapal-rt/src/mem.rs:65`](../crates/mapal-rt/src/mem.rs#L65) |
-| **mapal_rt_frame_mark / alloc / release** | `FrameSlot stack` → `FrameSlot stack` | Remember the stack height, push a block, pop back to the remembered height. | [`crates/mapal-rt/src/mem.rs:141`](../crates/mapal-rt/src/mem.rs#L141) |
-| **mapal_rt_free_all** | `all ArenaBlocks` → `nothing` | Release every block. | [`crates/mapal-rt/src/mem.rs:124`](../crates/mapal-rt/src/mem.rs#L124) |
+| **mapal_rt_frame_mark / alloc / release** | `FrameSlot stack` → `FrameSlot stack` | Remember the stack height, push a block, pop back to the remembered height. | [`crates/mapal-rt/src/mem.rs:145`](../crates/mapal-rt/src/mem.rs#L145) |
+| **mapal_rt_free_all** | `all ArenaBlocks` → `nothing` | Release every block. | [`crates/mapal-rt/src/mem.rs:128`](../crates/mapal-rt/src/mem.rs#L128) |
 | **mapal_time_ms / mapal_perf_begin / mapal_perf_end** | `nothing` → `milliseconds` | The clock the program can read and the optional timing window. | [`crates/mapal-rt/src/mem.rs:34`](../crates/mapal-rt/src/mem.rs#L34) |
 
 </details>
@@ -3260,12 +3302,12 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-rt-par"></a>**Run a parallel region** | [Run](#cat-Run): `TaskDef`<br>[Run](#cat-Run): `FlowParRun`<br>→ [Run](#cat-Run): `Run`<br>[Run](#cat-Run): `Trap` | process | The emitted program builds a task graph with begin, task and dep calls; launch seals it and queues slices; workers run them; wait and finish join. Any trap inside a task is reported in program order.<br>**made of: **[Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal), [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work), [Wait and finish](#t-rt-par-join) | [`crates/mapal-rt/src/par.rs:118`](../crates/mapal-rt/src/par.rs#L118) | host threads of the global Pool; frame shared through Run.frame |
-| <a id="t-rt-par-build"></a>**Build the graph** | [Run](#cat-Run): `TaskDef`<br>→ [Run](#cat-Run): `TaskBuild` | process | Collect tasks and edges while the program issues them. | [`crates/mapal-rt/src/par.rs:60`](../crates/mapal-rt/src/par.rs#L60) |  |
-| <a id="t-rt-par-seal"></a>**Seal** | [Run](#cat-Run): `TaskBuild`<br>→ [Run](#cat-Run): `TaskRt` | process | Turn the mutable build list into immutable tasks with atomic counters. | [`crates/mapal-rt/src/run.rs:39`](../crates/mapal-rt/src/run.rs#L39) |  |
-| <a id="t-rt-par-schedule"></a>**Slice and queue** | [Run](#cat-Run): `TaskRt`<br>→ [Run](#cat-Run): `Work` | process | Cut each ready task into slices (size from the grain, the pool width and MAPAL_SLICE) and put them on lane queues. | [`crates/mapal-rt/src/run.rs:119`](../crates/mapal-rt/src/run.rs#L119) | slice_ranges decides the cuts |
-| <a id="t-rt-par-work"></a>**Worker loop** | [Run](#cat-Run): `Work`<br>→ [Run](#cat-Run): `TaskState` | process | Each worker takes from its own queue, steals from others, runs the slice, and when a task's last slice finishes releases its dependents. | [`crates/mapal-rt/src/pool.rs:136`](../crates/mapal-rt/src/pool.rs#L136) |  |
-| <a id="t-rt-par-join"></a>**Wait and finish** | [Run](#cat-Run): `TaskState`<br>→ [Run](#cat-Run): `FlowParRun` | process | The caller helps run work until its tasks are done, then checks for a trap. | [`crates/mapal-rt/src/run.rs:297`](../crates/mapal-rt/src/run.rs#L297) |  |
+| <a id="t-rt-par"></a>**Run a parallel region** | [Run](#cat-Run): `TaskDef`<br>[Run](#cat-Run): `FlowParRun`<br>→ [Run](#cat-Run): `Run`<br>[Run](#cat-Run): `Trap` | process | The emitted program builds a task graph with begin, task and dep calls; launch seals it and queues slices; workers run them; wait and finish join. Any trap inside a task is reported in program order.<br>**made of: **[Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal), [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work), [Wait and finish](#t-rt-par-join) | [`crates/mapal-rt/src/par.rs:144`](../crates/mapal-rt/src/par.rs#L144) | host threads of the global Pool; frame shared through Run.frame |
+| <a id="t-rt-par-build"></a>**Build the graph** | [Run](#cat-Run): `TaskDef`<br>→ [Run](#cat-Run): `TaskBuild` | process | Collect tasks and edges while the program issues them. | [`crates/mapal-rt/src/par.rs:86`](../crates/mapal-rt/src/par.rs#L86) |  |
+| <a id="t-rt-par-seal"></a>**Seal** | [Run](#cat-Run): `TaskBuild`<br>→ [Run](#cat-Run): `TaskRt` | process | Turn the mutable build list into immutable tasks with atomic counters. | [`crates/mapal-rt/src/run.rs:41`](../crates/mapal-rt/src/run.rs#L41) |  |
+| <a id="t-rt-par-schedule"></a>**Slice and queue** | [Run](#cat-Run): `TaskRt`<br>→ [Run](#cat-Run): `Work` | process | Cut each ready task into slices (size from the grain, the pool width and MAPAL_SLICE) and put them on lane queues. | [`crates/mapal-rt/src/run.rs:133`](../crates/mapal-rt/src/run.rs#L133) | slice_ranges decides the cuts |
+| <a id="t-rt-par-work"></a>**Worker loop** | [Run](#cat-Run): `Work`<br>→ [Run](#cat-Run): `TaskState` | process | Each worker takes from its own queue, steals from others, runs the slice, and when a task's last slice finishes releases its dependents. | [`crates/mapal-rt/src/pool.rs:198`](../crates/mapal-rt/src/pool.rs#L198) |  |
+| <a id="t-rt-par-join"></a>**Wait and finish** | [Run](#cat-Run): `TaskState`<br>→ [Run](#cat-Run): `FlowParRun` | process | The caller helps run work until its tasks are done, then checks for a trap. | [`crates/mapal-rt/src/run.rs:324`](../crates/mapal-rt/src/run.rs#L324) |  |
 | <a id="t-rt-mem"></a>**Allocate host memory** | [Run](#cat-Run): `size`<br>→ [Run](#cat-Run): `ArenaBlock`<br>[Run](#cat-Run): `FrameSlot` | process | Whole-program blocks come from a global list freed at the end; per-call blocks come from a per-thread stack released on return. | [`crates/mapal-rt/src/mem.rs:65`](../crates/mapal-rt/src/mem.rs#L65) |  |
 | <a id="t-rt-print"></a>**Print and trap** | [Run](#cat-Run): `value`<br>→ [Run](#cat-Run): `stdout`<br>[Run](#cat-Run): `exit code` | process | A print writes the shortest round-trip text and flushes. A trap prints 'mapal trap: div_zero\|index_oob' and exits 101. | [`crates/mapal-rt/src/lib.rs:98`](../crates/mapal-rt/src/lib.rs#L98) |  |
 | <a id="t-rt-gpu-load"></a>**Load the device module** | [Code](#cat-Code): `PTX file (MAPAL_PTX`<br>[Schedule](#cat-Schedule): `mapal_site_reg`<br>→ [Run](#cat-Run): `Module`<br>[Schedule](#cat-Schedule): `choice_memo` | process | On a helper thread: start the driver, make the context, load the PTX, resolve all kernels and the site tables. The first site call joins it. | [`crates/mapal-rt/gpu/mapal_gpu_init.inc:56`](../crates/mapal-rt/gpu/mapal_gpu_init.inc#L56) | helper pthread then host heap and the GPU context |
@@ -3282,12 +3324,12 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Task graph with dependency counters** | data structure | Each task counts unmet dependencies; at zero it becomes ready. | [`crates/mapal-rt/src/sched.rs:79`](../crates/mapal-rt/src/sched.rs#L79) | [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work) |
-| **Work-stealing pool with spin then park** | design pattern | Per-lane queues; idle workers steal, spin briefly, then sleep on a condition variable. | [`crates/mapal-rt/src/sched.rs:145`](../crates/mapal-rt/src/sched.rs#L145) | [Worker loop](#t-rt-par-work) |
-| **Epoch counter plus condition variable** | design pattern | A counter bumped on every change lets waiters re-check without missing a wake-up. | [`crates/mapal-rt/src/run.rs:67`](../crates/mapal-rt/src/run.rs#L67) | [Wait and finish](#t-rt-par-join) |
-| **Build then seal** | design pattern | A mutable list while being built, an immutable lock-free array afterwards. | [`crates/mapal-rt/src/run.rs:39`](../crates/mapal-rt/src/run.rs#L39) | [Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal) |
+| **Task graph with dependency counters** | data structure | Each task counts unmet dependencies; at zero it becomes ready. | [`crates/mapal-rt/src/sched.rs:84`](../crates/mapal-rt/src/sched.rs#L84) | [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work) |
+| **Work-stealing pool with spin then park** | design pattern | Per-lane queues; idle workers steal, spin briefly, then sleep on a condition variable. | [`crates/mapal-rt/src/sched.rs:155`](../crates/mapal-rt/src/sched.rs#L155) | [Worker loop](#t-rt-par-work) |
+| **Epoch counter plus condition variable** | design pattern | A counter bumped on every change lets waiters re-check without missing a wake-up. | [`crates/mapal-rt/src/run.rs:81`](../crates/mapal-rt/src/run.rs#L81) | [Wait and finish](#t-rt-par-join) |
+| **Build then seal** | design pattern | A mutable list while being built, an immutable lock-free array afterwards. | [`crates/mapal-rt/src/run.rs:41`](../crates/mapal-rt/src/run.rs#L41) | [Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal) |
 | **Arena with one teardown** | design pattern | Allocate often, free everything once; per-call frames use a mark and release stack. | [`crates/mapal-rt/src/mem.rs:65`](../crates/mapal-rt/src/mem.rs#L65) | [Allocate host memory](#t-rt-mem) |
-| **Pure-function parsing of quotas** | design pattern | Thread count from MAPAL_PAR and cgroup limits is computed by small pure functions so it can be tested. | [`crates/mapal-rt/src/sched.rs:385`](../crates/mapal-rt/src/sched.rs#L385) | [Run a parallel region](#t-rt-par) |
+| **Pure-function parsing of quotas** | design pattern | Thread count from MAPAL_PAR and cgroup limits is computed by small pure functions so it can be tested. | [`crates/mapal-rt/src/sched.rs:409`](../crates/mapal-rt/src/sched.rs#L409) | [Run a parallel region](#t-rt-par) |
 | **Autotune with memo and persistent cache (plan then replay)** | algorithm | Time every candidate once, store the winner keyed by a hash of the table and module, never time again. | [`crates/mapal-rt/gpu/mapal_choice.h:279`](../crates/mapal-rt/gpu/mapal_choice.h#L279) | [Pick a candidate for a site](#t-rt-site-pick) |
 | **FNV-1a hash** | algorithm | The key of a site decision. | [`crates/mapal-rt/gpu/mapal_choice.h:130`](../crates/mapal-rt/gpu/mapal_choice.h#L130) | [Pick a candidate for a site](#t-rt-site-pick) |
 | **Direct-mapped memo by table address** | data structure | A decided site costs one pointer compare. | [`crates/mapal-rt/gpu/mapal_choice.h:125`](../crates/mapal-rt/gpu/mapal_choice.h#L125) | [Pick a candidate for a site](#t-rt-site-pick) |
@@ -3418,8 +3460,8 @@ flowchart LR
 |---|---|---|---|
 | <a id="o-Driver.emitopts"></a>**EmitOpts** | The emitter's flags: target profile, face, order, optimization switch on/off settings. | [`crates/backends/llvm/src/opts.rs:48`](../crates/backends/llvm/src/opts.rs#L48) | compiler heap, inside Args |
 | <a id="o-Driver.options-fmt"></a>**Options (fmt)** | check or stdout mode and the list of files. | [`crates/mapal-cli/src/fmt.rs:23`](../crates/mapal-cli/src/fmt.rs#L23) | compiler heap |
-| <a id="o-Driver.side-files"></a>**Side files** | <exe>.ll, <exe>.dev.ll, <exe>.dev.opt.ll, <exe>.ptx, <exe>.o, <exe>.mapal_gpu.c, remarks yaml. | [`crates/mapal-cli/src/main.rs:290`](../crates/mapal-cli/src/main.rs#L290) | disk, next to the executable (or in $TMP/mapal-<pid>/ for run and test) |
-| <a id="o-Driver.args"></a>**Args** | Command, file, output path, mode flags, emitter options, face flags. | [`crates/mapal-cli/src/main.rs:58`](../crates/mapal-cli/src/main.rs#L58) | compiler heap; built by parse_args from the command line |
+| <a id="o-Driver.side-files"></a>**Side files** | <exe>.ll, <exe>.dev.ll, <exe>.dev.opt.ll, <exe>.ptx, <exe>.o, <exe>.mapal_gpu.c, remarks yaml. | [`crates/mapal-cli/src/main.rs:296`](../crates/mapal-cli/src/main.rs#L296) | disk, next to the executable (or in $TMP/mapal-<pid>/ for run and test) |
+| <a id="o-Driver.args"></a>**Args** | Command, file, output path, mode flags, emitter options, face flags. | [`crates/mapal-cli/src/main.rs:59`](../crates/mapal-cli/src/main.rs#L59) | compiler heap; built by parse_args from the command line |
 | <a id="o-Driver.session-entry-repl"></a>**Session / Entry / Repl** | The REPL's remembered definitions and statements, replayed as one program each time. | [`crates/mapal-cli/src/repl.rs:79`](../crates/mapal-cli/src/repl.rs#L79) | compiler heap; history in a file from history_file |
 
 </details>
@@ -3429,8 +3471,8 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **main** | `Args` → `exit code` | Dispatch to fmt, repl, lsp, build, run, dump-ir or test. | [`crates/mapal-cli/src/main.rs:83`](../crates/mapal-cli/src/main.rs#L83) |
-| **parse_args** | `command line` → `Args` | Read the command, file and flags. | [`crates/mapal-cli/src/main.rs:128`](../crates/mapal-cli/src/main.rs#L128) |
+| **main** | `Args` → `exit code` | Dispatch to fmt, repl, lsp, build, run, dump-ir or test. | [`crates/mapal-cli/src/main.rs:84`](../crates/mapal-cli/src/main.rs#L84) |
+| **parse_args** | `command line` → `Args` | Read the command, file and flags. | [`crates/mapal-cli/src/main.rs:129`](../crates/mapal-cli/src/main.rs#L129) |
 
 </details>
 
@@ -3439,25 +3481,25 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-cli-frontend"></a>**frontend (source to checked IR)** | [Text](#cat-Text): `Source file (.mapal`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | parse, then lower, then check; any diagnostic stops with exit 1.<br>**made of: **[parse](#t-cli-parse), [lower](#t-cli-lower), [check](#t-cli-check) | [`crates/mapal-cli/src/main.rs:215`](../crates/mapal-cli/src/main.rs#L215) | compiler heap, one process |
+| <a id="t-cli-frontend"></a>**frontend (source to checked IR)** | [Text](#cat-Text): `Source file (.mapal`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | parse, then lower, then check; any diagnostic stops with exit 1.<br>**made of: **[parse](#t-cli-parse), [lower](#t-cli-lower), [check](#t-cli-check) | [`crates/mapal-cli/src/main.rs:216`](../crates/mapal-cli/src/main.rs#L216) | compiler heap, one process |
 | <a id="t-cli-parse"></a>**parse** | [Text](#cat-Text): `Source file (.mapal`<br>→ [Syntax](#cat-Syntax): `Program` | functor | Source text to parse tree. | [`crates/mapal-syntax/src/parser.rs:43`](../crates/mapal-syntax/src/parser.rs#L43) |  |
-| <a id="t-cli-lower"></a>**lower** | [Syntax](#cat-Syntax): `Program`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | Parse tree to the IR; also records the source directory. | [`crates/mapal-lower/src/lib.rs:52`](../crates/mapal-lower/src/lib.rs#L52) |  |
-| <a id="t-cli-check"></a>**check** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Diagnostics](#cat-Diagnostics): `Diagnostic` | process | Rules on effects and exclusivity. | [`crates/mapal-check/src/lib.rs:41`](../crates/mapal-check/src/lib.rs#L41) |  |
-| <a id="t-cli-rewrite"></a>**rewritten (static folding then rewrite)** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | Compute what is known before the run, then apply the rewrite rules. | [`crates/mapal-cli/src/main.rs:252`](../crates/mapal-cli/src/main.rs#L252) |  |
-| <a id="t-cli-emit"></a>**emit** | [Flow](#cat-Flow): `CategoryIr`<br>[Driver](#cat-Driver): `EmitOpts`<br>→ [Code](#cat-Code): `Emission` | functor | Plan and write LLVM text for host and device. | [`crates/mapal-cli/src/main.rs:273`](../crates/mapal-cli/src/main.rs#L273) |  |
-| <a id="t-cli-build"></a>**build (emit, tools, link)** | [Code](#cat-Code): `Emission`<br>→ [Code](#cat-Code): `PTX file`<br>[Code](#cat-Code): `Executable` | process | Write <exe>.ll; on a GPU profile run opt -O3 and llc -O3 for the card's arch to get PTX, compile the host with clang, write the C GPU runtime next to it and link it with libcuda; on CPU link the .ll with libmapal_rt.a.<br>**made of: **[Write host .ll](#t-cli-write-ll), [Optimize device IR](#t-cli-dev-opt), [Device IR to PTX](#t-cli-dev-llc), [Compile host object (GPU)](#t-cli-host-obj), [Link](#t-cli-link) | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | child processes opt, llc, clang; files on disk |
-| <a id="t-cli-write-ll"></a>**Write host .ll** | [Code](#cat-Code): `Emission`<br>→ [Code](#cat-Code): `<exe>.ll` | process | Save the host text. | [`crates/mapal-cli/src/main.rs:317`](../crates/mapal-cli/src/main.rs#L317) |  |
-| <a id="t-cli-dev-opt"></a>**Optimize device IR** | [Code](#cat-Code): `<exe>.dev.ll`<br>→ [Code](#cat-Code): `<exe>.dev.opt.ll` | process | opt -O3. | [`crates/mapal-cli/src/main.rs:352`](../crates/mapal-cli/src/main.rs#L352) |  |
-| <a id="t-cli-dev-llc"></a>**Device IR to PTX** | [Code](#cat-Code): `<exe>.dev.opt.ll`<br>→ [Code](#cat-Code): `PTX file` | process | llc -O3 with -mcpu from the profile's GPU arch and -mattr from the module's declared PTX version. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) |  |
-| <a id="t-cli-host-obj"></a>**Compile host object (GPU)** | [Code](#cat-Code): `<exe>.ll`<br>→ [Code](#cat-Code): `<exe>.o` | process | clang -O2 -c. | [`crates/mapal-cli/src/main.rs:347`](../crates/mapal-cli/src/main.rs#L347) |  |
-| <a id="t-cli-link"></a>**Link** | [Code](#cat-Code): `<exe>.o`<br>[Code](#cat-Code): `libmapal_rt.a`<br>[Code](#cat-Code): `mapal_gpu.c`<br>→ [Code](#cat-Code): `Executable` | process | clang links host, runtime library, and on GPU the C runtime with -lcuda from MAPAL_CUDA. | [`crates/mapal-cli/src/main.rs:358`](../crates/mapal-cli/src/main.rs#L358) |  |
-| <a id="t-cli-run"></a>**run** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Run](#cat-Run): `stdout`<br>[Run](#cat-Run): `exit code` | process | Compile into a temp directory, run the program (with MAPAL_PTX set on GPU), pass through its exit code, delete the directory. With --interp: run the interpreter instead.<br>**made of: **[frontend (source to checked IR)](#t-cli-frontend), [rewritten (static folding then rewrite)](#t-cli-rewrite), [build (emit, tools, link)](#t-cli-build) | [`crates/mapal-cli/src/main.rs:556`](../crates/mapal-cli/src/main.rs#L556) | $TMP/mapal-<pid>/<stem>; child process inherits stdio |
-| <a id="t-cli-in-temp"></a>**in_temp** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Run](#cat-Run): `exit code` | process | Make the temp directory, build, give the executable command to a closure, remove the directory. | [`crates/mapal-cli/src/main.rs:519`](../crates/mapal-cli/src/main.rs#L519) |  |
-| <a id="t-cli-dump"></a>**dump-ir** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Code](#cat-Code): `text on stdout` | process | Print the IR at a chosen stage (lowered, rewritten, llvm, device) or as a Mermaid diagram. | [`crates/mapal-cli/src/main.rs:651`](../crates/mapal-cli/src/main.rs#L651) |  |
-| <a id="t-cli-test"></a>**test** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Diagnostics](#cat-Diagnostics): `PASS/FAIL line` | process | Run the interpreter with the compiled program's fold orders and the compiled program with a timeout, and compare exit code and output byte for byte (or against the composed bound when a product admits a weaker member). | [`crates/mapal-cli/src/main.rs:724`](../crates/mapal-cli/src/main.rs#L724) | child process stdout through a pipe, read by wait_boxed |
+| <a id="t-cli-lower"></a>**lower** | [Syntax](#cat-Syntax): `Program`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | Parse tree to the IR; also records the source directory. | [`crates/mapal-lower/src/lib.rs:61`](../crates/mapal-lower/src/lib.rs#L61) |  |
+| <a id="t-cli-check"></a>**check** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Diagnostics](#cat-Diagnostics): `Diagnostic` | process | Rules on effects and exclusivity. | [`crates/mapal-check/src/lib.rs:45`](../crates/mapal-check/src/lib.rs#L45) |  |
+| <a id="t-cli-rewrite"></a>**rewritten (static folding then rewrite)** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Flow](#cat-Flow): `CategoryIr` | functor | Compute what is known before the run, then apply the rewrite rules. | [`crates/mapal-cli/src/main.rs:253`](../crates/mapal-cli/src/main.rs#L253) |  |
+| <a id="t-cli-emit"></a>**emit** | [Flow](#cat-Flow): `CategoryIr`<br>[Driver](#cat-Driver): `EmitOpts`<br>→ [Code](#cat-Code): `Emission` | functor | Plan and write LLVM text for host and device. | [`crates/mapal-cli/src/main.rs:279`](../crates/mapal-cli/src/main.rs#L279) |  |
+| <a id="t-cli-build"></a>**build (emit, tools, link)** | [Code](#cat-Code): `Emission`<br>→ [Code](#cat-Code): `PTX file`<br>[Code](#cat-Code): `Executable` | process | Write <exe>.ll; on a GPU profile run opt -O3 and llc -O3 for the card's arch to get PTX, compile the host with clang, write the C GPU runtime next to it and link it with libcuda; on CPU link the .ll with libmapal_rt.a.<br>**made of: **[Write host .ll](#t-cli-write-ll), [Optimize device IR](#t-cli-dev-opt), [Device IR to PTX](#t-cli-dev-llc), [Compile host object (GPU)](#t-cli-host-obj), [Link](#t-cli-link) | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | child processes opt, llc, clang; files on disk |
+| <a id="t-cli-write-ll"></a>**Write host .ll** | [Code](#cat-Code): `Emission`<br>→ [Code](#cat-Code): `<exe>.ll` | process | Save the host text. | [`crates/mapal-cli/src/main.rs:323`](../crates/mapal-cli/src/main.rs#L323) |  |
+| <a id="t-cli-dev-opt"></a>**Optimize device IR** | [Code](#cat-Code): `<exe>.dev.ll`<br>→ [Code](#cat-Code): `<exe>.dev.opt.ll` | process | opt -O3. | [`crates/mapal-cli/src/main.rs:358`](../crates/mapal-cli/src/main.rs#L358) |  |
+| <a id="t-cli-dev-llc"></a>**Device IR to PTX** | [Code](#cat-Code): `<exe>.dev.opt.ll`<br>→ [Code](#cat-Code): `PTX file` | process | llc -O3 with -mcpu from the profile's GPU arch and -mattr from the module's declared PTX version. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) |  |
+| <a id="t-cli-host-obj"></a>**Compile host object (GPU)** | [Code](#cat-Code): `<exe>.ll`<br>→ [Code](#cat-Code): `<exe>.o` | process | clang -O2 -c. | [`crates/mapal-cli/src/main.rs:353`](../crates/mapal-cli/src/main.rs#L353) |  |
+| <a id="t-cli-link"></a>**Link** | [Code](#cat-Code): `<exe>.o`<br>[Code](#cat-Code): `libmapal_rt.a`<br>[Code](#cat-Code): `mapal_gpu.c`<br>→ [Code](#cat-Code): `Executable` | process | clang links host, runtime library, and on GPU the C runtime with -lcuda from MAPAL_CUDA. | [`crates/mapal-cli/src/main.rs:364`](../crates/mapal-cli/src/main.rs#L364) |  |
+| <a id="t-cli-run"></a>**run** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Run](#cat-Run): `stdout`<br>[Run](#cat-Run): `exit code` | process | Compile into a temp directory, run the program (with MAPAL_PTX set on GPU), pass through its exit code, delete the directory. With --interp: run the interpreter instead.<br>**made of: **[frontend (source to checked IR)](#t-cli-frontend), [rewritten (static folding then rewrite)](#t-cli-rewrite), [build (emit, tools, link)](#t-cli-build) | [`crates/mapal-cli/src/main.rs:562`](../crates/mapal-cli/src/main.rs#L562) | $TMP/mapal-<pid>/<stem>; child process inherits stdio |
+| <a id="t-cli-in-temp"></a>**in_temp** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Run](#cat-Run): `exit code` | process | Make the temp directory, build, give the executable command to a closure, remove the directory. | [`crates/mapal-cli/src/main.rs:525`](../crates/mapal-cli/src/main.rs#L525) |  |
+| <a id="t-cli-dump"></a>**dump-ir** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Code](#cat-Code): `text on stdout` | process | Print the IR at a chosen stage (lowered, rewritten, llvm, device) or as a Mermaid diagram. | [`crates/mapal-cli/src/main.rs:670`](../crates/mapal-cli/src/main.rs#L670) |  |
+| <a id="t-cli-test"></a>**test** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Diagnostics](#cat-Diagnostics): `PASS/FAIL line` | process | Run the interpreter with the compiled program's fold orders and the compiled program with a timeout, and compare exit code and output byte for byte (or against the composed bound when a product admits a weaker member). | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743) | child process stdout through a pipe, read by wait_boxed |
 | <a id="t-cli-interp"></a>**Interpreter run (oracle)** | [Flow](#cat-Flow): `CategoryIr`<br>→ [Values](#cat-Values): `RunResult` | process | run, run_ordered, run_weakest or run_bound, then native_observable. | [`crates/mapal-interp/src/lib.rs:49`](../crates/mapal-interp/src/lib.rs#L49) |  |
 | <a id="t-cli-fmt"></a>**fmt** | [Text](#cat-Text): `Source file (.mapal`<br>→ [Text](#cat-Text): `Source file (.mapal` | process | Format files in place, check, or print to stdout; rejects invalid input. | [`crates/mapal-cli/src/fmt.rs:1`](../crates/mapal-cli/src/fmt.rs#L1) |  |
-| <a id="t-cli-repl"></a>**repl** | [Driver](#cat-Driver): `Session`<br>→ [Values](#cat-Values): `RunResult` | process | Keep each definition and statement; on each input rebuild the whole program from the session and run it on the interpreter, showing only the new output. | [`crates/mapal-cli/src/repl/session.rs:206`](../crates/mapal-cli/src/repl/session.rs#L206) | compiler heap; history file on disk |
+| <a id="t-cli-repl"></a>**repl** | [Driver](#cat-Driver): `Session`<br>→ [Values](#cat-Values): `RunResult` | process | Keep each definition and statement; on each input rebuild the whole program from the session and run it on the interpreter, showing only the new output. | [`crates/mapal-cli/src/repl/session.rs:207`](../crates/mapal-cli/src/repl/session.rs#L207) | compiler heap; history file on disk |
 | <a id="t-cli-lsp"></a>**lsp** | [Editor](#cat-Editor): `requests`<br>→ [Editor](#cat-Editor): `responses` | process | Start the language server on stdin and stdout. | [`crates/mapal-lsp/src/server.rs:116`](../crates/mapal-lsp/src/server.rs#L116) |  |
 
 </details>
@@ -3467,14 +3509,14 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Pipeline of stages with a single error type** | design pattern | Each stage returns Result<_, u8> with the exit code; the message is already printed. | [`crates/mapal-cli/src/main.rs:55`](../crates/mapal-cli/src/main.rs#L55) | [frontend (source to checked IR)](#t-cli-frontend), [build (emit, tools, link)](#t-cli-build), [run](#t-cli-run), [test](#t-cli-test) |
-| **Artifacts named after the executable** | design pattern | Every side file is <exe><ext>. | [`crates/mapal-cli/src/main.rs:290`](../crates/mapal-cli/src/main.rs#L290) | [build (emit, tools, link)](#t-cli-build) |
-| **Embedded runtime source** | design pattern | The C runtime is compiled into the CLI with include_str! and written out at build time, so the build needs only the CLI and the toolchain. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | [build (emit, tools, link)](#t-cli-build) |
-| **Temporary build directory** | design pattern | A private folder per process, removed even on failure. | [`crates/mapal-cli/src/main.rs:519`](../crates/mapal-cli/src/main.rs#L519) | [run](#t-cli-run), [test](#t-cli-test) |
-| **Differential testing against an oracle** | design pattern | The interpreter is the specification; test_cmd checks the native program against it. | [`crates/mapal-cli/src/main.rs:724`](../crates/mapal-cli/src/main.rs#L724) | [test](#t-cli-test) |
-| **Timeout by polling a child** | algorithm | Run the program with piped stdout and kill it after N seconds. | [`crates/mapal-cli/src/main.rs:839`](../crates/mapal-cli/src/main.rs#L839) | [test](#t-cli-test) |
-| **Replay session in REPL** | design pattern | State is the list of inputs, not a running machine. | [`crates/mapal-cli/src/repl/render.rs:96`](../crates/mapal-cli/src/repl/render.rs#L96) | [repl](#t-cli-repl) |
-| **Toolchain lookup by environment** | design pattern | CC, LLVM, MAPAL_RT, MAPAL_CUDA, MAPAL_LD select the tools; missing tools exit 3. | [`crates/mapal-cli/src/main.rs:352`](../crates/mapal-cli/src/main.rs#L352) | [build (emit, tools, link)](#t-cli-build) |
+| **Pipeline of stages with a single error type** | design pattern | Each stage returns Result<_, u8> with the exit code; the message is already printed. | [`crates/mapal-cli/src/main.rs:56`](../crates/mapal-cli/src/main.rs#L56) | [frontend (source to checked IR)](#t-cli-frontend), [build (emit, tools, link)](#t-cli-build), [run](#t-cli-run), [test](#t-cli-test) |
+| **Artifacts named after the executable** | design pattern | Every side file is <exe><ext>. | [`crates/mapal-cli/src/main.rs:296`](../crates/mapal-cli/src/main.rs#L296) | [build (emit, tools, link)](#t-cli-build) |
+| **Embedded runtime source** | design pattern | The C runtime is compiled into the CLI with include_str! and written out at build time, so the build needs only the CLI and the toolchain. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | [build (emit, tools, link)](#t-cli-build) |
+| **Temporary build directory** | design pattern | A private folder per process, removed even on failure. | [`crates/mapal-cli/src/main.rs:525`](../crates/mapal-cli/src/main.rs#L525) | [run](#t-cli-run), [test](#t-cli-test) |
+| **Differential testing against an oracle** | design pattern | The interpreter is the specification; test_cmd checks the native program against it. | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743) | [test](#t-cli-test) |
+| **Timeout by polling a child** | algorithm | Run the program with piped stdout and kill it after N seconds. | [`crates/mapal-cli/src/main.rs:842`](../crates/mapal-cli/src/main.rs#L842) | [test](#t-cli-test) |
+| **Replay session in REPL** | design pattern | State is the list of inputs, not a running machine. | [`crates/mapal-cli/src/repl/render.rs:106`](../crates/mapal-cli/src/repl/render.rs#L106) | [repl](#t-cli-repl) |
+| **Toolchain lookup by environment** | design pattern | CC, LLVM, MAPAL_RT, MAPAL_CUDA, MAPAL_LD select the tools; missing tools exit 3. | [`crates/mapal-cli/src/main.rs:358`](../crates/mapal-cli/src/main.rs#L358) | [build (emit, tools, link)](#t-cli-build) |
 
 </details>
 
@@ -3484,7 +3526,7 @@ flowchart LR
 
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
-| [A compiled run agrees with the interpreter](#g-nt-exec-interp) | Emitting, linking and running gives the same output and exit code as the interpreter on the fixed face, and the same within the bound otherwise. `mapal test` is the gate. | [`crates/mapal-cli/src/main.rs:724`](../crates/mapal-cli/src/main.rs#L724)<br>[`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79) |
+| [A compiled run agrees with the interpreter](#g-nt-exec-interp) | Emitting, linking and running gives the same output and exit code as the interpreter on the fixed face, and the same within the bound otherwise. `mapal test` is the gate. | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743)<br>[`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79) |
 | [Rewrite and no-rewrite agree](#g-nt-rewrite-keeps) | The --no-rewrite arm and the default arm give the same result; both stay reachable for A/B checks. | [`crates/backends/llvm/tests/differential/basics.rs:10`](../crates/backends/llvm/tests/differential/basics.rs#L10) |
 
 <a id="c-lsp"></a>
@@ -3599,12 +3641,12 @@ flowchart LR
 
 | Object | What it is | Defined at | Lives in |
 |---|---|---|---|
-| <a id="o-Editor.class"></a>**Class** | The highlight class of a name (function declaration, builtin, binding, parameter, size ...), the shared vocabulary of all editors. | [`crates/mapal-lsp/src/analysis.rs:156`](../crates/mapal-lsp/src/analysis.rs#L156) | one tag per highlighted span |
+| <a id="o-Editor.class"></a>**Class** | The highlight class of a name (function declaration, builtin, binding, parameter, size ...), the shared vocabulary of all editors. | [`crates/mapal-lsp/src/analysis.rs:159`](../crates/mapal-lsp/src/analysis.rs#L159) | one tag per highlighted span |
 | <a id="o-Editor.defkind"></a>**DefKind** | What a name is: function, type, field, global, local, parameter, body parameter, size parameter, format parameter. | [`crates/mapal-lsp/src/analysis.rs:45`](../crates/mapal-lsp/src/analysis.rs#L45) | one tag in each Def |
-| <a id="o-Editor.ty-editor-type"></a>**Ty (editor type)** | A light type as the source states it, only for hovers and completion; sizes stay as written. | [`crates/mapal-lsp/src/analysis.rs:83`](../crates/mapal-lsp/src/analysis.rs#L83) | server heap, inside Def |
-| <a id="o-Editor.analysis"></a>**Analysis** | Everything known about one file: text, parse tree, definitions, uses, highlight spans. A pure function of the text. | [`crates/mapal-lsp/src/analysis.rs:199`](../crates/mapal-lsp/src/analysis.rs#L199) | server heap, rebuilt on each edit and kept per open document |
-| <a id="o-Editor.def-defid"></a>**Def / DefId** | A named thing in the file (function, type, field, parameter, local) and its index in the definitions list. | [`crates/mapal-lsp/src/analysis.rs:120`](../crates/mapal-lsp/src/analysis.rs#L120) | server heap: Vec<Def> inside Analysis; DefId is a usize index |
-| <a id="o-Editor.occ-role"></a>**Occ / Role** | One use of a definition at a span, and whether it is a declaration, read, write, call or type use. | [`crates/mapal-lsp/src/analysis.rs:147`](../crates/mapal-lsp/src/analysis.rs#L147) | server heap: Vec<Occ> inside Analysis |
+| <a id="o-Editor.ty-editor-type"></a>**Ty (editor type)** | A light type as the source states it, only for hovers and completion; sizes stay as written. | [`crates/mapal-lsp/src/analysis.rs:86`](../crates/mapal-lsp/src/analysis.rs#L86) | server heap, inside Def |
+| <a id="o-Editor.analysis"></a>**Analysis** | Everything known about one file: text, parse tree, definitions, uses, highlight spans. A pure function of the text. | [`crates/mapal-lsp/src/analysis.rs:202`](../crates/mapal-lsp/src/analysis.rs#L202) | server heap, rebuilt on each edit and kept per open document |
+| <a id="o-Editor.def-defid"></a>**Def / DefId** | A named thing in the file (function, type, field, parameter, local) and its index in the definitions list. | [`crates/mapal-lsp/src/analysis.rs:123`](../crates/mapal-lsp/src/analysis.rs#L123) | server heap: Vec<Def> inside Analysis; DefId is a usize index |
+| <a id="o-Editor.occ-role"></a>**Occ / Role** | One use of a definition at a span, and whether it is a declaration, read, write, call or type use. | [`crates/mapal-lsp/src/analysis.rs:150`](../crates/mapal-lsp/src/analysis.rs#L150) | server heap: Vec<Occ> inside Analysis |
 | <a id="o-Editor.builtin-and-primitive-docs"></a>**builtin and primitive docs** | Hover text for each builtin function and primitive type. | [`crates/mapal-lsp/src/docs.rs:5`](../crates/mapal-lsp/src/docs.rs#L5) | constant strings in the binary |
 | <a id="o-Editor.token-types-token-modifiers"></a>**TOKEN_TYPES / TOKEN_MODIFIERS** | The fixed list of semantic token names the server announces to the editor. | [`crates/mapal-lsp/src/server.rs:41`](../crates/mapal-lsp/src/server.rs#L41) | constant tables in the binary and in the capabilities message |
 | <a id="o-Editor.doc-open-document"></a>**Doc (open document)** | A document the editor opened: its URI, text, version and cached analysis. | [`crates/mapal-lsp/src/server.rs:276`](../crates/mapal-lsp/src/server.rs#L276) | server heap: map from URI to Doc inside Server |
@@ -3622,10 +3664,10 @@ flowchart LR
 
 | Arrow | From → to | What it does | Defined at |
 |---|---|---|---|
-| **Analysis::class_of** | `Occ` → `Class` | A use to its highlight class. | [`crates/mapal-lsp/src/analysis.rs:273`](../crates/mapal-lsp/src/analysis.rs#L273) |
-| **Analysis::occ_at / def_at** | `offset` → `Occ / DefId` | A byte offset to the use under it, then to its definition. | [`crates/mapal-lsp/src/analysis.rs:263`](../crates/mapal-lsp/src/analysis.rs#L263) |
-| **Analysis::occurrences** | `DefId` → `Occ list` | A definition to every place it is used (go to references, rename, highlight). | [`crates/mapal-lsp/src/analysis.rs:268`](../crates/mapal-lsp/src/analysis.rs#L268) |
-| **Analysis::visible_at** | `offset` → `DefId list` | An offset to the definitions whose name can be written there (completion). | [`crates/mapal-lsp/src/analysis.rs:315`](../crates/mapal-lsp/src/analysis.rs#L315) |
+| **Analysis::class_of** | `Occ` → `Class` | A use to its highlight class. | [`crates/mapal-lsp/src/analysis.rs:288`](../crates/mapal-lsp/src/analysis.rs#L288) |
+| **Analysis::occ_at / def_at** | `offset` → `Occ / DefId` | A byte offset to the use under it, then to its definition. | [`crates/mapal-lsp/src/analysis.rs:278`](../crates/mapal-lsp/src/analysis.rs#L278) |
+| **Analysis::occurrences** | `DefId` → `Occ list` | A definition to every place it is used (go to references, rename, highlight). | [`crates/mapal-lsp/src/analysis.rs:283`](../crates/mapal-lsp/src/analysis.rs#L283) |
+| **Analysis::visible_at** | `offset` → `DefId list` | An offset to the definitions whose name can be written there (completion). | [`crates/mapal-lsp/src/analysis.rs:332`](../crates/mapal-lsp/src/analysis.rs#L332) |
 | **to_lsp_diagnostic** | `Diagnostic` → `lsp Diagnostic` | A compiler diagnostic to an editor diagnostic. | [`crates/mapal-lsp/src/server.rs:258`](../crates/mapal-lsp/src/server.rs#L258) |
 | **token_of** | `Class` → `(type, modifier)` | A highlight class to the editor's semantic token type and modifier. | [`crates/mapal-lsp/src/server.rs:54`](../crates/mapal-lsp/src/server.rs#L54) |
 | **LineMap::position / offset / range** | `SourceLoc / offset` → `lsp Position / Range` | Convert between byte offsets or spans and editor positions or ranges. | [`crates/mapal-lsp/src/text.rs:38`](../crates/mapal-lsp/src/text.rs#L38) |
@@ -3639,11 +3681,11 @@ flowchart LR
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
-| <a id="t-lsp-analyze"></a>**Analysis::new** | [Text](#cat-Text)<br>[Syntax](#cat-Syntax)<br>[Tokens](#cat-Tokens)<br>→ [Editor](#cat-Editor) | functor | Parses and lexes the text, then walks the tree with a stack of scopes to record every definition and use, each with a role and highlight class. | [`crates/mapal-lsp/src/analysis.rs:212`](../crates/mapal-lsp/src/analysis.rs#L212) | server heap |
+| <a id="t-lsp-analyze"></a>**Analysis::new** | [Text](#cat-Text)<br>[Syntax](#cat-Syntax)<br>[Tokens](#cat-Tokens)<br>→ [Editor](#cat-Editor) | functor | Parses and lexes the text, then walks the tree with a stack of scopes to record every definition and use, each with a role and highlight class. | [`crates/mapal-lsp/src/analysis.rs:217`](../crates/mapal-lsp/src/analysis.rs#L217) | server heap |
 | <a id="t-lsp-diag"></a>**compile_diagnostics** | [Text](#cat-Text)<br>→ [Diagnostics](#cat-Diagnostics) | process | Runs the compiler's front end (parse, then lower and check if the parse is clean) and returns the same errors `mapal build` would, turning a front-end crash into a warning. | [`crates/mapal-lsp/src/server.rs:229`](../crates/mapal-lsp/src/server.rs#L229) | a worker thread with a 64 MiB stack, fed by a channel that keeps only the newest text per document |
 | <a id="t-lsp-serve"></a>**serve (the request loop)** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | process | Reads requests and notifications from the editor over stdin/stdout, keeps open documents, answers definition, references, hover, symbols, rename, completion, format and semantic tokens, and pushes diagnostics. | [`crates/mapal-lsp/src/server.rs:124`](../crates/mapal-lsp/src/server.rs#L124) | main server thread; messages are JSON over stdio |
-| <a id="t-lsp-start"></a>**mapal lsp command** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | process | The CLI subcommand that starts the server on stdin/stdout.<br>**made of: **[serve (the request loop)](#t-lsp-serve) | [`crates/mapal-cli/src/main.rs:83`](../crates/mapal-cli/src/main.rs#L83) | an OS process started by the editor |
-| <a id="t-lsp-tokens"></a>**encode_tokens** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | functor | Turns the classified spans into the editor's delta-encoded semantic token array. | [`crates/mapal-lsp/src/server.rs:646`](../crates/mapal-lsp/src/server.rs#L646) | server heap: Vec<SemanticToken> in the reply |
+| <a id="t-lsp-start"></a>**mapal lsp command** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | process | The CLI subcommand that starts the server on stdin/stdout.<br>**made of: **[serve (the request loop)](#t-lsp-serve) | [`crates/mapal-cli/src/main.rs:84`](../crates/mapal-cli/src/main.rs#L84) | an OS process started by the editor |
+| <a id="t-lsp-tokens"></a>**encode_tokens** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | functor | Turns the classified spans into the editor's delta-encoded semantic token array. | [`crates/mapal-lsp/src/server.rs:638`](../crates/mapal-lsp/src/server.rs#L638) | server heap: Vec<SemanticToken> in the reply |
 | <a id="t-ed-nvim-start"></a>**Neovim starts the server** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | process | On opening a .mapal file, runs `mapal lsp` (command overridable by a global setting) through vim.lsp.config / vim.lsp.start. | [`editors/nvim/lua/mapal/lsp.lua:1`](../editors/nvim/lua/mapal/lsp.lua#L1) | a child OS process talking over stdio |
 | <a id="t-ed-vscode-start"></a>**VS Code starts the server** | [Editor](#cat-Editor)<br>→ [Editor](#cat-Editor) | process | The extension finds the executable (setting, bundled binary, or PATH) and launches `<executable> lsp` over stdio; formatting falls back to `<executable> fmt -`. | [`editors/vscode/extension.js:126`](../editors/vscode/extension.js#L126) | extension host process spawning a child process |
 | <a id="t-ed-format"></a>**format on request** | [Text](#cat-Text)<br>→ [Text](#cat-Text) | process | The editors send buffer text to the formatter (through the server or `mapal fmt -`) and replace the buffer. | [`editors/nvim/lua/mapal/format.lua:1`](../editors/nvim/lua/mapal/format.lua#L1) | buffer text in the editor, formatter in the mapal process |
@@ -3655,9 +3697,9 @@ flowchart LR
 
 | Name | Kind | What it is | Defined at | Used by |
 |---|---|---|---|---|
-| **Pure analysis, rebuilt per edit** | design pattern | Analysis depends only on the text; no incremental state to keep in sync. | [`crates/mapal-lsp/src/analysis.rs:199`](../crates/mapal-lsp/src/analysis.rs#L199) | [Analysis::new](#t-lsp-analyze) |
-| **Scope-frame stack walker** | algorithm | The walker pushes a frame per function, block and loop, binds names into it, and looks names up from the inner frame outward. | [`crates/mapal-lsp/src/analysis.rs:379`](../crates/mapal-lsp/src/analysis.rs#L379) | [Analysis::new](#t-lsp-analyze) |
-| **Definition table plus occurrence list** | data structure | Definitions are in one vector and every use points to one by index, so references and rename need no search of the tree. | [`crates/mapal-lsp/src/analysis.rs:147`](../crates/mapal-lsp/src/analysis.rs#L147) | [Analysis::new](#t-lsp-analyze), [Rename keeps meaning](#g-lsp-nat-rename) |
+| **Pure analysis, rebuilt per edit** | design pattern | Analysis depends only on the text; no incremental state to keep in sync. | [`crates/mapal-lsp/src/analysis.rs:202`](../crates/mapal-lsp/src/analysis.rs#L202) | [Analysis::new](#t-lsp-analyze) |
+| **Scope-frame stack walker** | algorithm | The walker pushes a frame per function, block and loop, binds names into it, and looks names up from the inner frame outward. | [`crates/mapal-lsp/src/analysis.rs:397`](../crates/mapal-lsp/src/analysis.rs#L397) | [Analysis::new](#t-lsp-analyze) |
+| **Definition table plus occurrence list** | data structure | Definitions are in one vector and every use points to one by index, so references and rename need no search of the tree. | [`crates/mapal-lsp/src/analysis.rs:150`](../crates/mapal-lsp/src/analysis.rs#L150) | [Analysis::new](#t-lsp-analyze), [Rename keeps meaning](#g-lsp-nat-rename) |
 | **Background worker with coalescing queue** | design pattern | Diagnostics run on their own thread, and a burst of edits to one document collapses to the latest. | [`crates/mapal-lsp/src/server.rs:176`](../crates/mapal-lsp/src/server.rs#L176) | [compile_diagnostics](#t-lsp-diag) |
 | **UTF-16 position mapping** | algorithm | Editors count columns in UTF-16 units while the compiler counts bytes, so a line table converts between them. | [`crates/mapal-lsp/src/text.rs:7`](../crates/mapal-lsp/src/text.rs#L7) | [serve (the request loop)](#t-lsp-serve) |
 | **Request dispatch by method name** | design pattern | One match routes each protocol method to a handler. | [`crates/mapal-lsp/src/server.rs:384`](../crates/mapal-lsp/src/server.rs#L384) | [serve (the request loop)](#t-lsp-serve) |
@@ -3675,7 +3717,7 @@ flowchart LR
 |---|---|---|
 | [Editor errors equal build errors](#g-lsp-nat-diag) | For every file, the errors the editor shows are the errors the compiler's own front end gives. | [`crates/mapal-lsp/tests/protocol.rs:509`](../crates/mapal-lsp/tests/protocol.rs#L509) |
 | [Rename keeps meaning](#g-lsp-nat-rename) | Renaming a definition edits exactly its occurrences, so every name still resolves to the same definition. | [`crates/mapal-lsp/tests/protocol.rs:382`](../crates/mapal-lsp/tests/protocol.rs#L382) |
-| [Same highlighting everywhere](#g-ed-nat-same-look) | For each highlight class, Vim, TextMate and the server's tokens give the same look, with or without the server running. | [`crates/mapal-lsp/tests/highlight.rs:324`](../crates/mapal-lsp/tests/highlight.rs#L324)<br>[`crates/mapal-lsp/tests/highlight.rs:394`](../crates/mapal-lsp/tests/highlight.rs#L394)<br>[`editors/test.sh:1`](../editors/test.sh#L1) |
+| [Same highlighting everywhere](#g-ed-nat-same-look) | For each highlight class, Vim, TextMate and the server's tokens give the same look, with or without the server running. | [`crates/mapal-lsp/tests/highlight.rs:362`](../crates/mapal-lsp/tests/highlight.rs#L362)<br>[`crates/mapal-lsp/tests/highlight.rs:432`](../crates/mapal-lsp/tests/highlight.rs#L432)<br>[`editors/test.sh:1`](../editors/test.sh#L1) |
 
 <a id="guarantees"></a>
 
@@ -3756,7 +3798,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-syntax/tests/format.rs:171`](../crates/mapal-syntax/tests/format.rs#L171)  ·  [Syntax](#c-syntax)
+**Checked in: **[`crates/mapal-syntax/tests/format.rs:294`](../crates/mapal-syntax/tests/format.rs#L294)  ·  [Syntax](#c-syntax)
 
 <a id="g-syn-nat-total"></a>
 
@@ -3930,7 +3972,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-lsp/tests/highlight.rs:324`](../crates/mapal-lsp/tests/highlight.rs#L324), [`crates/mapal-lsp/tests/highlight.rs:394`](../crates/mapal-lsp/tests/highlight.rs#L394), [`editors/test.sh:1`](../editors/test.sh#L1)  ·  [Language server and editors](#c-lsp)  
+**Checked in: **[`crates/mapal-lsp/tests/highlight.rs:362`](../crates/mapal-lsp/tests/highlight.rs#L362), [`crates/mapal-lsp/tests/highlight.rs:432`](../crates/mapal-lsp/tests/highlight.rs#L432), [`editors/test.sh:1`](../editors/test.sh#L1)  ·  [Language server and editors](#c-lsp)  
 editors/test.sh is the gate that holds the Vim and TextMate files to the same class table.
 
 <a id="g-nat_facts_hold"></a>
@@ -4008,7 +4050,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-rewrite/tests/property.rs:67`](../crates/mapal-rewrite/tests/property.rs#L67)  ·  [Rewrites](#c-rewrite)
+**Checked in: **[`crates/mapal-rewrite/tests/property.rs:70`](../crates/mapal-rewrite/tests/property.rs#L70)  ·  [Rewrites](#c-rewrite)
 
 <a id="g-nat_identity"></a>
 
@@ -4079,7 +4121,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-rewrite/tests/property.rs:151`](../crates/mapal-rewrite/tests/property.rs#L151)  ·  [Rewrites](#c-rewrite)
+**Checked in: **[`crates/mapal-rewrite/tests/property.rs:223`](../crates/mapal-rewrite/tests/property.rs#L223)  ·  [Rewrites](#c-rewrite)
 
 <a id="g-ir.nat.sealed-valid"></a>
 
@@ -4257,7 +4299,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-interp/tests/bound.rs:86`](../crates/mapal-interp/tests/bound.rs#L86), [`crates/mapal-interp/tests/bound.rs:124`](../crates/mapal-interp/tests/bound.rs#L124)  ·  [Interpreter](#c-interp)
+**Checked in: **[`crates/mapal-interp/tests/bound.rs:87`](../crates/mapal-interp/tests/bound.rs#L87), [`crates/mapal-interp/tests/bound.rs:136`](../crates/mapal-interp/tests/bound.rs#L136)  ·  [Interpreter](#c-interp)
 
 <a id="g-interp.nat.traps"></a>
 
@@ -4429,7 +4471,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-cli/src/main.rs:724`](../crates/mapal-cli/src/main.rs#L724), [`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79)  ·  [Command line](#c-cli)
+**Checked in: **[`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743), [`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79)  ·  [Command line](#c-cli)
 
 <a id="g-nt-rewrite-keeps"></a>
 
@@ -4531,7 +4573,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/src/rules/tests.rs:124`](../crates/backends/llvm/src/rules/tests.rs#L124)  ·  [Hardware facts and rules](#c-hardware)
+**Checked in: **[`crates/backends/llvm/src/rules/tests.rs:179`](../crates/backends/llvm/src/rules/tests.rs#L179)  ·  [Hardware facts and rules](#c-hardware)
 
 <a id="g-nt-no-names"></a>
 
@@ -4565,7 +4607,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/src/rules/tests.rs:407`](../crates/backends/llvm/src/rules/tests.rs#L407)  ·  [Hardware facts and rules](#c-hardware)
+**Checked in: **[`crates/backends/llvm/src/rules/tests.rs:519`](../crates/backends/llvm/src/rules/tests.rs#L519)  ·  [Hardware facts and rules](#c-hardware)
 
 <a id="g-nt-bnb"></a>
 
@@ -4741,7 +4783,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/src/place_replay.rs:455`](../crates/backends/llvm/src/place_replay.rs#L455)  ·  [Machine model](#c-machine)
+**Checked in: **[`crates/backends/llvm/src/place_replay.rs:457`](../crates/backends/llvm/src/place_replay.rs#L457)  ·  [Machine model](#c-machine)
 
 <a id="g-nt-floor"></a>
 
@@ -4775,7 +4817,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/src/place_replay.rs:261`](../crates/backends/llvm/src/place_replay.rs#L261)  ·  [Machine model](#c-machine)
+**Checked in: **[`crates/backends/llvm/src/place_replay.rs:263`](../crates/backends/llvm/src/place_replay.rs#L263)  ·  [Machine model](#c-machine)
 
 <a id="g-nt-host-device"></a>
 
@@ -4843,7 +4885,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/src/place_replay.rs:682`](../crates/backends/llvm/src/place_replay.rs#L682)  ·  [Machine model](#c-machine)
+**Checked in: **[`crates/backends/llvm/src/place_replay.rs:684`](../crates/backends/llvm/src/place_replay.rs#L684)  ·  [Machine model](#c-machine)
 
 <a id="g-host.nat_differential"></a>
 
@@ -5048,7 +5090,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/tests/horizontal.rs:215`](../crates/backends/llvm/tests/horizontal.rs#L215), [`crates/backends/llvm/tests/horizontal.rs:342`](../crates/backends/llvm/tests/horizontal.rs#L342)  ·  [LLVM backend](#c-llvm)
+**Checked in: **[`crates/backends/llvm/tests/horizontal.rs:211`](../crates/backends/llvm/tests/horizontal.rs#L211), [`crates/backends/llvm/tests/horizontal.rs:342`](../crates/backends/llvm/tests/horizontal.rs#L342)  ·  [LLVM backend](#c-llvm)
 
 <a id="g-mrg.nat_attention"></a>
 
@@ -5082,7 +5124,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/backends/llvm/tests/flash_attention/stream_facts.rs:89`](../crates/backends/llvm/tests/flash_attention/stream_facts.rs#L89), [`crates/backends/llvm/tests/flash_attention/generated.rs:434`](../crates/backends/llvm/tests/flash_attention/generated.rs#L434)  ·  [LLVM backend](#c-llvm)
+**Checked in: **[`crates/backends/llvm/tests/flash_attention/stream_facts.rs:89`](../crates/backends/llvm/tests/flash_attention/stream_facts.rs#L89), [`crates/backends/llvm/tests/flash_attention/generated.rs:440`](../crates/backends/llvm/tests/flash_attention/generated.rs#L440)  ·  [LLVM backend](#c-llvm)
 
 <a id="g-cuda.nat_diff"></a>
 
@@ -5161,14 +5203,14 @@ flowchart LR
 | Name | Kind | Component | What it is | Defined at | Used by |
 |---|---|---|---|---|---|
 | **Hand-written recursive-descent parser with depth limit** | algorithm | [Syntax](#c-syntax) | One function per grammar rule, a cursor over the token array, and a recursion cap that turns runaway nesting into an error. | [`crates/mapal-syntax/src/parser.rs:62`](../crates/mapal-syntax/src/parser.rs#L62) | [parse](#t-syn-parse) |
-| **Error recovery with cooldown** | design pattern | [Syntax](#c-syntax) | After an error the parser skips to a safe point and mutes follow-up errors for a short while. | [`crates/mapal-syntax/src/parser.rs:241`](../crates/mapal-syntax/src/parser.rs#L241) | [parse](#t-syn-parse) |
+| **Error recovery with cooldown** | design pattern | [Syntax](#c-syntax) | After an error the parser skips to a safe point and mutes follow-up errors for a short while. | [`crates/mapal-syntax/src/parser.rs:254`](../crates/mapal-syntax/src/parser.rs#L254) | [parse](#t-syn-parse) |
 | **Context-sensitive guard-arrow scan** | algorithm | [Syntax](#c-syntax) | A guard arrow like -42-> is one lexeme only when adjacent and at statement start; otherwise it is minus, number, arrow. | [`crates/mapal-syntax/src/lexer.rs:30`](../crates/mapal-syntax/src/lexer.rs#L30) | [lex](#t-syn-lex) |
 | **Spans instead of copied text** | design pattern | [Syntax](#c-syntax) | Tokens and names hold only offsets, and text is cut from the one source string when needed. | [`crates/mapal-syntax/src/token.rs:11`](../crates/mapal-syntax/src/token.rs#L11) | [lex](#t-syn-lex), [parse](#t-syn-parse), [format_source](#t-syn-format) |
 | **Line-start index with binary search** | data structure | [Syntax](#c-syntax) | Line starts are stored once, and an offset is found by search. | [`crates/mapal-syntax/src/loc.rs:59`](../crates/mapal-syntax/src/loc.rs#L59) | [lex](#t-syn-lex) |
-| **Token-stream pretty printer** | algorithm | [Syntax](#c-syntax) | The formatter walks tokens, tracks a stack of brace frames and decides spacing and line breaks from neighbouring token kinds. | [`crates/mapal-syntax/src/format.rs:52`](../crates/mapal-syntax/src/format.rs#L52) | [format_source](#t-syn-format) |
+| **Token-stream pretty printer** | algorithm | [Syntax](#c-syntax) | The formatter walks tokens, tracks a stack of brace frames and decides spacing and line breaks from neighbouring token kinds. | [`crates/mapal-syntax/src/format.rs:58`](../crates/mapal-syntax/src/format.rs#L58) | [format_source](#t-syn-format) |
 | **Renderer-free diagnostics** | design pattern | [Syntax](#c-syntax) | Diagnostics are plain data with no Display; only the CLI and the language server turn them into text or editor messages. | [`crates/mapal-syntax/src/diag.rs:32`](../crates/mapal-syntax/src/diag.rs#L32) | [lex](#t-syn-lex), [parse](#t-syn-parse) |
-| **Staged pipeline with fail-fast emission** | design pattern | [Lowering](#c-lower) | Checks run in stages and are collected; once emission starts the first error stops that function. | [`crates/mapal-lower/src/lib.rs:378`](../crates/mapal-lower/src/lib.rs#L378) | [lower with globals](#t-lower-with), [declare, emit and seal](#t-emit-program) |
-| **Fixed-point rounds (monomorphization)** | algorithm | [Lowering](#c-lower) | Repeat typing and emission up to 32 rounds until every called generic instance was declared. | [`crates/mapal-lower/src/lib.rs:40`](../crates/mapal-lower/src/lib.rs#L40) | [lower with globals](#t-lower-with), [typing and size inference](#t-type-round) |
+| **Staged pipeline with fail-fast emission** | design pattern | [Lowering](#c-lower) | Checks run in stages and are collected; once emission starts the first error stops that function. | [`crates/mapal-lower/src/lib.rs:387`](../crates/mapal-lower/src/lib.rs#L387) | [lower with globals](#t-lower-with), [declare, emit and seal](#t-emit-program) |
+| **Fixed-point rounds (monomorphization)** | algorithm | [Lowering](#c-lower) | Repeat typing and emission up to 32 rounds until every called generic instance was declared. | [`crates/mapal-lower/src/lib.rs:49`](../crates/mapal-lower/src/lib.rs#L49) | [lower with globals](#t-lower-with), [typing and size inference](#t-type-round) |
 | **Union-find over literal types** | algorithm | [Lowering](#c-lower) | Integer/float literals of unknown width are variables merged into groups, then pinned to a type. | [`crates/mapal-lower/src/typing/walk_core.rs:376`](../crates/mapal-lower/src/typing/walk_core.rs#L376) | [type one function](#t-analyze-fn) |
 | **Size equation solving (inversion, monotone search, divisor enumeration)** | algorithm | [Lowering](#c-lower) | Solves expressions like n*2 = 8 for n by inverting or searching. | [`crates/mapal-lower/src/sizes/infer.rs:477`](../crates/mapal-lower/src/sizes/infer.rs#L477) | [infer generic sizes and formats](#t-infer-sizes) |
 | **Cycle detection by iterative DFS** | algorithm | [Lowering](#c-lower) | Finds recursive types and recursive calls with an explicit stack frame. | [`crates/mapal-lower/src/tys.rs:222`](../crates/mapal-lower/src/tys.rs#L222) | [build the type table](#t-types-build), [effect analysis](#t-effects-analyze) |
@@ -5180,12 +5222,12 @@ flowchart LR
 | **Tree walk keyed by node kind with sticky context** | design pattern | [Checker](#c-check) | A fan-out opens the illegal context, and a sequential block inside it inherits it. | [`crates/mapal-check/src/effects.rs:104`](../crates/mapal-check/src/effects.rs#L104) | [effect legality pass](#t-chk-effects) |
 | **Lexical scope stack** | data structure | [Checker](#c-check) | Push on entering a block, pop on leaving, to know whether a name is a local binding. | [`crates/mapal-check/src/effects.rs:77`](../crates/mapal-check/src/effects.rs#L77) | [effect legality pass](#t-chk-effects) |
 | **In-edge count on the graph** | algorithm | [Checker](#c-check) | Counts non-pair edges into the return object to find a second writer. | [`crates/mapal-check/src/exclusivity.rs:26`](../crates/mapal-check/src/exclusivity.rs#L26) | [return exclusivity pass](#t-chk-excl) |
-| **Deterministic ordering** | design pattern | [Checker](#c-check) | No hash maps; findings come in a fixed order so two runs agree exactly. | [`crates/mapal-check/src/lib.rs:41`](../crates/mapal-check/src/lib.rs#L41) | [check](#t-chk-check) |
+| **Deterministic ordering** | design pattern | [Checker](#c-check) | No hash maps; findings come in a fixed order so two runs agree exactly. | [`crates/mapal-check/src/lib.rs:45`](../crates/mapal-check/src/lib.rs#L45) | [check](#t-chk-check) |
 | **Arena with typed ids (slotmap)** | data structure | [Flow graph](#c-flow) | Objects, morphisms and functions live in slot arenas; a typed id cannot be confused with another kind, and side tables are SecondaryMaps keyed by the same id. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)](#t-ir.facts), [validate](#t-ir.validate) |
-| **Gatekeeper builder + sealing (ill-formed is unconstructible)** | design pattern | [Flow graph](#c-flow) | The only mutable form is IrBuilder; sealing returns an immutable graph, and an independent validator double-checks. | [`crates/mapal-ir/src/builder.rs:172`](../crates/mapal-ir/src/builder.rs#L172) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [seal](#t-ir.seal), [validate](#t-ir.validate) |
+| **Gatekeeper builder + sealing (ill-formed is unconstructible)** | design pattern | [Flow graph](#c-flow) | The only mutable form is IrBuilder; sealing returns an immutable graph, and an independent validator double-checks. | [`crates/mapal-ir/src/builder.rs:183`](../crates/mapal-ir/src/builder.rs#L183) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [seal](#t-ir.seal), [validate](#t-ir.validate) |
 | **Fact cache stored on the sealed graph (compute once, read after)** | design pattern | [Flow graph](#c-flow) | One OnceLock per fact and function; dependent facts read stored inputs; never recomputed per call site. | [`crates/mapal-ir/src/facts.rs:25`](../crates/mapal-ir/src/facts.rs#L25) | [fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)](#t-ir.facts) |
 | **Iterative Tarjan strongly connected components** | algorithm | [Flow graph](#c-flow) | Finds loops as cycles with an explicit work stack, no recursion. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | [sccs / topo_order / loop_structure](#t-ir.scc) |
-| **Kahn topological order** | algorithm | [Flow graph](#c-flow) | A legal order of operations by a worklist, with loop back edges cut. | [`crates/mapal-ir/src/algo/loops.rs:162`](../crates/mapal-ir/src/algo/loops.rs#L162) | [sccs / topo_order / loop_structure](#t-ir.scc) |
+| **Kahn topological order** | algorithm | [Flow graph](#c-flow) | A legal order of operations by a worklist, with loop back edges cut. | [`crates/mapal-ir/src/algo/loops.rs:180`](../crates/mapal-ir/src/algo/loops.rs#L180) | [sccs / topo_order / loop_structure](#t-ir.scc) |
 | **Deterministic containers (no HashMap)** | design pattern | [Flow graph](#c-flow) | Insertion-ordered Vecs and slot maps so dumps, orders and snapshots are byte-stable. | [`crates/mapal-ir/src/lib.rs:1`](../crates/mapal-ir/src/lib.rs#L1) | [IrBuilder (declare, build_fn, FnBuilder ops, seal)](#t-ir.build), [to_mermaid / to_mermaid_flow / to_mermaid_category / to_mermaid_string](#t-ir.mermaid) |
 | **Depth guard on types** | design pattern | [Flow graph](#c-flow) | Type walks are iterative or capped at 64 levels so a hostile deep type cannot overflow the stack. | [`crates/mapal-ir/src/ty.rs:276`](../crates/mapal-ir/src/ty.rs#L276) | [validate](#t-ir.validate) |
 | **Definition as data (tagless-final Arith trait: run or record)** | design pattern | [Flow graph](#c-flow) | One generic definition of exp/sqrt/sin/cos runs natively (interpreter) or is traced into steps a backend prints. | [`crates/mapal-ir/src/math.rs:178`](../crates/mapal-ir/src/math.rs#L178) | [Trace (record a reference definition as data)](#t-ir.math.trace), [math candidates / admits / choose](#t-ir.math.choose) |
@@ -5193,10 +5235,10 @@ flowchart LR
 | **Forward error analysis (gamma, bound_coef)** | algorithm | [Flow graph](#c-flow) | A-priori rounding error of a sum of products, per site and per precision member. | [`crates/mapal-ir/src/algo/precision.rs:83`](../crates/mapal-ir/src/algo/precision.rs#L83) | [fact queries (tile_plan, loop_plan, last_use_plan, path_plan, precision_plan, elem_plan, access_plan, residence_plan, ...)](#t-ir.facts) |
 | **Lifetime colouring of buffers** | algorithm | [Flow graph](#c-flow) | Values that die before another is born share a colour (a buffer). | [`crates/mapal-ir/src/unit.rs:43`](../crates/mapal-ir/src/unit.rs#L43) | [unit_plan / out_rows](#t-ir.unitplan) |
 | **Plain-function rendering, no Display** | design pattern | [Flow graph](#c-flow) | Values stay free of printing code; text comes from plain functions like ty_label. | [`crates/mapal-ir/src/ty.rs:405`](../crates/mapal-ir/src/ty.rs#L405) | [to_mermaid / to_mermaid_flow / to_mermaid_category / to_mermaid_string](#t-ir.mermaid) |
-| **Fact cache on the sealed graph** | design pattern | [Facts](#c-facts) | Each query is a pure function of the sealed graph, computed once into a write-once slot and read after that. | [`crates/mapal-ir/src/facts.rs:226`](../crates/mapal-ir/src/facts.rs#L226) | [loop_plan](#t-loop_plan), [tile_plan and variants](#t-tile_plan), [last_use_plan](#t-last_use_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
+| **Fact cache on the sealed graph** | design pattern | [Facts](#c-facts) | Each query is a pure function of the sealed graph, computed once into a write-once slot and read after that. | [`crates/mapal-ir/src/facts.rs:250`](../crates/mapal-ir/src/facts.rs#L250) | [loop_plan](#t-loop_plan), [tile_plan and variants](#t-tile_plan), [last_use_plan](#t-last_use_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
 | **Arena with typed ids** | data structure | [Facts](#c-facts) | Objects, morphisms and functions sit in slot maps keyed by distinct id types; secondary maps hang per-id data off them with deterministic order. | [`crates/mapal-ir/src/graph.rs:288`](../crates/mapal-ir/src/graph.rs#L288) | [Seal the graph](#t-seal), [sccs](#t-sccs), [topo_order](#t-topo_order) |
 | **Strongly connected components** | algorithm | [Facts](#c-facts) | Loop detection by finding cycles in the object graph. | [`crates/mapal-ir/src/algo/loops.rs:13`](../crates/mapal-ir/src/algo/loops.rs#L13) | [loop_structure](#t-loop_structure), [loop_plan](#t-loop_plan) |
-| **Topological order** | algorithm | [Facts](#c-facts) | Evaluation order with insertion-order tie-breaks. | [`crates/mapal-ir/src/algo/loops.rs:162`](../crates/mapal-ir/src/algo/loops.rs#L162) | [last_use_plan](#t-last_use_plan), [bounds_proof and finite_plan](#t-bounds_proof), [path_plan and guard_plan](#t-path_plan) |
+| **Topological order** | algorithm | [Facts](#c-facts) | Evaluation order with insertion-order tie-breaks. | [`crates/mapal-ir/src/algo/loops.rs:180`](../crates/mapal-ir/src/algo/loops.rs#L180) | [last_use_plan](#t-last_use_plan), [bounds_proof and finite_plan](#t-bounds_proof), [path_plan and guard_plan](#t-path_plan) |
 | **Liveness with two-iteration loop carry** | algorithm | [Facts](#c-facts) | Positions and death points of values, with a value live across a loop back edge marked carried. | [`crates/mapal-ir/src/algo/last_use.rs:142`](../crates/mapal-ir/src/algo/last_use.rs#L142) | [residence_plan](#t-residence_plan), [unit_plan](#t-unit_plan) |
 | **Interval analysis narrowed by conditions** | algorithm | [Facts](#c-facts) | Integer and float ranges tightened by the guards, loop bounds and phi arms where a value is used. | [`crates/mapal-ir/src/algo/bounds/compute.rs:9`](../crates/mapal-ir/src/algo/bounds/compute.rs#L9) | [bounds_proof and finite_plan](#t-bounds_proof) |
 | **Digit decomposition of indices** | algorithm | [Facts](#c-facts) | Index arithmetic with constant division and remainder is split into per-digit affine terms to detect implicit matrix products. | [`crates/mapal-ir/src/algo/radix.rs:263`](../crates/mapal-ir/src/algo/radix.rs#L263) | [radix_plan](#t-radix_plan), [unit_plan](#t-unit_plan), [stream_plan](#t-stream_plan) |
@@ -5204,33 +5246,33 @@ flowchart LR
 | **Working-set peak over a live interval** | algorithm | [Facts](#c-facts) | A value's residence from the peak live bytes between producer and last reader against cache size. | [`crates/mapal-ir/src/residence.rs:65`](../crates/mapal-ir/src/residence.rs#L65) | [residence_plan](#t-residence_plan) |
 | **A-priori error bound (gamma-n)** | algorithm | [Facts](#c-facts) | A closed-form rounding error bound for sums of products used as the correctness gate. | [`crates/mapal-ir/src/algo/precision.rs:83`](../crates/mapal-ir/src/algo/precision.rs#L83) | [precision_plan](#t-precision_plan) |
 | **Online combine (running max and rescale)** | algorithm | [Facts](#c-facts) | Per-block partials combined by the fold's own operator, with exp rescale for a running max. | [`crates/mapal-ir/src/algo/algebra.rs:290`](../crates/mapal-ir/src/algo/algebra.rs#L290) | [fold_combine](#t-fold_combine), [stream_plan](#t-stream_plan) |
-| **Independent validator** | design pattern | [Facts](#c-facts) | A second pass re-derives the graph invariants without sharing builder code. | [`crates/mapal-ir/src/validate.rs:98`](../crates/mapal-ir/src/validate.rs#L98) | [Validate the graph](#t-validate) |
-| **Fact arms (OFF switches)** | design pattern | [Facts](#c-facts) | Each rule can be switched off for comparison, never per hardware. | [`crates/mapal-ir/src/facts.rs:73`](../crates/mapal-ir/src/facts.rs#L73) | [bounds_proof and finite_plan](#t-bounds_proof), [unchanged_plan and call_keep](#t-unchanged_plan), [stream_plan](#t-stream_plan) |
-| **Plan then replay** | design pattern | [Rewrites](#c-rewrite) | Every pass only decides (graph to plan, pure); one shared replayer is the only code that builds graphs. | [`crates/mapal-rewrite/src/plan.rs:65`](../crates/mapal-rewrite/src/plan.rs#L65) | [rewrite: the fixpoint pipeline](#t-rewrite), [Inlining](#t-analyze_inline), [Loop lifting](#t-analyze_lift), [Common-subexpression elimination](#t-analyze_cse) |
-| **Fixpoint iteration with round cap** | algorithm | [Rewrites](#c-rewrite) | Rounds repeat until all plans are empty or 32 rounds, with validation after each rebuild. | [`crates/mapal-rewrite/src/driver.rs:87`](../crates/mapal-rewrite/src/driver.rs#L87) | [rewrite: the fixpoint pipeline](#t-rewrite) |
-| **Value-numbering CSE** | algorithm | [Rewrites](#c-rewrite) | Operations with the same op and same source are merged; views key by constant index value outside guard arms. | [`crates/mapal-rewrite/src/graph_rewrites.rs:395`](../crates/mapal-rewrite/src/graph_rewrites.rs#L395) | [Common-subexpression elimination](#t-analyze_cse) |
+| **Independent validator** | design pattern | [Facts](#c-facts) | A second pass re-derives the graph invariants without sharing builder code. | [`crates/mapal-ir/src/validate.rs:106`](../crates/mapal-ir/src/validate.rs#L106) | [Validate the graph](#t-validate) |
+| **Fact arms (OFF switches)** | design pattern | [Facts](#c-facts) | Each rule can be switched off for comparison, never per hardware. | [`crates/mapal-ir/src/facts.rs:87`](../crates/mapal-ir/src/facts.rs#L87) | [bounds_proof and finite_plan](#t-bounds_proof), [unchanged_plan and call_keep](#t-unchanged_plan), [stream_plan](#t-stream_plan) |
+| **Plan then replay** | design pattern | [Rewrites](#c-rewrite) | Every pass only decides (graph to plan, pure); one shared replayer is the only code that builds graphs. | [`crates/mapal-rewrite/src/plan.rs:71`](../crates/mapal-rewrite/src/plan.rs#L71) | [rewrite: the fixpoint pipeline](#t-rewrite), [Inlining](#t-analyze_inline), [Loop lifting](#t-analyze_lift), [Common-subexpression elimination](#t-analyze_cse) |
+| **Fixpoint iteration with round cap** | algorithm | [Rewrites](#c-rewrite) | Rounds repeat until all plans are empty or 32 rounds, with validation after each rebuild. | [`crates/mapal-rewrite/src/driver.rs:111`](../crates/mapal-rewrite/src/driver.rs#L111) | [rewrite: the fixpoint pipeline](#t-rewrite) |
+| **Value-numbering CSE** | algorithm | [Rewrites](#c-rewrite) | Operations with the same op and same source are merged; views key by constant index value outside guard arms. | [`crates/mapal-rewrite/src/graph_rewrites.rs:554`](../crates/mapal-rewrite/src/graph_rewrites.rs#L554) | [Common-subexpression elimination](#t-analyze_cse) |
 | **Liveness-based DCE** | algorithm | [Rewrites](#c-rewrite) | Backward reachability from outputs and effects; anything that may trap or diverge is pinned live. | [`crates/mapal-rewrite/src/graph_rewrites.rs:34`](../crates/mapal-rewrite/src/graph_rewrites.rs#L34) | [Dead-code elimination](#t-analyze_dce) |
 | **Functor law as rewrite rule** | design pattern | [Rewrites](#c-rewrite) | Map fusion justified by map g after map f equals map (g after f); each pass names its law and preconditions. | [`crates/mapal-rewrite/src/functor_laws.rs:32`](../crates/mapal-rewrite/src/functor_laws.rs#L32) | [Map fusion](#t-analyze_map_fusion) |
 | **Body substitution (inlining and fusion synthesis)** | algorithm | [Rewrites](#c-rewrite) | A callee or fused body is rebuilt in the caller with its input mapped to the call source and fresh ids. | [`crates/mapal-rewrite/src/replay/inline.rs:13`](../crates/mapal-rewrite/src/replay/inline.rs#L13) | [Replay](#t-replay), [Inlining](#t-analyze_inline), [Map fusion](#t-analyze_map_fusion) |
 | **Evaluate at compile time with the oracle** | design pattern | [Rewrites](#c-rewrite) | Static values are computed by the interpreter itself, so they are exact on every number face. | [`crates/mapal-rewrite/src/statics.rs:34`](../crates/mapal-rewrite/src/statics.rs#L34) | [Static folding](#t-fold_static) |
-| **By-value intake and no-op shortcut** | design pattern | [Rewrites](#c-rewrite) | The graph is moved in; an all-empty round returns it without a rebuild. | [`crates/mapal-rewrite/src/driver.rs:70`](../crates/mapal-rewrite/src/driver.rs#L70) | [rewrite: the fixpoint pipeline](#t-rewrite) |
-| **Random program generator (testgen)** | design pattern | [Rewrites](#c-rewrite) | A proptest script of steps is built into a sealed graph or source text, used to validate rules on programs they were not designed on; checked in parallel. | [`crates/mapal-rewrite/tests/testgen/mod.rs:203`](../crates/mapal-rewrite/tests/testgen/mod.rs#L203) | [Rewrite preserves the interpreter's result](#g-nat_semantics), [Facts agree with the interpreter](#g-nat_facts_hold) |
+| **By-value intake and no-op shortcut** | design pattern | [Rewrites](#c-rewrite) | The graph is moved in; an all-empty round returns it without a rebuild. | [`crates/mapal-rewrite/src/driver.rs:100`](../crates/mapal-rewrite/src/driver.rs#L100) | [rewrite: the fixpoint pipeline](#t-rewrite) |
+| **Random program generator (testgen)** | design pattern | [Rewrites](#c-rewrite) | A proptest script of steps is built into a sealed graph or source text, used to validate rules on programs they were not designed on; checked in parallel. | [`crates/mapal-rewrite/tests/testgen/mod.rs:269`](../crates/mapal-rewrite/tests/testgen/mod.rs#L269) | [Rewrite preserves the interpreter's result](#g-nat_semantics), [Facts agree with the interpreter](#g-nat_facts_hold) |
 | **Rule data table** | data structure | [Rewrites](#c-rewrite) | The Zip/Enumerate naturality laws kept as a const table. | [`crates/mapal-rewrite/src/naturality.rs:30`](../crates/mapal-rewrite/src/naturality.rs#L30) | [rewrite: the fixpoint pipeline](#t-rewrite) |
 | **Fuel (step budget) for total evaluation** | design pattern | [Interpreter](#c-interp) | A u64 budget decremented per step so every run halts with Done, Diverged or Trapped. | [`crates/mapal-interp/src/eval.rs:62`](../crates/mapal-interp/src/eval.rs#L62) | [run / run_ordered](#t-interp.run), [eval_fn_within (walk operations in topological order)](#t-interp.eval), [eval_values / eval_values_once / static_cone](#t-interp.cone) |
 | **Result as early-exit channel (Abort)** | design pattern | [Interpreter](#c-interp) | Traps, divergence and read failure travel as Err and are lifted once at the entry. | [`crates/mapal-interp/src/value.rs:86`](../crates/mapal-interp/src/value.rs#L86) | [run / run_ordered](#t-interp.run), [eval_fn_within (walk operations in topological order)](#t-interp.eval) |
 | **Guard-first loop evaluation** | algorithm | [Interpreter](#c-interp) | Decide and exit cone evaluated before the advance cone. | [`crates/mapal-interp/src/loops.rs:31`](../crates/mapal-interp/src/loops.rs#L31) | [run_loop (guard-first loop driver)](#t-interp.loop) |
-| **Reverse-mode derivative tape (first-order error composition)** | algorithm | [Interpreter](#c-interp) | Record partial derivatives forward, sweep backward per output to compose deviations along the program. | [`crates/mapal-interp/src/bound.rs:249`](../crates/mapal-interp/src/bound.rs#L249) | [run_bound (record tape, reverse sweep)](#t-interp.bound) |
+| **Reverse-mode derivative tape (first-order error composition)** | algorithm | [Interpreter](#c-interp) | Record partial derivatives forward, sweep backward per output to compose deviations along the program. | [`crates/mapal-interp/src/bound.rs:379`](../crates/mapal-interp/src/bound.rs#L379) | [run_bound (record tape, reverse sweep)](#t-interp.bound) |
 | **Shared immutable arrays (Rc) with staging slots for products** | data structure | [Interpreter](#c-interp) | Arrays are reference counted; products are assembled in staging buffers slot by slot, matching Pair edges. | [`crates/mapal-interp/src/eval/helpers.rs:74`](../crates/mapal-interp/src/eval/helpers.rs#L74) | [eval_fn_within (walk operations in topological order)](#t-interp.eval) |
-| **Cone evaluation (evaluate only what a root reads)** | algorithm | [Interpreter](#c-interp) | Restrict the walk to the set of objects feeding wanted roots. | [`crates/mapal-interp/src/lib.rs:201`](../crates/mapal-interp/src/lib.rs#L201) | [eval_values / eval_values_once / static_cone](#t-interp.cone) |
-| **Thread-local recorders (tape, weakest flag, read failure)** | design pattern | [Interpreter](#c-interp) | Optional modes switched by scoped thread-local state so the common path has no extra parameters. | [`crates/mapal-interp/src/bound.rs:170`](../crates/mapal-interp/src/bound.rs#L170) | [run_bound (record tape, reverse sweep)](#t-interp.bound), [run_weakest](#t-interp.weakest) |
+| **Cone evaluation (evaluate only what a root reads)** | algorithm | [Interpreter](#c-interp) | Restrict the walk to the set of objects feeding wanted roots. | [`crates/mapal-interp/src/lib.rs:202`](../crates/mapal-interp/src/lib.rs#L202) | [eval_values / eval_values_once / static_cone](#t-interp.cone) |
+| **Thread-local recorders (tape, weakest flag, read failure)** | design pattern | [Interpreter](#c-interp) | Optional modes switched by scoped thread-local state so the common path has no extra parameters. | [`crates/mapal-interp/src/bound.rs:295`](../crates/mapal-interp/src/bound.rs#L295) | [run_bound (record tape, reverse sweep)](#t-interp.bound), [run_weakest](#t-interp.weakest) |
 | **Facts carry provenance** | design pattern | [Hardware facts and rules](#c-hardware) | Every number is tagged with how it was obtained, and uncertain ones are marked so a decision that depends on them can be called open. | [`crates/mapal-place/src/fact.rs:64`](../crates/mapal-place/src/fact.rs#L64) | [Assemble the profile](#t-assemble), [Translate the profile](#t-machine-of) |
 | **Layered fallback for calibration** | design pattern | [Hardware facts and rules](#c-hardware) | Try the user's file, then the file in the repository, else run with unmeasured numbers. | [`crates/backends/llvm/src/profile/calib.rs:36`](../crates/backends/llvm/src/profile/calib.rs#L36) | [Find the calibration](#t-supply) |
 | **Capabilities as geometry** | design pattern | [Hardware facts and rules](#c-hardware) | Instructions are described by what they move and compute, so rules never compare versions. | [`crates/backends/llvm/src/profile/caps.rs:12`](../crates/backends/llvm/src/profile/caps.rs#L12) | [Assemble the profile](#t-assemble) |
 | **Probe sweep to knee** | algorithm | [Hardware facts and rules](#c-hardware) | Each primitive is swept over how much work a unit keeps in flight; rate is the best point, concurrency the least in flight reaching 90 percent of it. | [`benches/local/place_calib.cu:1`](../benches/local/place_calib.cu#L1) | [Calibration probes](#t-measure) |
 | **Static table per part** | data structure | [Hardware facts and rules](#c-hardware) | A constant struct per known part, plus a lookup by physical key for new ones. | [`crates/backends/llvm/src/profile/place_rtx_5080.rs:66`](../crates/backends/llvm/src/profile/place_rtx_5080.rs#L66) | [Assemble the profile](#t-assemble) |
-| **Threshold between nearest winner and loser** | algorithm | [Hardware facts and rules](#c-hardware) | Each rule's cut is placed between the closest measured case that won and the closest that lost, then replayed. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | [Choose optimization switches from properties](#t-choose-rungs) |
+| **Threshold between nearest winner and loser** | algorithm | [Hardware facts and rules](#c-hardware) | Each rule's cut is placed between the closest measured case that won and the closest that lost, then replayed. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | [Choose optimization switches from properties](#t-choose-rungs) |
 | **Plan and replay** | design pattern | [Hardware facts and rules](#c-hardware) | Decisions are stored as data (a tsv of measurements) and a test replays them against the rule code. | [`crates/backends/llvm/src/rung_replay.tsv:1`](../crates/backends/llvm/src/rung_replay.tsv#L1) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
-| **ON/OFF measurement arms** | design pattern | [Hardware facts and rules](#c-hardware) | Every optimization switch can be forced on or off from the command line for A/B timing; defaults come from the rules only. | [`crates/backends/llvm/src/gpu_arms.rs:544`](../crates/backends/llvm/src/gpu_arms.rs#L544) | [Choose optimization switches from properties](#t-choose-rungs) |
+| **ON/OFF measurement arms** | design pattern | [Hardware facts and rules](#c-hardware) | Every optimization switch can be forced on or off from the command line for A/B timing; defaults come from the rules only. | [`crates/backends/llvm/src/gpu_arms.rs:604`](../crates/backends/llvm/src/gpu_arms.rs#L604) | [Choose optimization switches from properties](#t-choose-rungs) |
 | **Branch and bound** | algorithm | [Machine model](#c-machine) | Search with an admissible lower bound that prunes prefixes and points. | [`crates/mapal-place/src/search.rs:496`](../crates/mapal-place/src/search.rs#L496) | [Branch and bound search](#t-search) |
 | **Minimax regret over intervals** | algorithm | [Machine model](#c-machine) | Choose the candidate whose largest regret at any corner of the fact intervals is smallest. | [`crates/mapal-place/src/search.rs:420`](../crates/mapal-place/src/search.rs#L420) | [Minimax verdict](#t-verdict-step) |
 | **Exact LRU trace simulation** | algorithm | [Machine model](#c-machine) | Counts misses of a line-granular LRU using a Fenwick tree over distinct bytes since last use. | [`crates/mapal-place/src/lru.rs:188`](../crates/mapal-place/src/lru.rs#L188) | [The closed form equals the LRU simulation](#g-nt-lru) |
@@ -5244,16 +5286,16 @@ flowchart LR
 | **Incumbent with error band** | design pattern | [Machine model](#c-machine) | The rules' choice stays unless the model's pick beats it by more than the measured error band, so a re-measured rate does not churn emission. | [`crates/mapal-place/src/search.rs:37`](../crates/mapal-place/src/search.rs#L37) | [Branch and bound search](#t-search) |
 | **Incumbent and candidate** | design pattern | [Machine model](#c-machine) | The rules' launch is always a point of the model's space, and wins unless beaten beyond the band. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [Place one site](#t-place-site) |
 | **Memo by search key** | design pattern | [Machine model](#c-machine) | A search is cached by site, part, face, arms and order in a thread-local map; related per-site memos are cleared when a search ends. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [Place one site](#t-place-site) |
-| **Scoped guards (RAII)** | design pattern | [Machine model](#c-machine) | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:97`](../crates/backends/llvm/src/place/site.rs#L97) | [Placement at launch time](#t-placed-hook) |
+| **Scoped guards (RAII)** | design pattern | [Machine model](#c-machine) | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:150`](../crates/backends/llvm/src/place/site.rs#L150) | [Placement at launch time](#t-placed-hook) |
 | **Forced launch for lowering** | design pattern | [Machine model](#c-machine) | A thread-local FORCED launch replaces whatever the emitter would derive, so a candidate can be lowered and checked in isolation. | [`crates/backends/llvm/src/place/search.rs:70`](../crates/backends/llvm/src/place/search.rs#L70) | [Lower to check a candidate](#t-gate-lower) |
 | **Plan and replay** | design pattern | [Machine model](#c-machine) | Measured arms are stored as data and every change is re-scored against them. | [`crates/backends/llvm/src/place_replay.tsv:1`](../crates/backends/llvm/src/place_replay.tsv#L1) | [The pick agrees with the measured winner](#g-nt-replay), [The error band is the replay's residuals](#g-nt-band) |
 | **Coordinate domains** | data structure | [Machine model](#c-machine) | A lowering's schedule space as a list of coordinates whose allowed values depend on earlier ones, so dominated choices are narrowed before the search. | [`crates/backends/llvm/src/place/emitter.rs:76`](../crates/backends/llvm/src/place/emitter.rs#L76) | [Branch and bound search](#t-search) |
-| **Slot per object, mem2reg left to LLVM** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Every value gets a stack cell written once; LLVM turns them into registers. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) | [FnEmit::emit_ordered](#t-host.emit_fn), [emit_morphism](#t-host.emit_morphism) |
+| **Slot per object, mem2reg left to LLVM** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Every value gets a stack cell written once; LLVM turns them into registers. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) | [FnEmit::emit_ordered](#t-host.emit_fn), [emit_morphism](#t-host.emit_morphism) |
 | **Guard-first loop CFG** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | The loop header decides first, so the exit trip still runs the decide cone. | [`crates/backends/llvm/src/loops.rs:22`](../crates/backends/llvm/src/loops.rs#L22) | [emit_loop](#t-host.emit_loop) |
 | **Fixpoint over the call graph (attribute capability)** | algorithm | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | A function is clean only if every callee is clean; loops block willreturn. | [`crates/backends/llvm/src/func/mod.rs:46`](../crates/backends/llvm/src/func/mod.rs#L46) | [FnEmit::emit_ordered](#t-host.emit_fn) |
-| **Arena of typed ids (SecondaryMap)** | data structure | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Per-object and per-morphism side tables keyed by slotmap ids. | [`crates/backends/llvm/src/func/mod.rs:254`](../crates/backends/llvm/src/func/mod.rs#L254) | [emit_module](#t-host.emit_module), [FnEmit::emit_ordered](#t-host.emit_fn) |
-| **Declare only what is used** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Runtime declarations are added by searching the emitted text for the call. | [`crates/backends/llvm/src/emit.rs:217`](../crates/backends/llvm/src/emit.rs#L217) | [emit_module](#t-host.emit_module) |
-| **Strategy ladder with a predicate per optimization switch** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Each CPU tile optimization switch has one test (packing_site, window1d_site, conv_site, sme_tile_site) and one emitter. | [`crates/backends/llvm/src/func/mod.rs:526`](../crates/backends/llvm/src/func/mod.rs#L526) | [emit_tiled_map (tile ladder)](#t-host.emit_tiled_map) |
+| **Arena of typed ids (SecondaryMap)** | data structure | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Per-object and per-morphism side tables keyed by slotmap ids. | [`crates/backends/llvm/src/func/mod.rs:271`](../crates/backends/llvm/src/func/mod.rs#L271) | [emit_module](#t-host.emit_module), [FnEmit::emit_ordered](#t-host.emit_fn) |
+| **Declare only what is used** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Runtime declarations are added by searching the emitted text for the call. | [`crates/backends/llvm/src/emit.rs:224`](../crates/backends/llvm/src/emit.rs#L224) | [emit_module](#t-host.emit_module) |
+| **Strategy ladder with a predicate per optimization switch** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Each CPU tile optimization switch has one test (packing_site, window1d_site, conv_site, sme_tile_site) and one emitter. | [`crates/backends/llvm/src/func/mod.rs:543`](../crates/backends/llvm/src/func/mod.rs#L543) | [emit_tiled_map (tile ladder)](#t-host.emit_tiled_map) |
 | **Loop buffer colouring** | algorithm | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | Next-state bytes take a spare buffer not read while they are written. | [`crates/backends/llvm/src/func/frame/loop_buffers.rs:52`](../crates/backends/llvm/src/func/frame/loop_buffers.rs#L52) | [emit_loop](#t-host.emit_loop) |
 | **Text builder as the artifact** | design pattern | [LLVM backend](#c-llvm) / [Host code](#part-llvm-host) | The String is the translation unit; no intermediate LLVM object model. | [`crates/backends/llvm/src/opts.rs:198`](../crates/backends/llvm/src/opts.rs#L198) | [emit_module](#t-host.emit_module) |
 | **Plan then replay** | design pattern | [LLVM backend](#c-llvm) / [GPU memory residency](#part-llvm-gpu-residency) | A pure plan record is computed first; emission only reads it. | [`crates/backends/llvm/src/func/resident.rs:377`](../crates/backends/llvm/src/func/resident.rs#L377) | [resident_plan](#t-res.resident_plan), [emit_site_resident](#t-res.emit_site) |
@@ -5262,17 +5304,17 @@ flowchart LR
 | **Lazy allocation through a slot** | design pattern | [LLVM backend](#c-llvm) / [GPU memory residency](#part-llvm-gpu-residency) | The runtime fills the slot on first use, so the host emits no branch. | [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:46`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L46) | [emit_site_resident](#t-res.emit_site) |
 | **Candidate table, chosen at load** | design pattern | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Compile time lists launches; the runtime picks one from device limits. | [`crates/backends/llvm/src/func/gpu/site_table.rs:28`](../crates/backends/llvm/src/func/gpu/site_table.rs#L28) | [site_cands](#t-ker.site_cands), [site_call](#t-ker.site_call), [load-time dispatch](#t-ker.load_pick) |
 | **Content-hashed kernel ids** | algorithm | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | FNV hash of body and profile names a kernel so equal kernels merge. | [`crates/backends/llvm/src/func/gpu/site_table.rs:256`](../crates/backends/llvm/src/func/gpu/site_table.rs#L256) | [device_module](#t-ker.device_module) |
-| **Rule table over hardware properties** | design pattern | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Choices read geometry (SMs, registers, L2, bandwidth), never a part name. | [`crates/backends/llvm/src/rules.rs:342`](../crates/backends/llvm/src/rules.rs#L342) | [launch_in](#t-ker.launch_in) |
-| **Stream-K / split-K** | algorithm | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Cut the k fold across blocks, add partials atomically or via workspace. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:89`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L89) | [launch_in](#t-ker.launch_in), [lowered_text / Kernel](#t-ker.kernel_text) |
+| **Rule table over hardware properties** | design pattern | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Choices read geometry (SMs, registers, L2, bandwidth), never a part name. | [`crates/backends/llvm/src/rules.rs:353`](../crates/backends/llvm/src/rules.rs#L353) | [launch_in](#t-ker.launch_in) |
+| **Stream-K / split-K** | algorithm | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Cut the k fold across blocks, add partials atomically or via workspace. | [`crates/backends/llvm/src/func/gpu/launch_rules.rs:100`](../crates/backends/llvm/src/func/gpu/launch_rules.rs#L100) | [launch_in](#t-ker.launch_in), [lowered_text / Kernel](#t-ker.kernel_text) |
 | **Software-pipelined panels** | algorithm | [LLVM backend](#c-llvm) / [GPU kernels](#part-llvm-gpu-kernels) | Next panel loads while this one computes (cp.async, TMA). | [`crates/backends/llvm/src/func/gpu/kernel_geom.rs:580`](../crates/backends/llvm/src/func/gpu/kernel_geom.rs#L580) | [lowered_text / Kernel](#t-ker.kernel_text) |
-| **Footprint rule (producer cells read lie inside the unit)** | design pattern | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | Group membership is decided only by what each work unit reads, not by an operator name. | [`crates/backends/llvm/src/func/flow/units.rs:289`](../crates/backends/llvm/src/func/flow/units.rs#L289) | [unit_of (flow)](#t-mrg.unit_of) |
-| **Online softmax / running rescale** | algorithm | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | A running maximum and sum are rescaled as windows arrive. | [`crates/backends/llvm/src/func/stream.rs:52`](../crates/backends/llvm/src/func/stream.rs#L52) | [stream_geo](#t-mrg.stream_geo) |
+| **Footprint rule (producer cells read lie inside the unit)** | design pattern | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | Group membership is decided only by what each work unit reads, not by an operator name. | [`crates/backends/llvm/src/func/flow/units.rs:379`](../crates/backends/llvm/src/func/flow/units.rs#L379) | [unit_of (flow)](#t-mrg.unit_of) |
+| **Online softmax / running rescale** | algorithm | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | A running maximum and sum are rescaled as windows arrive. | [`crates/backends/llvm/src/func/stream.rs:57`](../crates/backends/llvm/src/func/stream.rs#L57) | [stream_geo](#t-mrg.stream_geo) |
 | **Tree and warp-shuffle reduction** | algorithm | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | Row totals by tree in shared memory or by shuffles. | [`crates/backends/llvm/src/func/flow/gen_slices.rs:322`](../crates/backends/llvm/src/func/flow/gen_slices.rs#L322) | [unit_kernel](#t-mrg.unit_kernel) |
 | **Hazard graph (RAW/WAR/WAW) as the merge test** | design pattern | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | Launches merge only if the access plan leaves them unordered. | [`crates/backends/llvm/src/func/horizontal.rs:150`](../crates/backends/llvm/src/func/horizontal.rs#L150) | [side_by_side](#t-mrg.side_by_side), [persistent_fit / chain_ns](#t-mrg.persistent_fit) |
 | **Grid barrier** | algorithm | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | A level barrier inside a persistent kernel. | [`crates/backends/llvm/src/func/calls/kernel.rs:13`](../crates/backends/llvm/src/func/calls/kernel.rs#L13) | [persistent_fit / chain_ns](#t-mrg.persistent_fit) |
 | **Ticket (last block combines)** | algorithm | [LLVM backend](#c-llvm) / [Merged launches](#part-llvm-gpu-merge) | The last block to finish a row combines partial states. | [`crates/backends/llvm/src/func/gpu/k_streamk.rs:326`](../crates/backends/llvm/src/func/gpu/k_streamk.rs#L326) | [stream_geo](#t-mrg.stream_geo) |
-| **Plan + replay** | design pattern | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Rules are checked by replaying every cited measurement. | [`crates/backends/llvm/src/rules/tests.rs:124`](../crates/backends/llvm/src/rules/tests.rs#L124) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
-| **ON/OFF measurement arms** | design pattern | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Every optimization switch has an off arm for A/B; defaults come from rules, not flags. | [`crates/backends/llvm/src/gpu_arms.rs:544`](../crates/backends/llvm/src/gpu_arms.rs#L544) | [arms applied over rules](#t-pol.arms) |
+| **Plan + replay** | design pattern | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Rules are checked by replaying every cited measurement. | [`crates/backends/llvm/src/rules/tests.rs:179`](../crates/backends/llvm/src/rules/tests.rs#L179) | [The rules agree with every cited measurement](#g-nt-rung-replay) |
+| **ON/OFF measurement arms** | design pattern | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Every optimization switch has an off arm for A/B; defaults come from rules, not flags. | [`crates/backends/llvm/src/gpu_arms.rs:604`](../crates/backends/llvm/src/gpu_arms.rs#L604) | [arms applied over rules](#t-pol.arms) |
 | **Roofline cost** | algorithm | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Time is the larger of flops over rate and bytes over bandwidth. | [`crates/backends/llvm/src/profile/tiles.rs:550`](../crates/backends/llvm/src/profile/tiles.rs#L550) | [placed (machine-place search)](#t-pol.place), [rules::optimization switches](#t-pol.rungs) |
 | **Candidate search with admissible floor** | algorithm | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | The search prunes candidates whose lower bound cannot beat the best. | [`crates/backends/llvm/src/place/search.rs:252`](../crates/backends/llvm/src/place/search.rs#L252) | [placed (machine-place search)](#t-pol.place) |
 | **Memoization by key (thread-local)** | data structure | [LLVM backend](#c-llvm) / [Switches and placement](#part-llvm-rungs-place) | Searches and machines are cached per key inside one emission. | [`crates/backends/llvm/src/place/search.rs:96`](../crates/backends/llvm/src/place/search.rs#L96) | [placed (machine-place search)](#t-pol.place) |
@@ -5280,12 +5322,12 @@ flowchart LR
 | **Capability fixpoint (TrapCaps)** | algorithm | [CUDA backend](#c-cuda) | A launch may trap if any reachable callee may. | [`crates/backends/cuda/src/kernel.rs:262`](../crates/backends/cuda/src/kernel.rs#L262) | [emit_kernel_set](#t-cuda.kernels) |
 | **Fn-scope arena zone** | design pattern | [CUDA backend](#c-cuda) | One allocation and one release per function, escape-checked. | [`crates/backends/cuda/src/arena.rs:99`](../crates/backends/cuda/src/arena.rs#L99) | [arena_plan](#t-cuda.arena) |
 | **Host-driven loop** | design pattern | [CUDA backend](#c-cuda) | The loop runs on the host; each trip launches kernels. | [`crates/backends/cuda/src/loops.rs:61`](../crates/backends/cuda/src/loops.rs#L61) | [emit_loop](#t-cuda.loops) |
-| **Task graph with dependency counters** | data structure | [Runtime](#c-runtime) | Each task counts unmet dependencies; at zero it becomes ready. | [`crates/mapal-rt/src/sched.rs:79`](../crates/mapal-rt/src/sched.rs#L79) | [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work) |
-| **Work-stealing pool with spin then park** | design pattern | [Runtime](#c-runtime) | Per-lane queues; idle workers steal, spin briefly, then sleep on a condition variable. | [`crates/mapal-rt/src/sched.rs:145`](../crates/mapal-rt/src/sched.rs#L145) | [Worker loop](#t-rt-par-work) |
-| **Epoch counter plus condition variable** | design pattern | [Runtime](#c-runtime) | A counter bumped on every change lets waiters re-check without missing a wake-up. | [`crates/mapal-rt/src/run.rs:67`](../crates/mapal-rt/src/run.rs#L67) | [Wait and finish](#t-rt-par-join) |
-| **Build then seal** | design pattern | [Runtime](#c-runtime) | A mutable list while being built, an immutable lock-free array afterwards. | [`crates/mapal-rt/src/run.rs:39`](../crates/mapal-rt/src/run.rs#L39) | [Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal) |
+| **Task graph with dependency counters** | data structure | [Runtime](#c-runtime) | Each task counts unmet dependencies; at zero it becomes ready. | [`crates/mapal-rt/src/sched.rs:84`](../crates/mapal-rt/src/sched.rs#L84) | [Slice and queue](#t-rt-par-schedule), [Worker loop](#t-rt-par-work) |
+| **Work-stealing pool with spin then park** | design pattern | [Runtime](#c-runtime) | Per-lane queues; idle workers steal, spin briefly, then sleep on a condition variable. | [`crates/mapal-rt/src/sched.rs:155`](../crates/mapal-rt/src/sched.rs#L155) | [Worker loop](#t-rt-par-work) |
+| **Epoch counter plus condition variable** | design pattern | [Runtime](#c-runtime) | A counter bumped on every change lets waiters re-check without missing a wake-up. | [`crates/mapal-rt/src/run.rs:81`](../crates/mapal-rt/src/run.rs#L81) | [Wait and finish](#t-rt-par-join) |
+| **Build then seal** | design pattern | [Runtime](#c-runtime) | A mutable list while being built, an immutable lock-free array afterwards. | [`crates/mapal-rt/src/run.rs:41`](../crates/mapal-rt/src/run.rs#L41) | [Build the graph](#t-rt-par-build), [Seal](#t-rt-par-seal) |
 | **Arena with one teardown** | design pattern | [Runtime](#c-runtime) | Allocate often, free everything once; per-call frames use a mark and release stack. | [`crates/mapal-rt/src/mem.rs:65`](../crates/mapal-rt/src/mem.rs#L65) | [Allocate host memory](#t-rt-mem) |
-| **Pure-function parsing of quotas** | design pattern | [Runtime](#c-runtime) | Thread count from MAPAL_PAR and cgroup limits is computed by small pure functions so it can be tested. | [`crates/mapal-rt/src/sched.rs:385`](../crates/mapal-rt/src/sched.rs#L385) | [Run a parallel region](#t-rt-par) |
+| **Pure-function parsing of quotas** | design pattern | [Runtime](#c-runtime) | Thread count from MAPAL_PAR and cgroup limits is computed by small pure functions so it can be tested. | [`crates/mapal-rt/src/sched.rs:409`](../crates/mapal-rt/src/sched.rs#L409) | [Run a parallel region](#t-rt-par) |
 | **Autotune with memo and persistent cache (plan then replay)** | algorithm | [Runtime](#c-runtime) | Time every candidate once, store the winner keyed by a hash of the table and module, never time again. | [`crates/mapal-rt/gpu/mapal_choice.h:279`](../crates/mapal-rt/gpu/mapal_choice.h#L279) | [Pick a candidate for a site](#t-rt-site-pick) |
 | **FNV-1a hash** | algorithm | [Runtime](#c-runtime) | The key of a site decision. | [`crates/mapal-rt/gpu/mapal_choice.h:130`](../crates/mapal-rt/gpu/mapal_choice.h#L130) | [Pick a candidate for a site](#t-rt-site-pick) |
 | **Direct-mapped memo by table address** | data structure | [Runtime](#c-runtime) | A decided site costs one pointer compare. | [`crates/mapal-rt/gpu/mapal_choice.h:125`](../crates/mapal-rt/gpu/mapal_choice.h#L125) | [Pick a candidate for a site](#t-rt-site-pick) |
@@ -5294,17 +5336,17 @@ flowchart LR
 | **Stream join by events** | design pattern | [Runtime](#c-runtime) | A chain stream waits on an event recorded on the default stream if anything was enqueued there since its last join. | [`crates/mapal-rt/gpu/mapal_gpu_memory.inc:167`](../crates/mapal-rt/gpu/mapal_gpu_memory.inc#L167) | [Launch a kernel](#t-rt-gpu-launch) |
 | **Deferred trap checkpoint** | design pattern | [Runtime](#c-runtime) | The device error is read only at points where the host would observe a value. | [`crates/mapal-rt/gpu/mapal_gpu_gen.inc:81`](../crates/mapal-rt/gpu/mapal_gpu_gen.inc#L81) | [Carry a device trap to the host](#t-rt-trap-dev) |
 | **Baton scheduling in the emulator** | algorithm | [Runtime](#c-runtime) | Cooperative blocks run one at a time and hand over at grid barriers; a barrier that never completes exits 105. | [`crates/mapal-rt/gpu/mapal_gpu_emu_launch.inc:219`](../crates/mapal-rt/gpu/mapal_gpu_emu_launch.inc#L219) | [Emulate the device on the CPU](#t-rt-emu) |
-| **Pipeline of stages with a single error type** | design pattern | [Command line](#c-cli) | Each stage returns Result<_, u8> with the exit code; the message is already printed. | [`crates/mapal-cli/src/main.rs:55`](../crates/mapal-cli/src/main.rs#L55) | [frontend (source to checked IR)](#t-cli-frontend), [build (emit, tools, link)](#t-cli-build), [run](#t-cli-run), [test](#t-cli-test) |
-| **Artifacts named after the executable** | design pattern | [Command line](#c-cli) | Every side file is <exe><ext>. | [`crates/mapal-cli/src/main.rs:290`](../crates/mapal-cli/src/main.rs#L290) | [build (emit, tools, link)](#t-cli-build) |
-| **Embedded runtime source** | design pattern | [Command line](#c-cli) | The C runtime is compiled into the CLI with include_str! and written out at build time, so the build needs only the CLI and the toolchain. | [`crates/mapal-cli/src/main.rs:378`](../crates/mapal-cli/src/main.rs#L378) | [build (emit, tools, link)](#t-cli-build) |
-| **Temporary build directory** | design pattern | [Command line](#c-cli) | A private folder per process, removed even on failure. | [`crates/mapal-cli/src/main.rs:519`](../crates/mapal-cli/src/main.rs#L519) | [run](#t-cli-run), [test](#t-cli-test) |
-| **Differential testing against an oracle** | design pattern | [Command line](#c-cli) | The interpreter is the specification; test_cmd checks the native program against it. | [`crates/mapal-cli/src/main.rs:724`](../crates/mapal-cli/src/main.rs#L724) | [test](#t-cli-test) |
-| **Timeout by polling a child** | algorithm | [Command line](#c-cli) | Run the program with piped stdout and kill it after N seconds. | [`crates/mapal-cli/src/main.rs:839`](../crates/mapal-cli/src/main.rs#L839) | [test](#t-cli-test) |
-| **Replay session in REPL** | design pattern | [Command line](#c-cli) | State is the list of inputs, not a running machine. | [`crates/mapal-cli/src/repl/render.rs:96`](../crates/mapal-cli/src/repl/render.rs#L96) | [repl](#t-cli-repl) |
-| **Toolchain lookup by environment** | design pattern | [Command line](#c-cli) | CC, LLVM, MAPAL_RT, MAPAL_CUDA, MAPAL_LD select the tools; missing tools exit 3. | [`crates/mapal-cli/src/main.rs:352`](../crates/mapal-cli/src/main.rs#L352) | [build (emit, tools, link)](#t-cli-build) |
-| **Pure analysis, rebuilt per edit** | design pattern | [Language server and editors](#c-lsp) | Analysis depends only on the text; no incremental state to keep in sync. | [`crates/mapal-lsp/src/analysis.rs:199`](../crates/mapal-lsp/src/analysis.rs#L199) | [Analysis::new](#t-lsp-analyze) |
-| **Scope-frame stack walker** | algorithm | [Language server and editors](#c-lsp) | The walker pushes a frame per function, block and loop, binds names into it, and looks names up from the inner frame outward. | [`crates/mapal-lsp/src/analysis.rs:379`](../crates/mapal-lsp/src/analysis.rs#L379) | [Analysis::new](#t-lsp-analyze) |
-| **Definition table plus occurrence list** | data structure | [Language server and editors](#c-lsp) | Definitions are in one vector and every use points to one by index, so references and rename need no search of the tree. | [`crates/mapal-lsp/src/analysis.rs:147`](../crates/mapal-lsp/src/analysis.rs#L147) | [Analysis::new](#t-lsp-analyze), [Rename keeps meaning](#g-lsp-nat-rename) |
+| **Pipeline of stages with a single error type** | design pattern | [Command line](#c-cli) | Each stage returns Result<_, u8> with the exit code; the message is already printed. | [`crates/mapal-cli/src/main.rs:56`](../crates/mapal-cli/src/main.rs#L56) | [frontend (source to checked IR)](#t-cli-frontend), [build (emit, tools, link)](#t-cli-build), [run](#t-cli-run), [test](#t-cli-test) |
+| **Artifacts named after the executable** | design pattern | [Command line](#c-cli) | Every side file is <exe><ext>. | [`crates/mapal-cli/src/main.rs:296`](../crates/mapal-cli/src/main.rs#L296) | [build (emit, tools, link)](#t-cli-build) |
+| **Embedded runtime source** | design pattern | [Command line](#c-cli) | The C runtime is compiled into the CLI with include_str! and written out at build time, so the build needs only the CLI and the toolchain. | [`crates/mapal-cli/src/main.rs:384`](../crates/mapal-cli/src/main.rs#L384) | [build (emit, tools, link)](#t-cli-build) |
+| **Temporary build directory** | design pattern | [Command line](#c-cli) | A private folder per process, removed even on failure. | [`crates/mapal-cli/src/main.rs:525`](../crates/mapal-cli/src/main.rs#L525) | [run](#t-cli-run), [test](#t-cli-test) |
+| **Differential testing against an oracle** | design pattern | [Command line](#c-cli) | The interpreter is the specification; test_cmd checks the native program against it. | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743) | [test](#t-cli-test) |
+| **Timeout by polling a child** | algorithm | [Command line](#c-cli) | Run the program with piped stdout and kill it after N seconds. | [`crates/mapal-cli/src/main.rs:842`](../crates/mapal-cli/src/main.rs#L842) | [test](#t-cli-test) |
+| **Replay session in REPL** | design pattern | [Command line](#c-cli) | State is the list of inputs, not a running machine. | [`crates/mapal-cli/src/repl/render.rs:106`](../crates/mapal-cli/src/repl/render.rs#L106) | [repl](#t-cli-repl) |
+| **Toolchain lookup by environment** | design pattern | [Command line](#c-cli) | CC, LLVM, MAPAL_RT, MAPAL_CUDA, MAPAL_LD select the tools; missing tools exit 3. | [`crates/mapal-cli/src/main.rs:358`](../crates/mapal-cli/src/main.rs#L358) | [build (emit, tools, link)](#t-cli-build) |
+| **Pure analysis, rebuilt per edit** | design pattern | [Language server and editors](#c-lsp) | Analysis depends only on the text; no incremental state to keep in sync. | [`crates/mapal-lsp/src/analysis.rs:202`](../crates/mapal-lsp/src/analysis.rs#L202) | [Analysis::new](#t-lsp-analyze) |
+| **Scope-frame stack walker** | algorithm | [Language server and editors](#c-lsp) | The walker pushes a frame per function, block and loop, binds names into it, and looks names up from the inner frame outward. | [`crates/mapal-lsp/src/analysis.rs:397`](../crates/mapal-lsp/src/analysis.rs#L397) | [Analysis::new](#t-lsp-analyze) |
+| **Definition table plus occurrence list** | data structure | [Language server and editors](#c-lsp) | Definitions are in one vector and every use points to one by index, so references and rename need no search of the tree. | [`crates/mapal-lsp/src/analysis.rs:150`](../crates/mapal-lsp/src/analysis.rs#L150) | [Analysis::new](#t-lsp-analyze), [Rename keeps meaning](#g-lsp-nat-rename) |
 | **Background worker with coalescing queue** | design pattern | [Language server and editors](#c-lsp) | Diagnostics run on their own thread, and a burst of edits to one document collapses to the latest. | [`crates/mapal-lsp/src/server.rs:176`](../crates/mapal-lsp/src/server.rs#L176) | [compile_diagnostics](#t-lsp-diag) |
 | **UTF-16 position mapping** | algorithm | [Language server and editors](#c-lsp) | Editors count columns in UTF-16 units while the compiler counts bytes, so a line table converts between them. | [`crates/mapal-lsp/src/text.rs:7`](../crates/mapal-lsp/src/text.rs#L7) | [serve (the request loop)](#t-lsp-serve) |
 | **Request dispatch by method name** | design pattern | [Language server and editors](#c-lsp) | One match routes each protocol method to a handler. | [`crates/mapal-lsp/src/server.rs:384`](../crates/mapal-lsp/src/server.rs#L384) | [serve (the request loop)](#t-lsp-serve) |
@@ -5316,4 +5358,4 @@ flowchart LR
 
 Generated from `docs/architecture/map.json` by `docs/tools/archmap.py` (`--check` keeps it true). Older, more detailed notes: [categorical-model.md](architecture/categorical-model.md), [deduced-queries.md](architecture/deduced-queries.md).
 
-<!-- archmap:hash=a9c3a513d74604372dbf -->
+<!-- archmap:hash=cd8b3696e3a06ac36a00 -->

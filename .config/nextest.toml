@@ -51,6 +51,7 @@ filter = '''
 (binary_id(=mapal-backend-llvm::differential) & test(=basics::differential_examples_raw_and_rewritten)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=device::differential_device_loops_values_and_movement)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=device::differential_natural_twins_values_and_movement)) |
+(binary_id(=mapal-backend-llvm::differential) & test(=effect_arms_gpu::differential_acting_arm_device_site_moves_only_in_its_branch)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=movement::differential_carried_loops_values_and_movement)) |
 (binary_id(=mapal-backend-llvm::dispatch_width) & test(=width_rule_on_native)) |
 (binary_id(=mapal-backend-llvm::exp) & test(=exact_face_bytes_and_default_bound_on_generated_programs)) |
@@ -136,6 +137,8 @@ filter = '''
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=deep_stages_equal_the_warp_tile)) |
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=generated_ws16_within_the_bound)) |
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=ws16_equals_the_warp_tile)) |
+(binary_id(=mapal-backend-llvm::unit_numbers) & test(=unit_numbers_on_generated_programs)) |
+(binary_id(=mapal-backend-llvm::unit_numbers) & test(=unit_numbers_on_wider_programs)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=decode_values_with_the_zero_in_the_query_kernel)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=zero_fold_on_generated_programs)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=zero_hoist_waits_for_merged_launches)) |
@@ -191,6 +194,7 @@ not (
 (binary_id(=mapal-backend-llvm::differential) & test(=basics::differential_examples_raw_and_rewritten)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=device::differential_device_loops_values_and_movement)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=device::differential_natural_twins_values_and_movement)) |
+(binary_id(=mapal-backend-llvm::differential) & test(=effect_arms_gpu::differential_acting_arm_device_site_moves_only_in_its_branch)) |
 (binary_id(=mapal-backend-llvm::differential) & test(=movement::differential_carried_loops_values_and_movement)) |
 (binary_id(=mapal-backend-llvm::dispatch_width) & test(=width_rule_on_native)) |
 (binary_id(=mapal-backend-llvm::exp) & test(=exact_face_bytes_and_default_bound_on_generated_programs)) |
@@ -276,6 +280,8 @@ not (
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=deep_stages_equal_the_warp_tile)) |
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=generated_ws16_within_the_bound)) |
 (binary_id(=mapal-backend-llvm::wgmma16) & test(=ws16_equals_the_warp_tile)) |
+(binary_id(=mapal-backend-llvm::unit_numbers) & test(=unit_numbers_on_generated_programs)) |
+(binary_id(=mapal-backend-llvm::unit_numbers) & test(=unit_numbers_on_wider_programs)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=decode_values_with_the_zero_in_the_query_kernel)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=zero_fold_on_generated_programs)) |
 (binary_id(=mapal-backend-llvm::zero_fold) & test(=zero_hoist_waits_for_merged_launches)) |

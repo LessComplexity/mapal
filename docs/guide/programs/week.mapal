@@ -1,0 +1,29 @@
+// A week of temperatures: the average and the warmest day.
+fn main() {
+    // Create array of temps of size 7 to represent each day of the week
+    [20.0, 22.0, 19.0, 25.0, 24.0, 18.0, 21.0] -> temps: [f32; 7];
+
+    // Sum all temperatures with "fold": fold walks an array carrying an accumulator.
+    // Here the accumulator is "sum", starting at 0.0, and t is the element being read.
+    // One step applied over many values is the SIMD idea: the order of the additions is the
+    // compiler's to choose, so it can add several elements at once and combine the partial sums.
+    (0.0, temps) -> fold {
+        sum, t -> sum + t
+    } -> total;
+    // Classic average
+    total / 7.0 -> average;
+
+    // Here we use fold to find the highest temp, so we set an initial of -1000
+    // Then we have a condition matching each element to another and keeping the highest one at each compute
+    (-1000.0, temps) -> fold {
+        best, t ->
+        (t > best) -> {
+            -true-> t;
+            -false-> best;
+        }
+    } -> warmest;
+
+    // Classic print with new line
+    average -> println;
+    warmest -> println;
+}

@@ -13,6 +13,12 @@ impl Emitter<'_> {
         ctx: ChainCtx,
     ) -> ER<Option<ObjectId>> {
         let stages = &chain.stages;
+        // The arrow back (`-> loop;`, `-> :name;`) is a statement: its block
+        // has another trip (drift-map D8.4). It carries no value.
+        if let Some((sp, t)) = crate::labels::bare_arrow(self.source, chain) {
+            self.note_arrow(fb, t, sp)?;
+            return Ok(None);
+        }
         // The head's Dest (canonical ret-write, pin 2): a value-producing head
         // whose only continuation is `-> ret` (directly, or no stages in a return
         // context) targets Return. A bare pre-existing wire (Var/param/const) uses
@@ -66,7 +72,7 @@ impl Emitter<'_> {
                 Some(r)
             }
             None => match &ctx {
-                ChainCtx::HeadlessSeed(seed) => Some(*seed),
+                ChainCtx::HeadlessSeed(seed) | ChainCtx::HeadlessStmt(seed) => Some(*seed),
                 _ => None,
             },
         };
@@ -218,38 +224,36 @@ impl Emitter<'_> {
                 // pin-2 logic needs the preceding stage's context).
                 Err(internal(sp, "ret stage reached emit_stage"))
             }
-            StageKind::LoopJump => Err(diag(
+            // The bare arrow back is a statement (`emit_chain` meets it
+            // first); one chained onto a step carries a value nowhere.
+            StageKind::LoopJump { label } => Err(diag(
                 LCode::JumpMisplaced,
                 sp,
-                "`-> loop` outside a routing-guard jump arm",
+                format!(
+                    "{} is a step of its own: end the step before it with `;`",
+                    crate::labels::jump_spelling(crate::labels::jump_text(self.source, label))
+                ),
             )),
             StageKind::Guard(arms) => {
                 let wire =
                     cur.ok_or_else(|| diag(LCode::HeadlessChain, sp, "guard with no wire"))?;
-                // Routing guards are handled by the loop recipe; a routing guard
-                // reaching here is misplaced: inside a loop body but not the
-                // final item → L1407; outside any loop → L1304.
-                if arms
-                    .iter()
-                    .any(|a| crate::typing::arm_is_routing(&a.payload))
-                {
-                    if self.loop_depth > 0 {
-                        return Err(diag(
-                            LCode::RoutingGuardShape,
-                            sp,
-                            "routing guard is not the loop body's final item",
-                        ));
-                    }
-                    return Err(diag(
-                        LCode::JumpMisplaced,
-                        sp,
-                        "routing guard outside a loop body",
-                    ));
-                }
                 let dest = self.lookahead_dest(next, ctx, is_last)?;
-                let r = self.emit_phi_guard(fb, arms, wire, dest, sp)?;
-                self.maybe_bind_next(fb, next, r);
-                Ok(Some(r))
+                // ADR-0053 D2: the guard's value is needed exactly when its
+                // chain continues or it ends a chain whose value is read;
+                // otherwise it is a statement guard (its arms may act).
+                let needs = next.is_some()
+                    || !is_last
+                    || !matches!(ctx, ChainCtx::Statement | ChainCtx::HeadlessStmt(_));
+                // D3: a one-line guard never gives a value (a chain going on
+                // after it is said earlier, `one_line::check`).
+                if needs && stage.is_one_line_guard() {
+                    return Err(diag(LCode::OneLineValue, sp, crate::one_line::VALUE_FIX));
+                }
+                let r = self.emit_phi_guard(fb, arms, wire, dest, needs, sp)?;
+                if let Some(r) = r {
+                    self.maybe_bind_next(fb, next, r);
+                }
+                Ok(r)
             }
             StageKind::Fanout { branches, .. } => {
                 let wire =
@@ -295,15 +299,9 @@ impl Emitter<'_> {
                 if let Some((bind, poisoned)) =
                     self.scope.resolve(&text).map(|(b, p)| (b.clone(), p))
                 {
-                    if poisoned {
-                        return Err(diag(
-                            LCode::ReadAfterLoop,
-                            e.span,
-                            format!(
-                                "`{text}` is a loop-carried name read after its loop; bind the exit value instead"
-                            ),
-                        ));
-                    }
+                    // A write: the name need not be readable (a loop that
+                    // carried it and kept no exit value of it, drift-map D8.5).
+                    let _ = poisoned;
                     // Existing local in stage position = a rebind (mut) target.
                     let wire = wire
                         .ok_or_else(|| diag(LCode::HeadlessChain, e.span, "rebind with no wire"))?;
@@ -588,7 +586,7 @@ impl Emitter<'_> {
             return Err(diag(
                 LCode::StrOutsidePrint,
                 sp,
-                "string value used outside `print`",
+                "a string is printed, compared or matched by a guard, never passed, stored or returned",
             ));
         }
         // In an effectful fn with a declared return, each surface ret-write
@@ -632,6 +630,11 @@ impl Emitter<'_> {
     }
 
     pub(super) fn in_effectful_fn(&self) -> bool {
+        // An outlined loop's function threads the token iff its block has
+        // effects (ADR-0012), whatever the function it came from does.
+        if let Some(o) = &self.outlined {
+            return o.effectful;
+        }
         // An instance is its generic's effect (ADR-0047 D7): its signature
         // carries the flag under its own name.
         self.fn_sigs.get(&self.owner_name).map_or_else(

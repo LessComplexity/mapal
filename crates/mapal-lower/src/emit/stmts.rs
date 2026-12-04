@@ -90,6 +90,22 @@ impl Emitter<'_> {
                 Ok(())
             }
             StmtKind::Loop(l) => {
+                // ADR-0012: a labeled block no jump targets runs once. One
+                // canonical loop a function: a loop nested in another stands
+                // as a function of its own, called here — its leaving arm's
+                // steps (an arrow to an enclosing block among them) run after
+                // the call — except the nested shape of before, a loop whose
+                // leaving arm returns.
+                match crate::labels::shape(self.source, l) {
+                    crate::labels::Shape::Once => return self.emit_once(fb, l),
+                    crate::labels::Shape::Outlined => return self.emit_outlined_loop(fb, l),
+                    crate::labels::Shape::Loop
+                        if self.loop_depth > 0 && !nested_inline(self.source, l) =>
+                    {
+                        return self.emit_outlined_loop(fb, l);
+                    }
+                    crate::labels::Shape::Loop => {}
+                }
                 // ADR-0041 D2: `loop: c { … }` — the body's products admit `c`.
                 let outer = self.prec;
                 self.prec = ir_prec(l.body.compute, outer);
@@ -262,8 +278,9 @@ impl Emitter<'_> {
         for item in &block.items {
             if let BlockItem::Stmt(s) = item {
                 match &s.kind {
+                    // A statement: its value is unused (ADR-0053 D2).
                     StmtKind::Chain(c) => {
-                        self.emit_chain(fb, c, ChainCtx::HeadlessSeed(wire))?;
+                        self.emit_chain(fb, c, ChainCtx::HeadlessStmt(wire))?;
                     }
                     _ => self.emit_stmt(fb, s)?,
                 }
@@ -284,7 +301,14 @@ impl Emitter<'_> {
             }
             return Ok(None);
         };
-        let value = self.emit_chain(fb, tail, ChainCtx::HeadlessSeed(wire))?;
+        // ADR-0053 D2: the tail of a seq whose value is unused is a
+        // statement position.
+        let tail_ctx = if continues {
+            ChainCtx::HeadlessSeed(wire)
+        } else {
+            ChainCtx::HeadlessStmt(wire)
+        };
+        let value = self.emit_chain(fb, tail, tail_ctx)?;
         if !continues {
             return Ok(value);
         }

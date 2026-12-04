@@ -66,7 +66,10 @@ pub(super) fn diagram(built: &Built, rewrite: bool) -> Option<String> {
 }
 
 /// Each printed line with its default-face bound (the format of `run
-/// --interp --bound`): `0.5  ± 1.1e-16`. A string prints as itself.
+/// --interp --bound`): `0.5  ± 1.1e-16`; a value past the format's range
+/// (`Bound::past`: which non-finite value, or whether one, is the
+/// realization's) `NaN  ± 0e0 (past the range: inf:-inf:-n)`, its values'
+/// token. A string prints as itself.
 pub(super) fn with_bounds(output: &str, bounds: &[mapal_interp::Bound]) -> String {
     let lines: Vec<&str> = output.lines().collect();
     if lines.len() != bounds.len() || bounds.iter().any(|b| !b.newline) {
@@ -77,7 +80,14 @@ pub(super) fn with_bounds(output: &str, bounds: &[mapal_interp::Bound]) -> Strin
         match &b.text {
             Some(t) if t == line => out.push_str(line),
             Some(t) => out.push_str(&format!("{line}  ± {t}")),
-            None => out.push_str(&format!("{line}  ± {:e}", b.total)),
+            None => match b.past {
+                Some(v) => out.push_str(&format!(
+                    "{line}  ± {:e} (past the range: {})",
+                    b.total,
+                    v.token()
+                )),
+                None => out.push_str(&format!("{line}  ± {:e}", b.total)),
+            },
         }
         out.push('\n');
     }

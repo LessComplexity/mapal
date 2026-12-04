@@ -192,8 +192,7 @@ impl<'a> FnEmit<'a> {
             self.line(format!(
                 "{ep} = getelementptr {arr_llt}, ptr {tgt_slot}, i64 0, i64 {i64idx}"
             ));
-            let (vllt, val) = self.load_component(source, 2).expect("update value");
-            self.line(format!("store {vllt} {val}, ptr {ep}"));
+            self.store_update_elem(source, &arr_ty, &ep);
             self.line(format!("br label %{done}"));
             self.label_line(&done);
             return;
@@ -210,12 +209,20 @@ impl<'a> FnEmit<'a> {
         self.line(format!(
             "{ep} = getelementptr {arr_llt}, ptr {tgt_slot}, i64 0, i64 {i64idx}"
         ));
+        self.store_update_elem(source, &arr_ty, &ep);
+    }
+
+    /// An `Update`'s element store at `ep`, on the host spine and in a task
+    /// alike. structure: an element of arrays is written field by field — no
+    /// SSA aggregate holds an array (path-dag: the task path stored the whole
+    /// element, which the readable model's parallel host reached once its
+    /// plan stopped being dropped).
+    fn store_update_elem(&mut self, source: ObjectId, arr_ty: &Ty, ep: &str) {
         let elem_ty = arr_ty.component_ty(0).cloned().expect("array element");
         if has_arrays(&elem_ty)
             && let Some((src, spaths)) = self.component_value_ptr(source, 2)
         {
-            // structure: an element of arrays written field by field.
-            self.copy_layout(&elem_ty, &ep, &[], &src, &spaths);
+            self.copy_layout(&elem_ty, ep, &[], &src, &spaths);
             return;
         }
         let (vllt, val) = self.load_component(source, 2).expect("update value");

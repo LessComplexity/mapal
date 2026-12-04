@@ -1,5 +1,7 @@
 //! `path_plan`: independent parallel paths, tasks and host checkpoints.
 
+use super::path_dag::{Draft, members};
+use super::path_spine::Spine;
 use super::*;
 
 impl CategoryIr {
@@ -21,178 +23,28 @@ impl CategoryIr {
         let topo = self.topo_order(f);
         let bounds = self.bounds_proof(f);
         let trap_capable = self.fn_trap_capabilities();
-        let is_token = |m: MorphismId| {
-            let morph = &self.morphisms[m];
-            ty_contains_token(&self.objects[morph.source].ty)
-                || ty_contains_token(&self.objects[morph.target].ty)
-        };
-
-        // Recover each loop's complete sequential region. SCC incidence covers
-        // the cycle and loop control; loop_plan adds computed route cones that
-        // execute inside a canonical loop despite sitting outside the SCC.
+        let Spine {
+            loop_members,
+            host_loop_member,
+            loop_of,
+            gated,
+            host_cone,
+            host_read_bulk,
+            host_site,
+            site_work,
+        } = self.path_spine(f, &topo);
         let loops = self.loop_structure(f);
-        let mut loop_members = Vec::with_capacity(loops.len());
-        for scc in &loops {
-            let mut objects: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
-            for &o in &scc.objects {
-                objects.insert(o, ());
-            }
-            let mut members: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-            for &m in &topo {
-                let morph = &self.morphisms[m];
-                if objects.contains_key(morph.source) || objects.contains_key(morph.target) {
-                    members.insert(m, ());
-                }
-            }
-            for &merge in &scc.merges {
-                if let Some(plan) = self.loop_plan(f, merge) {
-                    for &m in plan
-                        .decide_order
-                        .iter()
-                        .chain(&plan.advance_order)
-                        .chain(&plan.exits)
-                    {
-                        members.insert(m, ());
-                    }
-                }
-            }
-            loop_members.push(
-                topo.iter()
-                    .copied()
-                    .filter(|m| members.contains_key(*m))
-                    .collect::<Vec<_>>(),
-            );
-        }
-
-        let mut host_loop_member: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        for members in &loop_members {
-            if members.iter().copied().any(&is_token) {
-                for &m in members {
-                    host_loop_member.insert(m, ());
-                }
-            }
-        }
-        let mut loop_of: SecondaryMap<MorphismId, usize> = SecondaryMap::new();
-        for (loop_id, members) in loop_members.iter().enumerate() {
-            if !members.iter().copied().any(&is_token) {
-                for &m in members {
-                    if !host_loop_member.contains_key(m) && !loop_of.contains_key(m) {
-                        loop_of.insert(m, loop_id);
-                    }
-                }
-            }
-        }
-
-        // plan-s39: guard-arm-owned morphisms fold into their Phi's Seq task —
-        // a Split site cannot be gated (it is dispatched at launch, before the
-        // condition's value exists), so a gated bulk op runs sequentially
-        // inside its arm's branch instead.
-        // ponytail: sequential guarded maps; per-task enable predicates in
-        // mapal-rt if a real program ever guards a big map.
-        let gated: SecondaryMap<MorphismId, ()> = {
-            let mut g = SecondaryMap::new();
-            for site in self.guard_plan(f).into_iter().filter(GuardSite::gated) {
-                for &m in site.on_true.own.iter().chain(site.on_false.own.iter()) {
-                    g.insert(m, ());
-                }
-            }
-            g
+        let is_token = |m: MorphismId| self.path_is_token(m);
+        // ADR-0053 P1: an acting arm's clock and read run on the spine, in
+        // the branch — never a launch task (`path_spine`).
+        let is_clock = |m: MorphismId| {
+            matches!(self.morphisms[m].op, Operation::TimeMs) && !host_site.contains_key(m)
         };
-        let is_bulk = |m: MorphismId| {
-            matches!(
-                self.morphisms[m].op,
-                Operation::Map { .. }
-                    | Operation::Fold { .. }
-                    | Operation::Zip
-                    | Operation::Enumerate
-                    | Operation::Iota
-                    | Operation::Fill
-            )
-        };
-
-        // plan-time-builtin, generalized (structure: host-value cone): a
-        // value the host spine writes — a clock read, a token operation's
-        // product (an effectful call's result, the payload a printing loop
-        // exits with), a host loop's state — exists only once the host
-        // reaches its producer, while tasks are dispatched at launch. A task
-        // reading one races the write (§4.5 Law 1: no transformation reads
-        // data not present at its location; the symptoms: a NEGATIVE elapsed,
-        // a stale index trapping out of bounds, a null view). So the consumer
-        // cone follows the host: a scalar consumer joins the spine (scalar
-        // arithmetic in practice, so this costs nothing), a loop reading one
-        // runs as a host loop, and an ungated bulk op reading one stays a task
-        // pinned to the spine at its own topo position, after the producer —
-        // sequential, which is correct before it is fast.
-        let is_clock = |m: MorphismId| matches!(self.morphisms[m].op, Operation::TimeMs);
-        // ADR-0045 D8: a file read is a DAG node too, for the opposite reason
-        // to the clock: its value is an array the program's bulk work reads,
-        // and a task reading a spine-written value races the write (the
-        // clock's cone could stay on the spine; a model's weights cannot).
-        // As a task — the read and the `Proj` of its array out of the
-        // `(token, array)` pair — its readers depend on it by ordinary
-        // dataflow edges, and it starts as soon as the run launches (a file
-        // loads beside the work that does not read it). A failed read is a
-        // trap site: it records its failure at its topo position, like a
-        // task's trap, and the first checkpoint past it delivers it — after
-        // every output and trap the oracle gives before it.
         let is_read = |m: MorphismId| {
-            matches!(self.morphisms[m].op, Operation::Read)
-                || self.read_of(self.morphisms[m].target).is_some()
+            (matches!(self.morphisms[m].op, Operation::Read)
+                || self.read_of(self.morphisms[m].target).is_some())
+                && !host_site.contains_key(m)
         };
-        // The function's input and what a `Proj` takes out of it exist at entry
-        // (a token product's array field included): not host values.
-        let mut at_entry: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
-        if let Some(fd) = self.func(f) {
-            at_entry.insert(fd.input, ());
-        }
-        for &m in &topo {
-            let morph = &self.morphisms[m];
-            if matches!(morph.op, Operation::Proj { .. }) && at_entry.contains_key(morph.source) {
-                at_entry.insert(morph.target, ());
-            }
-        }
-        let mut host_value: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
-        let mut host_cone: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        let mut host_read_bulk: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        loop {
-            let mut grew = false;
-            for &m in &topo {
-                let morph = &self.morphisms[m];
-                // A file read (and the `Proj` of its array) is a task its
-                // readers depend on by dataflow edges (ADR-0045 D8): the token
-                // it takes orders nothing it computes, and its array is no
-                // host value.
-                if is_read(m) {
-                    continue;
-                }
-                let on_host = (is_token(m) && !is_clock(m) && !is_read(m))
-                    || is_clock(m)
-                    || host_loop_member.contains_key(m)
-                    || host_cone.contains_key(m);
-                if on_host {
-                    if !at_entry.contains_key(morph.target) {
-                        grew |= host_value.insert(morph.target, ()).is_none();
-                    }
-                    continue;
-                }
-                if !host_value.contains_key(morph.source) || host_read_bulk.contains_key(m) {
-                    continue;
-                }
-                grew = true;
-                if let Some(&id) = loop_of.get(m) {
-                    for &x in &loop_members[id] {
-                        host_loop_member.insert(x, ());
-                    }
-                } else if is_bulk(m) && !gated.contains_key(m) {
-                    host_read_bulk.insert(m, ());
-                } else {
-                    host_cone.insert(m, ());
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
 
         // plan-s33b: a clock read is a DAG node, not a spine instruction. It is
         // token-bearing, so it would be host by `is_token` — but then the only
@@ -206,6 +58,7 @@ impl CategoryIr {
             (is_token(m) && !is_clock(m) && !is_read(m))
                 || host_loop_member.contains_key(m)
                 || host_cone.contains_key(m)
+                || host_site.contains_key(m)
         };
         // plan-s40: an arm-owned loop (its LoopEnter handle is gated) must not
         // mint its own launch-dispatched Seq task — like a gated bulk op, its
@@ -240,8 +93,7 @@ impl CategoryIr {
                             ))))
         };
 
-        let mut tasks = Vec::new();
-        let mut weights = Vec::new();
+        let mut drafts: Vec<Draft> = Vec::new();
         let mut task_of: SecondaryMap<MorphismId, TaskId> = SecondaryMap::new();
         let mut scalar_seen: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
         let mut loop_seen = vec![false; loops.len()];
@@ -253,7 +105,7 @@ impl CategoryIr {
                 continue;
             }
 
-            let (kind, weight) =
+            let (kind, weight, scalar) =
                 if let Some(loop_id) = loop_of.get(m).copied().filter(|&id| !gated_loop[id]) {
                     if loop_seen[loop_id] {
                         continue;
@@ -264,7 +116,7 @@ impl CategoryIr {
                         .copied()
                         .filter(|&candidate| loop_of.get(candidate).copied() == Some(loop_id))
                         .collect();
-                    (TaskKind::Seq { morphisms }, 1)
+                    (TaskKind::Seq { morphisms }, 1, false)
                 } else {
                     match self.morphisms[m].op {
                         // plan-s39: a gated bulk op falls through to the scalar
@@ -282,6 +134,7 @@ impl CategoryIr {
                             (
                                 TaskKind::Split { site: m, n },
                                 n.min(u32::MAX as u64) as u32,
+                                false,
                             )
                         }
                         Operation::Fold { .. }
@@ -291,12 +144,13 @@ impl CategoryIr {
                             (
                                 TaskKind::Seq { morphisms: vec![m] },
                                 n.min(u32::MAX as u64) as u32,
+                                false,
                             )
                         }
                         // plan-s33b: the read alone, never grouped with the scalar
                         // arithmetic around it — the whole point is that its edges
                         // fence work, and a shared task would drag that work inside.
-                        Operation::TimeMs => (TaskKind::Seq { morphisms: vec![m] }, 1),
+                        Operation::TimeMs => (TaskKind::Seq { morphisms: vec![m] }, 1, false),
                         // ADR-0045 D8: the read and its array's `Proj`, alone.
                         Operation::Read => {
                             let mut morphisms = vec![m];
@@ -305,7 +159,7 @@ impl CategoryIr {
                                     .iter()
                                     .filter(|&&p| self.read_of(self.morphisms[p].target).is_some()),
                             );
-                            (TaskKind::Seq { morphisms }, 1)
+                            (TaskKind::Seq { morphisms }, 1, false)
                         }
                         _ => {
                             if scalar_seen.contains_key(m) {
@@ -329,12 +183,13 @@ impl CategoryIr {
                                 // Merging siblings merges work with no order between it,
                                 // and once one sibling's cone consumes a bulk output the
                                 // other sibling feeds, that single task is both before
-                                // and after the bulk task — a CYCLE. A cyclic plan is
-                                // silently demoted to fully sequential emission by the
-                                // backend (`path_plan_is_acyclic`), so the symptom is
-                                // lost parallelism, not a crash. Two chained matmuls
-                                // sharing one `k` range is the whole reproducer: every
-                                // multi-layer net emitted single-threaded.
+                                // and after the bulk task — a CYCLE (two chained
+                                // matmuls sharing one `k` range: every multi-layer net
+                                // emitted single-threaded). The same cycle still forms
+                                // through a common PRODUCER (`out_edges(target)`): an
+                                // input field's `Proj` read by a fold's captures and by
+                                // a later map's, whose other slot is the fold's result.
+                                // `path_dag` cuts such a component by stage.
                                 for &neighbor in self
                                     .in_edges(morph.source)
                                     .iter()
@@ -352,114 +207,173 @@ impl CategoryIr {
                                 .copied()
                                 .filter(|candidate| component.contains_key(*candidate))
                                 .collect();
-                            (TaskKind::Seq { morphisms }, 1)
+                            (TaskKind::Seq { morphisms }, 1, true)
                         }
                     }
                 };
 
-            let task_id = tasks.len();
-            let members: &[MorphismId] = match &kind {
-                TaskKind::Split { site, .. } => std::slice::from_ref(site),
-                TaskKind::Seq { morphisms } => morphisms,
-            };
-            for &member in members {
-                task_of.insert(member, task_id);
+            for &member in members(&kind) {
+                task_of.insert(member, drafts.len());
             }
-            tasks.push(Task {
+            drafts.push(Draft {
                 kind,
-                deps: Vec::new(),
-                rank: 0,
-                trap_min: None,
-                pinned: false,
+                weight,
+                scalar,
             });
-            weights.push(weight);
         }
 
         let mut topo_pos: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
         for (i, &m) in topo.iter().enumerate() {
             topo_pos.insert(m, i.min(u32::MAX as usize) as u32);
         }
-        let mut trap_sites = vec![Vec::new(); tasks.len()];
-        // The last SOURCE position each task occupies. `TimeMs` fences on it
-        // (plan-time-builtin; see the checkpoint loop). Source position, not
-        // topo position: pure work has no ordering relation to a clock read,
-        // so topo order is free to schedule the whole program before or after
-        // it — and does. What the programmer means by bracketing is the work
-        // WRITTEN between the two reads, which is exactly this key.
-        let task_max_loc: Vec<u32> = tasks
+        // clock-order: where each morphism runs. A gated arm's own work runs
+        // when the outermost gated `Phi` whose arm owns it (through nested
+        // arms) fires it — the interpreter, the sequential walk and the
+        // arm's task all run it there (`PathPlan::fired_at`) — so its clock
+        // order (`path_dag`'s edges and cuts), its traps (no checkpoint
+        // before that `Phi` waits for them: the oracle has run none of them)
+        // and a pinned task's run are keyed there; any other morphism runs
+        // at its topo position. ADR-0053 P2 (step-2 review): the members of
+        // a loop an arm owns run there too — the `Phi` drives the loop from
+        // its handle — so `site_work` (own lists, nested gated sites' work,
+        // owned loops' members) is what each outermost gated `Phi` fires.
+        let inner: SecondaryMap<MorphismId, ()> = site_work
             .iter()
-            .map(|task| {
-                let members: &[MorphismId] = match &task.kind {
-                    TaskKind::Split { site, .. } => std::slice::from_ref(site),
-                    TaskKind::Seq { morphisms } => morphisms,
-                };
-                members
-                    .iter()
-                    .map(|&m| self.morphisms[m].loc.start)
-                    .max()
-                    .unwrap_or(0)
+            .flat_map(|(phi, work)| work.iter().filter(move |&&m| m != phi))
+            .filter(|&&m| site_work.contains_key(m))
+            .map(|&m| (m, ()))
+            .collect();
+        let mut fired_at: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
+        for (phi, work) in site_work.iter() {
+            if inner.contains_key(phi) {
+                continue;
+            }
+            for &m in work {
+                fired_at.insert(m, topo_pos[phi]);
+            }
+        }
+        let mut run_pos = topo_pos.clone();
+        for (m, &at) in fired_at.iter() {
+            run_pos.insert(m, at);
+        }
+        // The dependency relation (dataflow + clock fences) and its repair
+        // where the grouping above closed a cycle or put a component across a
+        // clock read (`path_dag`): what a split keeps whole — a gated guard's
+        // arm work with its `Phi`, a gated loop.
+        let mut together: Vec<Vec<MorphismId>> = self
+            .guard_plan(f)
+            .into_iter()
+            .filter(GuardSite::gated)
+            .map(|site| {
+                std::iter::once(site.phi)
+                    .chain(site.on_true.own.iter().copied())
+                    .chain(site.on_false.own.iter().copied())
+                    .collect()
             })
             .collect();
-        // The mirror key, for the `after` half of a clock read's fence: the
-        // first SOURCE position a task occupies, for the same reason.
-        let task_min_loc: Vec<u32> = tasks
+        together.extend(
+            loop_members
+                .iter()
+                .zip(&gated_loop)
+                .filter(|&(_, &gated)| gated)
+                .map(|(members, _)| members.clone()),
+        );
+        // clock-order: the host loops that read the clock, at their
+        // `LoopEnter` (the host runs the whole loop there), and the calls on
+        // the host spine outside every loop that read it (a helper kept as a
+        // call: the host runs it whole there) — `reads_clock`. Work written
+        // after one is held until the host has run it (`Task::release`,
+        // below), and `path_dag` cuts a scalar component across one like a
+        // clock task's. A gated loop is none: its `Phi` drives it only when
+        // its arm is taken, so its release would not come otherwise (no such
+        // loop lowers today — a guard arm holds no effect; nor a call).
+        let mut fences: Vec<u32> = loop_members
             .iter()
-            .map(|task| {
-                let members: &[MorphismId] = match &task.kind {
-                    TaskKind::Split { site, .. } => std::slice::from_ref(site),
-                    TaskKind::Seq { morphisms } => morphisms,
-                };
-                members
-                    .iter()
-                    .map(|&m| self.morphisms[m].loc.start)
+            .zip(&gated_loop)
+            .filter(|&(_, &gated)| !gated)
+            .map(|(ms, _)| ms)
+            .filter(|ms| {
+                ms.iter()
+                    .any(|&m| self.reads_clock(m) && host_loop_member.contains_key(m))
+            })
+            .filter_map(|ms| {
+                ms.iter()
+                    .filter(|&&m| self.morphisms[m].op == Operation::LoopEnter)
+                    .map(|&m| topo_pos[m])
                     .min()
-                    .unwrap_or(0)
             })
             .collect();
-        // The clock-read tasks, with the source position they fence on.
-        let clock_tasks: Vec<(TaskId, u32)> = tasks
+        fences.extend(
+            topo.iter()
+                .copied()
+                .filter(|&m| {
+                    matches!(self.morphisms[m].op, Operation::Call(_))
+                        && self.reads_clock(m)
+                        && is_host(m)
+                        && !host_loop_member.contains_key(m)
+                        && !gated.contains_key(m)
+                })
+                .map(|m| topo_pos[m]),
+        );
+        fences.sort_unstable();
+        let (drafts, deps, repair) =
+            self.path_dag(&topo, &topo_pos, &run_pos, drafts, &together, &fences);
+        let weights: Vec<u32> = drafts.iter().map(|d| d.weight).collect();
+        let mut task_of: SecondaryMap<MorphismId, TaskId> = SecondaryMap::new();
+        let mut tasks: Vec<Task> = Vec::with_capacity(drafts.len());
+        for (task_id, (draft, deps)) in drafts.into_iter().zip(deps).enumerate() {
+            for &member in members(&draft.kind) {
+                task_of.insert(member, task_id);
+            }
+            tasks.push(Task {
+                kind: draft.kind,
+                deps,
+                rank: 0,
+                trap_min: None,
+                pinned: false,
+                fence: None,
+                release: None,
+            });
+        }
+        let mut trap_sites = vec![Vec::new(); tasks.len()];
+        // The last SOURCE and topo positions each task occupies: a clock read
+        // left on the host spine (inside an effectful loop) waits at its
+        // checkpoint for every task written entirely before it that the walk
+        // also puts before it. A clock read that is a task fences by
+        // dependency edges instead (`path_deps`: by topo position, which
+        // `topo_order` already orders by source position where dataflow
+        // allows).
+        // Source positions are `text_pos` (clock-order: an inlined member at
+        // its call site).
+        let task_last: Vec<(Vec<u32>, u32)> = tasks
             .iter()
-            .enumerate()
-            .filter_map(|(task_id, task)| match &task.kind {
-                TaskKind::Seq { morphisms } => morphisms
-                    .first()
-                    .filter(|&&m| morphisms.len() == 1 && is_clock(m))
-                    .map(|&m| (task_id, self.morphisms[m].loc.start)),
-                TaskKind::Split { .. } => None,
+            .map(|task| {
+                let ms = members(&task.kind);
+                let loc = ms.iter().map(|&m| self.text_pos(m)).max();
+                let at = ms.iter().map(|&m| topo_pos[m]).max();
+                (loc.unwrap_or_default(), at.unwrap_or(0))
             })
             .collect();
 
         // A task produces every target written by one of its morphisms. Product
-        // slot writers are in the same scalar component, hence the same task.
+        // slot writers are in the same scalar component (and one stage piece),
+        // hence the same task.
         let mut producer: SecondaryMap<ObjectId, TaskId> = SecondaryMap::new();
         for (task_id, task) in tasks.iter().enumerate() {
-            let members: &[MorphismId] = match &task.kind {
-                TaskKind::Split { site, .. } => std::slice::from_ref(site),
-                TaskKind::Seq { morphisms } => morphisms,
-            };
-            for &member in members {
+            for &member in members(&task.kind) {
                 let target = self.morphisms[member].target;
                 let old = producer.insert(target, task_id);
                 debug_assert!(old.is_none_or(|id| id == task_id));
             }
         }
 
-        // Direct object dataflow is the complete dependency relation.
+        // Dependencies are `path_dag`'s (dataflow + clock fences); here each
+        // task's trap sites and whether the host spine runs it.
         for (task_id, task) in tasks.iter_mut().enumerate() {
-            let members: &[MorphismId] = match &task.kind {
-                TaskKind::Split { site, .. } => std::slice::from_ref(site),
-                TaskKind::Seq { morphisms } => morphisms,
-            };
-            for &member in members {
+            for &member in members(&task.kind) {
                 let morph = &self.morphisms[member];
-                if let Some(dep) = producer.get(morph.source).copied()
-                    && dep != task_id
-                    && !task.deps.contains(&dep)
-                {
-                    task.deps.push(dep);
-                }
                 if self.path_trap_capable(member, &bounds, &trap_capable) {
-                    let pos = topo_pos[member];
+                    let pos = run_pos[member];
                     task.trap_min = Some(task.trap_min.map_or(pos, |old| old.min(pos)));
                     trap_sites[task_id].push(pos);
                 }
@@ -477,36 +391,6 @@ impl CategoryIr {
                 if matches!(morph.op, Operation::TimeMs) || host_read_bulk.contains_key(member) {
                     task.pinned = true;
                 }
-            }
-            task.deps.sort_unstable();
-        }
-
-        // plan-s33b: the clock read's edges, both ways. `before` is the S29
-        // fence restated as dependencies — every task written entirely earlier
-        // must be Done. `after` is the half that was missing: every task written
-        // entirely later cannot be dispatched until the read has happened, so
-        // the interval `t1 - t0` is one the bracketed work cannot leave early.
-        // Source order is the key for both halves, for the reason recorded at
-        // `task_max_loc`: pure work has no dataflow relation to a clock read.
-        // The two sets are disjoint (`max < start` vs `min > start`) and a
-        // clock task is in neither of its own, so no edge can close a cycle.
-        for &(clock, start) in &clock_tasks {
-            for id in 0..tasks.len() {
-                if id == clock {
-                    continue;
-                }
-                if task_max_loc[id] < start {
-                    if !tasks[clock].deps.contains(&id) {
-                        tasks[clock].deps.push(id);
-                    }
-                } else if task_min_loc[id] > start && !tasks[id].deps.contains(&clock) {
-                    tasks[id].deps.push(clock);
-                }
-            }
-        }
-        if !clock_tasks.is_empty() {
-            for task in &mut tasks {
-                task.deps.sort_unstable();
             }
         }
 
@@ -536,7 +420,13 @@ impl CategoryIr {
                 }
             }
         }
-        debug_assert_eq!(task_topo.len(), tasks.len());
+        // Every build, not only debug ones: a task left off this order would
+        // be silently unranked (`path_dag` makes the graph acyclic).
+        assert_eq!(
+            task_topo.len(),
+            tasks.len(),
+            "path_plan: a dependency cycle survived path_dag"
+        );
         for &task_id in task_topo.iter().rev() {
             let tail = dependents[task_id]
                 .iter()
@@ -545,11 +435,6 @@ impl CategoryIr {
                 .unwrap_or(0);
             tasks[task_id].rank = weights[task_id].saturating_add(tail);
         }
-
-        let mut checkpoints = Vec::new();
-        // The tasks an ungated earlier checkpoint already waited to complete:
-        // a later host read of their objects needs no wait of its own.
-        let mut waited: Vec<bool> = vec![false; tasks.len()];
         let is_checkpoint = |m: MorphismId| {
             let op = self.morphisms[m].op;
             matches!(op, Operation::Print { .. })
@@ -613,9 +498,19 @@ impl CategoryIr {
             // therefore measures the work written between the two reads, which
             // is what a bracket means in any normal language, and what lets one
             // opened after the data generation exclude it (the S28 finding).
-            if matches!(morph.op, Operation::TimeMs) {
-                for (task, &last) in task_max_loc.iter().enumerate() {
-                    if last >= morph.loc.start {
+            // path-dag: and placed before it by the walk. Before clock-order
+            // an inlined callee's morphisms kept the callee's positions (above
+            // `main`), so its work on a value the host makes after the read —
+            // a pinned map of the loop's exit — was "written before" it; the
+            // host would wait, inside the loop, for a task it runs only after
+            // the loop. Positions are `text_pos` now; the walk's order stays
+            // the guard. clock-order: a call of a helper that reads the clock
+            // (`reads_clock`) fences the same way — the helper's reads run
+            // inside it.
+            if self.reads_clock(m) {
+                let read_at = self.text_pos(m);
+                for (task, (last, last_at)) in task_last.iter().enumerate() {
+                    if *last >= read_at || *last_at >= point {
                         continue;
                     }
                     match wait.iter_mut().find(|entry| entry.task == task) {
@@ -630,156 +525,268 @@ impl CategoryIr {
             wait.sort_unstable_by_key(|entry| entry.task);
             wait
         };
-        // Where the host spine runs each pinned task (`mapal_par_run_pinned`):
-        // its first member's topo position.
+        // Where each task starts — its first working member's run position
+        // (`run_pos`: a gated arm's work at its `Phi`; a literal write does
+        // no work, `working_span`) — and where the host spine runs a pinned
+        // one (`mapal_par_run_pinned`, `PathPlan::run_at`).
+        let first: Vec<u32> = tasks
+            .iter()
+            .map(|task| self.working_span(members(&task.kind), &run_pos).0)
+            .collect();
         let run_at: Vec<Option<u32>> = tasks
             .iter()
-            .map(|task| {
-                let first = match &task.kind {
-                    TaskKind::Split { site, .. } => *site,
-                    TaskKind::Seq { morphisms } => morphisms[0],
-                };
-                task.pinned.then(|| topo_pos[first])
-            })
+            .zip(&first)
+            .map(|(task, &at)| task.pinned.then_some(at))
             .collect();
-        // The latest pinned run a wait needs behind it: a wait on a task that
-        // is — or depends on — a pinned task the host runs later never returns
-        // (the host is the one waiting).
-        let pinned_floor = |wait: &[WaitEntry]| -> u32 {
-            let mut seen = vec![false; tasks.len()];
-            let mut stack: Vec<TaskId> = wait.iter().map(|entry| entry.task).collect();
-            let mut floor = 0;
-            while let Some(t) = stack.pop() {
-                if std::mem::replace(&mut seen[t], true) {
-                    continue;
-                }
-                if let Some(at) = run_at[t] {
-                    floor = floor.max(at);
-                }
-                stack.extend(tasks[t].deps.iter().copied());
-            }
-            floor
-        };
-        // Where each checkpoint's wait goes (`Checkpoint::at`) and the
-        // host-built edges it already precedes. Its value is assembled through
-        // `Pair` / `Proj` edges; the wait goes before the earliest of them that
-        // reads a task's object — not a token alone (it reads no bytes), and
-        // none before a pinned run the wait needs (`pinned_floor`). Covered:
-        // the walked edges at or after the wait, except — for a checkpoint
-        // inside a loop, whose wait is hoisted to the loop's entry — the edges
-        // outside that loop, which run before the entry. An edge left
-        // uncovered takes its own host-read wait below.
         let mut member_loop: SecondaryMap<MorphismId, usize> = SecondaryMap::new();
         for (id, members) in loop_members.iter().enumerate() {
             for &m in members {
                 member_loop.entry(m).expect("live key").or_insert(id);
             }
         }
-        let mut covered: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        let mut planned: SecondaryMap<MorphismId, (u32, Vec<WaitEntry>)> = SecondaryMap::new();
-        for &m in &topo {
-            if !is_checkpoint(m) {
-                continue;
-            }
-            let point = topo_pos[m];
-            let wait = checkpoint_wait(m, point);
-            let floor = pinned_floor(&wait);
-            let home = member_loop.get(m).copied();
-            let mut at = point;
-            let mut walked: Vec<MorphismId> = Vec::new();
-            let mut seen: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
-            let mut stack = vec![self.morphisms[m].source];
-            while let Some(o) = stack.pop() {
-                if seen.insert(o, ()).is_some() || producer.contains_key(o) {
-                    continue;
-                }
-                for &incoming in self.in_edges(o) {
-                    let edge = &self.morphisms[incoming];
-                    if !matches!(edge.op, Operation::Pair { .. } | Operation::Proj { .. }) {
-                        continue;
-                    }
-                    if producer.contains_key(edge.source)
-                        && self.objects[edge.target].ty != Ty::IoToken
-                        && topo_pos[incoming] >= floor
-                    {
-                        at = at.min(topo_pos[incoming]);
-                    }
-                    walked.push(incoming);
-                    stack.push(edge.source);
-                }
-            }
-            for edge in walked {
-                if topo_pos[edge] >= at
-                    && (home.is_none() || member_loop.get(edge).copied() == home)
-                {
-                    covered.insert(edge, ());
-                }
-            }
-            planned.insert(m, (at, wait));
-        }
-        for (i, &m) in topo.iter().enumerate() {
-            let morph = &self.morphisms[m];
-            // plan-s33b: a clock read that became a task carries its fence in
-            // its own dependency edges, and the emitter's pinned sequence still
-            // emits the `mapal_par_check` at this topo position — a second
-            // wait list here would be the same ordering stated twice (§3).
-            // A clock left on the spine (inside an effectful loop) keeps its
-            // checkpoint, which is the only fence it has.
-            // ADR-0045 D8: a read left on the spine (in an effectful loop)
-            // can fail there, so it observes like a print: every earlier
-            // trap is decided and delivered before it runs.
-            let Some((at, wait)) = planned.remove(m) else {
-                // structure (host reads): any other host-spine morphism that
-                // reads a task's object — a `Pair` building a printing loop's
-                // entry state from a struct a task filled, a `Proj` of it, the
-                // scalar host cone — waits for that task first. A checkpoint's
-                // wait list covers what it reaches through host-built edges; this
-                // covers the rest, once per task. A token alone (a read's
-                // `Proj` of it) reads no bytes: the read stays asynchronous,
-                // its next checkpoint waits for it.
-                if is_host(m)
-                    && !covered.contains_key(m)
-                    && self.objects[morph.target].ty != Ty::IoToken
-                    && let Some(t) = producer.get(morph.source).copied()
-                    && !waited[t]
-                {
-                    if !gated.contains_key(m) {
-                        waited[t] = true;
-                    }
-                    let point = i.min(u32::MAX as usize) as u32;
-                    checkpoints.push(Checkpoint {
-                        topo: point,
-                        at: point,
-                        wait: vec![WaitEntry {
-                            task: t,
-                            threshold: None,
-                        }],
-                    });
-                }
+        // Where the host is when it waits at a topo position: inside a host
+        // loop, at the loop's entry — the emitter hoists a checkpoint among its
+        // members there (every loop holding it: the outermost's entry).
+        let mut loop_start: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
+        for members in &loop_members {
+            let Some(start) = members.iter().map(|&m| topo_pos[m]).min() else {
                 continue;
             };
-            if !gated.contains_key(m) {
-                for entry in wait.iter().filter(|e| e.threshold.is_none()) {
-                    waited[entry.task] = true;
+            for &m in members {
+                let at = loop_start.entry(m).expect("live key").or_insert(start);
+                *at = (*at).min(start);
+            }
+        }
+        let host_at = |point: u32| -> u32 {
+            loop_start
+                .get(topo[point as usize])
+                .copied()
+                .unwrap_or(point)
+        };
+        // The checkpoints, given each task's release (`Task::release`): a
+        // wait goes after the release of a held task it needs
+        // (`pinned_floor`). Run twice: without holds, for where the host
+        // waits for each task (the fences below), then with them.
+        let plan_checkpoints = |release: &[Option<u32>]| -> Vec<Checkpoint> {
+            let mut checkpoints = Vec::new();
+            // The tasks an ungated earlier checkpoint already waited to complete:
+            // a later host read of their objects needs no wait of its own.
+            let mut waited: Vec<bool> = vec![false; tasks.len()];
+
+            // The latest pinned run a wait needs behind it: a wait on a task that
+            // is — or depends on — a pinned task the host runs later never returns
+            // (the host is the one waiting).
+            let pinned_floor = |wait: &[WaitEntry]| -> u32 {
+                let mut seen = vec![false; tasks.len()];
+                let mut stack: Vec<TaskId> = wait.iter().map(|entry| entry.task).collect();
+                let mut floor = 0;
+                while let Some(t) = stack.pop() {
+                    if std::mem::replace(&mut seen[t], true) {
+                        continue;
+                    }
+                    if let Some(at) = run_at[t] {
+                        floor = floor.max(at);
+                    }
+                    // A held task starts once the host is past its loop.
+                    if let Some(at) = release[t] {
+                        floor = floor.max(at + 1);
+                    }
+                    stack.extend(tasks[t].deps.iter().copied());
                 }
+                floor
+            };
+            // Where each checkpoint's wait goes (`Checkpoint::at`) and the
+            // host-built edges it already precedes. Its value is assembled through
+            // `Pair` / `Proj` edges; the wait goes before the earliest of them that
+            // reads a task's object — not a token alone (it reads no bytes), and
+            // none before a pinned run the wait needs (`pinned_floor`). Covered:
+            // the walked edges at or after the wait, except — for a checkpoint
+            // inside a loop, whose wait is hoisted to the loop's entry — the edges
+            // outside that loop, which run before the entry. An edge left
+            // uncovered takes its own host-read wait below.
+            let mut covered: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+            let mut planned: SecondaryMap<MorphismId, (u32, Vec<WaitEntry>)> = SecondaryMap::new();
+            for &m in &topo {
+                if !is_checkpoint(m) {
+                    continue;
+                }
+                let point = topo_pos[m];
+                // ADR-0053 P2: a gated checkpoint waits as if it stood at the
+                // outermost gated `Phi` that fires it (`run_pos`): the oracle
+                // runs every task's trap written before that `Phi` first.
+                let wait = checkpoint_wait(m, run_pos[m]);
+                let floor = pinned_floor(&wait);
+                let home = member_loop.get(m).copied();
+                let mut at = point;
+                let mut walked: Vec<MorphismId> = Vec::new();
+                let mut seen: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+                let mut stack = vec![self.morphisms[m].source];
+                while let Some(o) = stack.pop() {
+                    if seen.insert(o, ()).is_some() || producer.contains_key(o) {
+                        continue;
+                    }
+                    for &incoming in self.in_edges(o) {
+                        let edge = &self.morphisms[incoming];
+                        if !matches!(edge.op, Operation::Pair { .. } | Operation::Proj { .. }) {
+                            continue;
+                        }
+                        if producer.contains_key(edge.source)
+                            && self.objects[edge.target].ty != Ty::IoToken
+                            && topo_pos[incoming] >= floor
+                        {
+                            at = at.min(topo_pos[incoming]);
+                        }
+                        walked.push(incoming);
+                        stack.push(edge.source);
+                    }
+                }
+                for edge in walked {
+                    if topo_pos[edge] >= at
+                        && (home.is_none() || member_loop.get(edge).copied() == home)
+                    {
+                        covered.insert(edge, ());
+                    }
+                }
+                planned.insert(m, (at, wait));
+            }
+            for (i, &m) in topo.iter().enumerate() {
+                let morph = &self.morphisms[m];
+                // plan-s33b: a clock read that became a task carries its fence in
+                // its own dependency edges, and the emitter's pinned sequence still
+                // emits the `mapal_par_check` at this topo position — a second
+                // wait list here would be the same ordering stated twice (§3).
+                // A clock left on the spine (inside an effectful loop) keeps its
+                // checkpoint, which is the only fence it has.
+                // ADR-0045 D8: a read left on the spine (in an effectful loop)
+                // can fail there, so it observes like a print: every earlier
+                // trap is decided and delivered before it runs.
+                let Some((at, wait)) = planned.remove(m) else {
+                    // structure (host reads): any other host-spine morphism that
+                    // reads a task's object — a `Pair` building a printing loop's
+                    // entry state from a struct a task filled, a `Proj` of it, the
+                    // scalar host cone — waits for that task first. A checkpoint's
+                    // wait list covers what it reaches through host-built edges; this
+                    // covers the rest, once per task. A token alone (a read's
+                    // `Proj` of it) reads no bytes: the read stays asynchronous,
+                    // its next checkpoint waits for it.
+                    if is_host(m)
+                        && !covered.contains_key(m)
+                        && self.objects[morph.target].ty != Ty::IoToken
+                        && let Some(t) = producer.get(morph.source).copied()
+                        && !waited[t]
+                    {
+                        if !gated.contains_key(m) {
+                            waited[t] = true;
+                        }
+                        let point = i.min(u32::MAX as usize) as u32;
+                        checkpoints.push(Checkpoint {
+                            topo: point,
+                            at: point,
+                            wait: vec![WaitEntry {
+                                task: t,
+                                threshold: None,
+                            }],
+                        });
+                    }
+                    continue;
+                };
+                if !gated.contains_key(m) {
+                    for entry in wait.iter().filter(|e| e.threshold.is_none()) {
+                        waited[entry.task] = true;
+                    }
+                }
+                checkpoints.push(Checkpoint {
+                    topo: i.min(u32::MAX as usize) as u32,
+                    at,
+                    wait,
+                });
             }
             checkpoints.push(Checkpoint {
-                topo: i.min(u32::MAX as usize) as u32,
-                at,
-                wait,
+                topo: u32::MAX,
+                at: u32::MAX,
+                wait: (0..tasks.len())
+                    .map(|task| WaitEntry {
+                        task,
+                        threshold: None,
+                    })
+                    .collect(),
             });
-        }
-        checkpoints.push(Checkpoint {
-            topo: u32::MAX,
-            at: u32::MAX,
-            wait: (0..tasks.len())
-                .map(|task| WaitEntry {
-                    task,
-                    threshold: None,
-                })
-                .collect(),
-        });
 
-        PathPlan { tasks, checkpoints }
+            checkpoints
+        };
+        // clock-order: a task written after a host loop that reads the clock
+        // (its work past the loop's `LoopEnter`) or a host call that reads it
+        // may not start before the host has run it — dispatched at launch, it
+        // ran during the loop's trips (the call's), timed by their reads
+        // instead of the next one. `reach[t]`: the first place the host waits
+        // for `t` or for a task waiting for it — a checkpoint's wait (one
+        // inside a loop at the loop's entry) or a pinned run, in the plan
+        // without holds (a hold only moves a wait later: `pinned_floor`).
+        // `fence[t]`: the last fence before it — a hold to a fence at or
+        // after it would make the host wait for itself. A task the host waits
+        // for nowhere before the fence is held whatever it holds of earlier
+        // text: a gated arm's work, written before the fence or not, runs at
+        // its `Phi` (its traps are observed there, `fired_at`), and every
+        // other task written before the fence is waited for by the fence's
+        // first read (the source-order wait of a clock read). `passed[t]`: the
+        // last host position `t` cannot start before (a pinned task: the one
+        // before its run; a held task: its release; else its deps'). A task
+        // whose deps pass its fence already waits for it; any other is held
+        // and released there.
+        let mut reach = vec![u32::MAX; tasks.len()];
+        // A checkpoint is emitted with the morphism at its place (`at`): a
+        // gated arm's host read at the `Phi` that fires it.
+        let wait_at = |p: u32| host_at(run_pos[topo[p as usize]]);
+        for cp in plan_checkpoints(&vec![None; tasks.len()])
+            .iter()
+            .filter(|cp| cp.topo != u32::MAX)
+        {
+            let at = wait_at(cp.topo).min(wait_at(cp.at));
+            for entry in &cp.wait {
+                reach[entry.task] = reach[entry.task].min(at);
+            }
+        }
+        for (t, run) in run_at.iter().enumerate() {
+            if let Some(at) = *run {
+                reach[t] = reach[t].min(host_at(at));
+            }
+        }
+        for &t in task_topo.iter().rev() {
+            for &d in &dependents[t] {
+                reach[t] = reach[t].min(reach[d]);
+            }
+        }
+        let mut fence: Vec<Option<u32>> = vec![None; tasks.len()];
+        let mut release: Vec<Option<u32>> = vec![None; tasks.len()];
+        let mut passed: Vec<Option<u32>> = vec![None; tasks.len()];
+        for &t in &task_topo {
+            let deps_pass = tasks[t].deps.iter().filter_map(|&d| passed[d]).max();
+            fence[t] = fences.iter().copied().filter(|&at| at < reach[t]).max();
+            if tasks[t].pinned {
+                passed[t] = Some(first[t].saturating_sub(1)).max(deps_pass);
+                continue;
+            }
+            if let Some(at) = fence[t]
+                && deps_pass.is_none_or(|p| p < at)
+            {
+                release[t] = Some(at);
+                passed[t] = Some(at);
+            } else {
+                passed[t] = deps_pass;
+            }
+        }
+        let checkpoints = plan_checkpoints(&release);
+        for (t, task) in tasks.iter_mut().enumerate() {
+            task.fence = fence[t];
+            task.release = release[t];
+        }
+
+        PathPlan {
+            tasks,
+            checkpoints,
+            repair,
+            fired_at,
+            run_at: first,
+        }
     }
 }

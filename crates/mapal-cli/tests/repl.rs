@@ -218,3 +218,17 @@ fn exit_and_quit_leave() {
         assert_eq!(err, "", "{word}: {err}");
     }
 }
+
+#[test]
+fn a_labeled_block_at_the_prompt_is_source_not_a_command() {
+    // `:name {` opens a labeled block (ADR-0012), as `loop {` opens a loop;
+    // `:help` stays a command.
+    let script = "mut k: i32 <- 0;\n:blk {\n    (k < 3) -> {\n        -true-> {\n            \
+                  k + 1 -> k;\n            -> :blk;\n        }\n        -false-> k -> done;\n    \
+                  }\n}\ndone -> println;\n:acc: bf16 | f32 {\n    2 -> println;\n}\n";
+    let (out, err) = session(script);
+    assert_eq!(err, "");
+    assert!(out.ends_with("3\n2\n"), "{out}");
+    let (_, err) = session(":nosuch\n");
+    assert!(err.contains("unknown command `:nosuch`"), "{err}");
+}

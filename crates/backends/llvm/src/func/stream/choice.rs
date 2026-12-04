@@ -189,6 +189,35 @@ impl<'a> FnEmit<'a> {
         // (the measurement arm of the instruction; `stream-mma` off: FFMA).
         let mut forced_mma: Option<Stream> = None;
         let mut why = "budget";
+        // `lane-stream`: the producers' `k` (a key's lanes split it) and
+        // the splits — a few-row group's grid fills the SMs only through
+        // its windows' split.
+        let pk: Vec<u64> = members
+            .iter()
+            .zip(&sg.roles)
+            .filter_map(|(mb, r)| match (r, &mb.kind) {
+                (StreamRole::Produce, UKind::Tile { site }) => Some(site.k),
+                _ => None,
+            })
+            .collect();
+        // mojo-gaps `split-skip`: a slice skips its masked windows on its
+        // own vote — each slice's states against the row's only through a
+        // rescale (a cell reads a fold's value only as a rescale's shift,
+        // every fold and consumer law a rescale or a factor applied after
+        // the combine): a masked term absorbed by a slice's running extreme
+        // is absorbed by the row's, which only moves past it.
+        let skip_split = rungs.split_skip
+            && sg.roles.iter().all(|r| match r {
+                StreamRole::Cell { subst } => subst.iter().all(|x| x.2 == DepLaw::Rescale),
+                StreamRole::Fold { laws } | StreamRole::Consume { laws } => laws
+                    .iter()
+                    .all(|l| matches!(l.law, DepLaw::Rescale | DepLaw::Factor { .. })),
+                _ => true,
+            });
+        let splits: &[u64] = match rungs.lane_stream {
+            true => &[1, 2, 4, 8, 16, 32, 64],
+            false => &[1, 2, 4, 8, 16],
+        };
         for threads in [256u64, 128, 64, 32] {
             for b in [128u64, 64, 32, 16, 8, 4, 2, 1] {
                 // A block's rows inside one panel batch (`unit_plan`'s).
@@ -214,9 +243,31 @@ impl<'a> FnEmit<'a> {
                         if !threads.is_multiple_of(groups) {
                             continue;
                         }
+                        // The thread layouts: `(g, lanes)` — the row groups
+                        // filling the block, and (`lane-stream`) a lane a key
+                        // in copies of them, the producer along its `k`.
+                        let mut forms: Vec<(u64, u64)> = Vec::new();
                         let g = threads / groups;
-                        if !g.is_power_of_two() || g > gpu.warp || g > kb || g < 4 {
-                            continue;
+                        if g.is_power_of_two() && g <= gpu.warp && g <= kb && g >= 4 {
+                            forms.push((g, 0));
+                        }
+                        // `lane-stream`: a block of the whole panel batch —
+                        // fewer of its rows a block re-read each window once
+                        // a query row: the one-query b1 rows, KV heads of 4
+                        // query heads, ran the lane copies at `b = 1` 30.5 µs
+                        // a step against the row groups' `b = 4` 20.7 — whose
+                        // row groups (a lane a key) are at most a warp: a block
+                        // whose row groups already fill more keeps them (the
+                        // copies repeat the cells for threads it has: at `b =
+                        // 4` the copies ran 0.980–0.995 of the row groups on
+                        // the 12 b1 rows; `lane-stream.md`).
+                        if let Some(l) =
+                            lane_form(rungs.lane_stream, &pk, gpu.warp, threads, b, kb, rt)
+                            && !narrow
+                            && b == grp.panel
+                            && b * kb <= gpu.warp
+                        {
+                            forms.push((kb, l));
                         }
                         if let Some((fb, fk, fr, _, ft)) = forced
                             && (fb != b
@@ -226,78 +277,109 @@ impl<'a> FnEmit<'a> {
                         {
                             continue;
                         }
-                        for sp in [1u64, 2, 4, 8, 16] {
-                            // R3: a split of the windows where no mask skips them
-                            // (`split-kv` off: one block a row block).
-                            let nbs = axis.div_ceil(kb);
-                            if sp > 1
-                                && (sg.guard.as_ref().is_some_and(|g| g.skip)
-                                    || !rungs.split_kv
-                                    || !nbs.is_multiple_of(sp))
-                            {
-                                continue;
-                            }
-                            if let Some((_, _, _, fs, _)) = forced
-                                && fs > 0
-                                && fs != sp
-                            {
-                                continue;
-                            }
-                            // `stream-mma`: the instruction's layout — two
-                            // rows and a quad's columns a thread, a warp's
-                            // 16 rows, whole 16-key `k`-steps a window.
-                            let frag = rt == 2
-                                && g == 4
-                                && b.is_multiple_of(MMA_M)
-                                && kb.is_multiple_of(MMA_K);
-                            let both = [mma, None];
-                            let fmts: &[Option<crate::profile::MmaFmt>] = match (mma, frag) {
-                                (Some(_), true) if narrow => &both[..1],
-                                (Some(_), true) => &both[..],
-                                _ if narrow => &[][..],
-                                _ => &[None][..],
-                            };
-                            for &fmt in fmts {
-                                let st = Stream {
-                                    group: sg.clone(),
-                                    b,
-                                    kb,
-                                    rt,
-                                    g,
-                                    threads,
-                                    cp,
-                                    ns: (0, 0),
-                                    s: sp,
-                                    rows_of: grp.members.iter().map(|m| m.row_of.clone()).collect(),
-                                    order: grp.order.clone(),
-                                    mma: fmt,
-                                };
-                                let lay = st.layout(members);
-                                if lay.total > gpu.smem_per_block
-                                    || st.regs(members) > gpu.regs_per_thread.min(232)
+                        for (g, lanes) in forms {
+                            for &sp in splits {
+                                // R3: a split of the windows where no mask skips them
+                                // (`split-kv` off: one block a row block);
+                                // `split-skip`: or where one does, and each
+                                // slice's own vote is the whole row's.
+                                let nbs = axis.div_ceil(kb);
+                                let masked = sg.guard.as_ref().is_some_and(|g| g.skip);
+                                if sp > 1
+                                    && ((masked && !skip_split)
+                                        || !rungs.split_kv
+                                        || !nbs.is_multiple_of(sp))
                                 {
                                     continue;
                                 }
-                                let ns = match forced {
-                                    Some(_) => 0.0,
-                                    None => {
-                                        match self
-                                            .stream_ns(&priced, &st, members, rows, gmem, lay.total)
-                                        {
-                                            Some(x) => x,
-                                            None => {
-                                                why = "unpriced";
-                                                continue;
+                                if let Some((_, _, _, fs, _)) = forced
+                                    && fs > 0
+                                    && fs != sp
+                                {
+                                    continue;
+                                }
+                                // `stream-mma`: the instruction's layout — two
+                                // rows and a quad's columns a thread, a warp's
+                                // 16 rows, whole 16-key `k`-steps a window.
+                                let frag = rt == 2
+                                    && g == 4
+                                    && lanes == 0
+                                    && b.is_multiple_of(MMA_M)
+                                    && kb.is_multiple_of(MMA_K);
+                                let both = [mma, None];
+                                let fmts: &[Option<crate::profile::MmaFmt>] = match (mma, frag) {
+                                    (Some(_), true) if narrow => &both[..1],
+                                    (Some(_), true) => &both[..],
+                                    _ if narrow => &[][..],
+                                    _ => &[None][..],
+                                };
+                                for &fmt in fmts {
+                                    let st = Stream {
+                                        group: sg.clone(),
+                                        b,
+                                        kb,
+                                        rt,
+                                        g,
+                                        threads,
+                                        cp,
+                                        ns: (0, 0),
+                                        tail: 0,
+                                        s: sp,
+                                        rows_of: grp
+                                            .members
+                                            .iter()
+                                            .map(|m| m.row_of.clone())
+                                            .collect(),
+                                        order: grp.order.clone(),
+                                        mma: fmt,
+                                        unroll: (0, 0),
+                                        lanes,
+                                    };
+                                    let mut st = st;
+                                    let lay = st.layout(members);
+                                    if lay.total > gpu.smem_per_block {
+                                        continue;
+                                    }
+                                    // mojo-gaps `stream-regs`: the loops' unroll
+                                    // planned against the cap the residency
+                                    // leaves a thread (off: the old count
+                                    // against a thread's registers).
+                                    let fits = match rungs.stream_regs {
+                                        true => st.plan_regs(gpu, members, lay.total),
+                                        false => st.regs(members) <= gpu.regs_per_thread.min(232),
+                                    };
+                                    if !fits {
+                                        continue;
+                                    }
+                                    let ns = match forced {
+                                        Some(_) => 0.0,
+                                        None => {
+                                            match self.stream_ns(
+                                                &priced, &st, members, rows, gmem, lay.total,
+                                            ) {
+                                                Some((x, tail)) => {
+                                                    st.tail = tail.round() as u64;
+                                                    x
+                                                }
+                                                None => {
+                                                    why = "unpriced";
+                                                    continue;
+                                                }
                                             }
                                         }
+                                    };
+                                    why = "cost";
+
+                                    if forced.is_some() && fmt.is_some() && forced_mma.is_none() {
+                                        forced_mma = Some(st.clone());
                                     }
-                                };
-                                why = "cost";
-                                if forced.is_some() && fmt.is_some() && forced_mma.is_none() {
-                                    forced_mma = Some(st.clone());
-                                }
-                                if best.as_ref().is_none_or(|x| ns < x.1) {
-                                    best = Some((st, ns));
+                                    // `lane-stream`: the copies repeat the cells'
+                                    // work — at an equal price the row groups.
+                                    if best.as_ref().is_none_or(|x| {
+                                        ns < x.1 || (ns == x.1 && x.0.lanes > 0 && st.lanes == 0)
+                                    }) {
+                                        best = Some((st, ns));
+                                    }
                                 }
                             }
                         }
@@ -328,7 +410,8 @@ impl<'a> FnEmit<'a> {
     /// row block) and the unique operand and output bytes at the rate of
     /// where they live (`residence_plan`); and each window's barriers, a
     /// block's dependent chain the other resident blocks hide only in part:
-    /// `nb · waves · 4 · bar_ns`.
+    /// `nb · waves · 4 · bar_ns`. With it, the busiest SMs' tail `sm-share`
+    /// added past those terms (0: none).
     pub(super) fn stream_ns(
         &self,
         priced: &crate::profile::TargetProfile,
@@ -337,11 +420,13 @@ impl<'a> FnEmit<'a> {
         rows: u64,
         gmem: &[ObjectId],
         smem: u64,
-    ) -> Option<f64> {
+    ) -> Option<(f64, f64)> {
         let (gpu, d) = priced.plan_rates()?;
         if d.flops_per_ns == 0 {
             return None;
         }
+        let hr = gpu::host_rungs(self.profile, self.contract, self.gpu_arms);
+        let rungs_lane = hr.lane_stream;
         let w = st.group.axis;
         // R3: each block walks its slice's windows.
         let nb = st.nb() / st.s;
@@ -454,6 +539,16 @@ impl<'a> FnEmit<'a> {
                     lsu += loads;
                     packs += (loads / 2 + warps * (st.kb / MMA_K) * 4) * gpu.warp;
                 }
+                // `lane-stream`: a thread's `k ÷ (4·lanes)` steps, each its
+                // `b` rows' vectors (the warp's keys share a lane's: `lanes`
+                // distinct) and its key's (32 distinct).
+                (StreamRole::Produce, UKind::Tile { site }) if st.lanes > 0 => {
+                    ffma += st.b * st.kb * site.k / gpu.warp.max(1);
+                    let v = if site.k.is_multiple_of(4) { 4 } else { 1 };
+                    let per = site.k / v / st.lanes;
+                    lds += warps * per * (st.b * wf(st.lanes) + wf(gpu.warp));
+                    lsu += warps * per * (st.b + 1) * (4 / v);
+                }
                 (StreamRole::Produce, UKind::Tile { site }) => {
                     ffma += st.b * st.kb * site.k / gpu.warp.max(1);
                     lds += warps * site.k.div_ceil(4) * (st.rt + st.ct() * wf(st.g));
@@ -463,9 +558,11 @@ impl<'a> FnEmit<'a> {
                 (StreamRole::Consume { .. }, UKind::Tile { site }) => {
                     ffma += st.b * st.kb * site.c / gpu.warp.max(1);
                     let (oc, contig) = st.oc(site.c);
-                    lds += warps * (st.kb / 4) * (st.rt + 4 * oc.div_ceil(4) * wf(st.g));
+                    // `lane-stream`: each copy its share of the keys.
+                    let kc = st.kb / st.rep();
+                    lds += warps * (kc / 4) * (st.rt + 4 * oc.div_ceil(4) * wf(st.g));
                     let v = if contig { oc.div_ceil(4) } else { oc };
-                    lsu += warps * (st.kb / 4) * (st.rt + 4 * v);
+                    lsu += warps * (kc / 4) * (st.rt + 4 * v);
                 }
                 _ => {}
             }
@@ -491,15 +588,25 @@ impl<'a> FnEmit<'a> {
             }
         }
         let steps = u64::from(st.g.max(2).ilog2());
+        // `lane-stream`: the cells in every copy, and each thread's `b`
+        // partials' butterflies over its key's lanes.
+        let lane_bfly = match st.lanes {
+            0 => 0,
+            l => st.threads * st.b * 4 * u64::from(l.ilog2()),
+        };
         let thr = ffma * gpu.warp
             + packs
-            + st.b * st.kb * cells_w * STREAM_CELL_INSTR
+            + st.b * st.kb * cells_w * STREAM_CELL_INSTR * st.rep()
+            + lane_bfly
             + st.threads
                 * (st.rt * (4 * steps + STREAM_ROW_INSTR * rescales.min(1)) + STREAM_ROW_INSTR);
         let issue = thr as f64 / gpu.fp32_lanes.max(1) as f64;
         // A window's four barriers stall its block; the other resident
         // blocks' issue hides them in part.
-        let bar_cycles = 4.0 * gpu.bar_ns() as f64 * gpu.clock_khz as f64 / 1e6 / per_sm as f64;
+        // `lane-stream`: and the scores' window's (where no window prefetch
+        // already meets after the producer).
+        let bars = 4.0 + f64::from(st.lanes > 0 && !(st.cp && st.nb() > 1));
+        let bar_cycles = bars * gpu.bar_ns() as f64 * gpu.clock_khz as f64 / 1e6 / per_sm as f64;
         // `stream-mma`: the products' issue on the SM's matrix pipe at the
         // part's rate for the instruction (`calib.cu matrix`).
         let mma_cycles = match &mma_op {
@@ -540,6 +647,40 @@ impl<'a> FnEmit<'a> {
         let pipe_ns = cycles * windows * starve * 1e6 / gpu.clock_khz.max(1) as f64;
         let fma_ns = fma_ns.max(pipe_ns);
         let l2_ns = (blocks * win_bytes) as f64 / d.l2_bytes_per_ns.max(1) as f64;
+        // mojo-gaps `lane-stream`: and each SM's blocks' windows through its
+        // own path — at the rate one SM streams alone (`sm_bytes_per_ns`,
+        // `calib.cu bw sms=1`), at most the bytes its resident blocks keep in
+        // flight (one window each, the next landing while this one
+        // computes) over a loaded latency and the window's own bytes at the
+        // SM's rate (Little's law, `lat_ns`): a grid of few blocks leaves the
+        // other SMs' share of the L2 idle (the one-query decode rows, 32
+        // blocks each walking its head's 2 MB: the kernel 51.5 µs against
+        // 19.7 priced at the L2 rate, 40 B/ns an SM at a 32 KB window; the
+        // decode row's 16 blocks of 128 KB: 5.47 µs, priced 5.5 by this;
+        // `lane-stream.md`).
+        let win1: u64 = members
+            .iter()
+            .enumerate()
+            .map(|(k, mb)| match (&st.group.roles[k], &mb.kind) {
+                (StreamRole::Produce, UKind::Tile { site }) => {
+                    st.kb * site.k * self::win_bytes(site)
+                }
+                (StreamRole::Consume { .. }, UKind::Tile { site }) => {
+                    st.kb * site.c * self::win_bytes(site)
+                }
+                _ => 0,
+            })
+            .sum();
+        let sm_ns = match (rungs_lane, d.sm_bytes_per_ns) {
+            (true, r) if r > 0 => {
+                // A window in flight a resident block: its loaded latency
+                // and its bytes at the SM's rate before the next is issued.
+                let one = d.lat_ns as f64 + win1 as f64 / r as f64;
+                let fly = (busiest.min(per_sm).max(1) * win1) as f64 / one;
+                (busiest * win_bytes) as f64 / (r as f64).min(fly).max(1.0)
+            }
+            _ => 0.0,
+        };
         let res = self.ir.residence_plan(self.f);
         let rate = |o: ObjectId| match res.at(o, gpu.l2_bytes) {
             mapal_ir::Residence::Dram => d.dram_bytes_per_ns.max(1) as f64,
@@ -552,6 +693,15 @@ impl<'a> FnEmit<'a> {
                 .filter(|mb| mb.store)
                 .map(|mb| bytes(mb.out) / rate(mb.out))
                 .sum::<f64>();
+        // The DRAM-resident share of those bytes (`sm-share`'s level).
+        let in_dram = |o: ObjectId| matches!(res.at(o, gpu.l2_bytes), mapal_ir::Residence::Dram);
+        let dram_ns: f64 = gmem
+            .iter()
+            .copied()
+            .chain(members.iter().filter(|mb| mb.store).map(|mb| mb.out))
+            .filter(|&o| in_dram(o))
+            .map(|o| bytes(o) / rate(o))
+            .sum();
         // The barriers are each window's (in its cycles above).
         let chain = 0.0;
         // R3: the row block's last block reads the slices' partials back
@@ -580,7 +730,24 @@ impl<'a> FnEmit<'a> {
         // has nothing to overlap) and, split, the ticket's fence and atomic:
         // one loaded latency each (`lat_ns`).
         let fixed = (waves * (1 + u64::from(st.s > 1))) as f64 * d.lat_ns as f64;
-        Some(launch + fma_ns.max(l2_ns).max(mem_ns) + chain + combine + fixed)
+        // endcheck-regressions `sm-share`: a DRAM-bound grid whose blocks do
+        // not divide over the SMs ends on its busiest SMs' tail — each SM one
+        // share of the saturated DRAM, the busiest's last block's worth at
+        // its own pace (`rules::sm_share_ns`; the decode stream's 256 blocks:
+        // 644 µs against 605, 647.6 measured). Only where the DRAM-resident
+        // bytes bind (the level the phase timing saw saturated): an L2-bound
+        // uneven grid is unmeasured and priced as before.
+        let own = fma_ns.max(sm_ns);
+        let dram_binds = dram_ns >= l2_ns && dram_ns > own;
+        let tail = match hr.sm_share && dram_binds && crate::rules::sm_share_tail(gpu, blocks) {
+            true => crate::rules::sm_share_ns(gpu.sms, blocks, l2_ns.max(mem_ns), own),
+            false => 0.0,
+        };
+        let body = fma_ns.max(l2_ns).max(mem_ns).max(sm_ns);
+        Some((
+            launch + body.max(tail) + chain + combine + fixed,
+            (tail - body).max(0.0),
+        ))
     }
 
     /// The split realization's time: each tile site's best candidate plan,
@@ -686,6 +853,38 @@ impl<'a> FnEmit<'a> {
         }
         Some(split)
     }
+}
+
+/// **`lane-stream`: the producer lanes a key of the few-row layout** at
+/// `threads` a block of `b` rows and windows of `kb` keys (`rt = 1`, `g =
+/// kb`: a lane a key in `rep = threads ÷ (b·kb) ≥ 2` copies of the row
+/// groups) — `lanes = threads ÷ kb`, a power of two from 8 (a quarter-warp's
+/// 16-byte loads one window row: no bank conflict) to the warp, dividing
+/// each producer's `k` in 16-byte steps; each copy's consumer at least one
+/// 4-key step of the window. `None`: no such layout (or the rung is off).
+pub(crate) fn lane_form(
+    on: bool,
+    pk: &[u64],
+    warp: u64,
+    threads: u64,
+    b: u64,
+    kb: u64,
+    rt: u64,
+) -> Option<u64> {
+    if !on || rt != 1 || kb > warp || kb < 16 || !threads.is_multiple_of(b * kb) {
+        return None;
+    }
+    let (rep, lanes) = (threads / (b * kb), threads / kb);
+    let steps = |k: u64| k / if k.is_multiple_of(4) { 4 } else { 1 };
+    let ok = rep >= 2
+        && rep.is_power_of_two()
+        && lanes.is_power_of_two()
+        && (8..=warp).contains(&lanes)
+        && (kb / rep).is_multiple_of(4)
+        && kb / rep >= 4
+        && !pk.is_empty()
+        && pk.iter().all(|&k| steps(k).is_multiple_of(lanes));
+    ok.then_some(lanes)
 }
 
 /// attention-chains: the share of the shorter of a stream window's two

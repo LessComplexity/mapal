@@ -190,7 +190,18 @@ pub(super) fn reconstruct_unrolled_loop(
     for (o, _) in scc.iter() {
         every.insert(o, ());
     }
+    for o in unrolled_held(ir, merge) {
+        every.insert(o, ());
+    }
     let decide = targets(&lp.decide_order);
+    // ADR-0053 step 2b: each trip is a copy of the body of its own (its
+    // guards' sites renamed afresh), in the loop's arms.
+    let loop_arms = ir
+        .in_edges(merge)
+        .iter()
+        .find(|&&m| ir.morphism(m).is_some_and(|x| x.op == Operation::LoopEnter))
+        .map_or(&[][..], |&m| ir.arm_at(m));
+    let outer = fb.inline_scope();
     // One pass over the body in the global topo suborder, the merge standing
     // for `state`; `only` limits it to the decide phase (the final pass).
     let pass = |fb: &mut mapal_ir::FnBuilder<'_>,
@@ -198,6 +209,8 @@ pub(super) fn reconstruct_unrolled_loop(
                 done: &mut SecondaryMap<ObjectId, bool>,
                 state: ObjectId,
                 only: Option<&SecondaryMap<ObjectId, ()>>| {
+        fb.set_inline_scope(outer.clone());
+        fb.enter_trip(loop_arms);
         for (o, _) in every.iter() {
             done.remove(o);
         }
@@ -222,6 +235,7 @@ pub(super) fn reconstruct_unrolled_loop(
         state = feed(plan, remap, back[0]);
     }
     pass(fb, remap, done, state, Some(&decide));
+    fb.set_inline_scope(outer.clone());
     let exit = slot_feeders(ir, lp.exit_route);
     let value = feed(plan, remap, exit[0]);
     for (o, _) in every.iter() {
@@ -242,6 +256,67 @@ pub(super) fn reconstruct_unrolled_loop(
         remap.insert(exit_tgt, value);
         done.insert(exit_tgt, true);
     }
+}
+
+/// ADR-0053 step 2b: the work of an unrolled loop's body sites that no
+/// cone of the loop holds — what a gated arm of a site in the body owns
+/// outside the loop (loop-invariant work only that arm reads) and the arms'
+/// unused lines: it runs on a trip only when its arm is taken there, so each
+/// trip copies it into its own arm. The function's walk never builds it
+/// outside (`replay_fn` holds it back).
+pub(super) fn unrolled_held(ir: &CategoryIr, merge: ObjectId) -> Vec<ObjectId> {
+    let f = ir.owner(merge);
+    let Some(lp) = ir.loop_plan(f, merge) else {
+        return Vec::new();
+    };
+    let mut cone: SecondaryMap<ObjectId, ()> = lp.scc_objects.iter().map(|&o| (o, ())).collect();
+    for &m in lp.decide_order.iter().chain(&lp.advance_order) {
+        cone.insert(ir.morphism(m).expect("loop body edge").target, ());
+    }
+    let sites = ir.guard_plan(f);
+    let lines = ir.arm_lines(f);
+    let phi_site: SecondaryMap<MorphismId, usize> =
+        sites.iter().enumerate().map(|(i, s)| (s.phi, i)).collect();
+    let mut stack: Vec<usize> = sites
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            ir.morphism(s.phi)
+                .is_some_and(|m| cone.contains_key(m.target))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut seen = vec![false; sites.len()];
+    let mut out: Vec<ObjectId> = Vec::new();
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        let s = &sites[i];
+        let gated = s
+            .gated()
+            .then(|| s.on_true.own.iter().chain(&s.on_false.own));
+        let dead = lines
+            .get(s.phi)
+            .into_iter()
+            .flat_map(|l| l.dead.iter().flatten());
+        for &m in gated.into_iter().flatten().chain(dead) {
+            let morph = ir.morphism(m).expect("arm work");
+            if morph.op == Operation::LoopEnter {
+                // An arm's own loop stays where the walk builds it.
+                continue;
+            }
+            if !cone.contains_key(morph.target) {
+                out.push(morph.target);
+            }
+            if let Some(&j) = phi_site.get(m) {
+                stack.push(j);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Scalar replacement of a loop state: the leaf paths of a tuple state one of
@@ -473,8 +548,16 @@ pub(super) fn reconstruct_lifted_loop(
             .expect("lift: map_captured"),
     };
 
+    // The lift retires the loop's whole driver region — the SCC and every
+    // decide / advance target (`covers_loop_body` admitted each as body or
+    // scaffolding), as [`reconstruct_loop`] rebuilds it. A state view outside
+    // the SCC goes too: the accumulator a trip overwrites without reading it
+    // (`c * 2 -> t`) is read only by the exit route.
     for &o in &lp.scc_objects {
         done.insert(o, true);
+    }
+    for &m in lp.decide_order.iter().chain(&lp.advance_order) {
+        done.insert(ir.morphism(m).expect("loop body edge").target, true);
     }
     done.insert(lp.back_route, true);
     done.insert(lp.exit_route, true);

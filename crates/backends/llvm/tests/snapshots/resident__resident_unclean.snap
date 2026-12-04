@@ -162,7 +162,7 @@ entry:
   %t22 = load i32, ptr %t21
   %t23 = getelementptr { i32, i32 }, ptr %o6, i32 0, i32 1
   %t24 = load i32, ptr %t23
-  %t25 = srem i32 %t22, %t24
+  %t25 = urem i32 %t22, %t24
   store i32 %t25, ptr %o7
   %t26 = load i32, ptr %o7
   %t27 = getelementptr { i32, i32 }, ptr %o8, i32 0, i32 0
@@ -262,7 +262,7 @@ entry:
   %t20 = load i32, ptr %t19
   %t21 = getelementptr { i32, i32 }, ptr %o6, i32 0, i32 1
   %t22 = load i32, ptr %t21
-  %t23 = srem i32 %t20, %t22
+  %t23 = urem i32 %t20, %t22
   store i32 %t23, ptr %o7
   %t24 = load i32, ptr %o7
   %t25 = getelementptr { i32, i32 }, ptr %o8, i32 0, i32 0
@@ -476,7 +476,7 @@ entry:
   %t20 = load i32, ptr %t19
   %t21 = getelementptr { i32, i32 }, ptr %o6, i32 0, i32 1
   %t22 = load i32, ptr %t21
-  %t23 = sdiv i32 %t20, %t22
+  %t23 = udiv i32 %t20, %t22
   store i32 %t23, ptr %o7
   %t24 = load i32, ptr %o7
   %t25 = getelementptr { ptr, i32, ptr, i32, float, ptr }, ptr %o10, i32 0, i32 1
@@ -487,7 +487,7 @@ entry:
   %t28 = load i32, ptr %t27
   %t29 = getelementptr { i32, i32 }, ptr %o8, i32 0, i32 1
   %t30 = load i32, ptr %t29
-  %t31 = srem i32 %t28, %t30
+  %t31 = urem i32 %t28, %t30
   store i32 %t31, ptr %o9
   %t32 = load i32, ptr %o9
   %t33 = getelementptr { ptr, i32, ptr, i32, float, ptr }, ptr %o10, i32 0, i32 3

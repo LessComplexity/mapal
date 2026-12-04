@@ -258,6 +258,9 @@ pub(super) fn compare(ctx: &EvalCtx, source: ObjectId, op: Operation) -> RValue 
         Operation::Ge => num_le(b, a),
         _ => unreachable!(),
     };
+    if crate::bound::on() {
+        return crate::bound::compared(op, component(pair, 0), component(pair, 1), r);
+    }
     RValue::Scalar(Value::Bool(r))
 }
 
@@ -288,13 +291,21 @@ pub(super) fn num_le(a: &Value, b: &Value) -> bool {
 /// `And/Or` (strict; both operands already evaluated).
 pub(super) fn logic(ctx: &EvalCtx, source: ObjectId, op: Operation) -> RValue {
     let pair = read(ctx, source);
-    let a = matches!(component(pair, 0), RValue::Scalar(Value::Bool(true)));
-    let b = matches!(component(pair, 1), RValue::Scalar(Value::Bool(true)));
+    let (x, y) = (component(pair, 0), component(pair, 1));
+    let a = matches!(scalar(x), Value::Bool(true));
+    let b = matches!(scalar(y), Value::Bool(true));
     let r = match op {
         Operation::And => a && b,
         Operation::Or => a || b,
         _ => unreachable!(),
     };
+    // A bool a past value decided (`bound::DECIDED`) decides the result
+    // unless the other operand settles it alone (`false &&`, `true ||`).
+    let decided = |v: &RValue| matches!(v, RValue::Tracked(..));
+    let settles = |v: &RValue, b: bool| !decided(v) && b == (op == Operation::Or);
+    if (decided(x) || decided(y)) && !settles(x, a) && !settles(y, b) {
+        return RValue::Tracked(Value::Bool(r), crate::bound::DECIDED);
+    }
     RValue::Scalar(Value::Bool(r))
 }
 

@@ -378,7 +378,9 @@ val_fail=0
 for o in "$PROF"/pt_*.host.o; do
     [ -f "$o" ] || continue
     b=$(basename "$o" .host.o)
-    case $b in *.*|*_c|*_x) continue ;; esac
+    # A probe's face or arm, or a magnitude oracle beside one (`<stem>_xabs`, which an older bundle.sh built as
+    # a program): never a probe of its own — no `.kmax`, its output only `tiles/<stem>_xabs.expect`.
+    case $b in *.*|*_c|*_x|*_xabs) continue ;; esac
     pa=$( (off_arms "$b"; off_arms "${b}_c"; off_arms "${b}_x"; xtra_arms "$b") | sort -u | tr "\n" " ")
     tabled=; compgen -G "$PROF/$b.sites" > /dev/null || compgen -G "$PROF/${b}_[cx].sites" > /dev/null && tabled=1
     pa=${PROBE_ARMS:-on ${tabled:+rules }$pa}
@@ -473,9 +475,11 @@ for o in "$PROF"/pt_*.host.o; do
         say "tune prog=$b face=${face:-_default} rc=$rc sites=$(( $(wc -w <<< "$sp") )) trials=$(grep -c 'op=trial ' <<< "$tr") picks=[$sp] module_ms=$(module_ms "$tr")"
         [ "$rc" -eq 0 ] || { say "VALIDATION FAILED (tune $s process exit)"; exit 1; }
         # sweep-runtime-2: each pick the trial made is confirmed in its program — the program with the pick against
-        # the same wisdom with that site's candidate 0, three alternating pairs; a pick the program is not faster
-        # with goes back to candidate 0 in the wisdom (confirm_pick.py). CONFIRM=0: the trial's pick stands.
-        if [ "${CONFIRM:-1}" = 1 ] && grep -qE ':[1-9][0-9]*:trial' <<< "$sp"; then
+        # the same wisdom with that site's candidate 0, alternating pairs until their interval decides
+        # (endcheck-regressions); a pick the program is not faster with goes back to candidate 0 in the wisdom, and a
+        # trial that kept 0 is challenged by a candidate it timed >= 1 % faster (confirm_pick.py). CONFIRM=0: the
+        # trial's pick stands.
+        if [ "${CONFIRM:-1}" = 1 ] && grep -qE ':[0-9]+:trial' <<< "$sp"; then
             MAPAL_PTX="$PROF/$s.ptx" python3 confirm_pick.py "./pt_$s" "$MAPAL_WISDOM" $sp |
                 while read -r l; do say "$l prog=$b face=${face:-_default}"; done
             sp=$(MAPAL_GPU_TRACE=1 MAPAL_PTX="$PROF/$s.ptx" "./pt_$s" 2>&1 >/dev/null | site_picks "$(cat)")

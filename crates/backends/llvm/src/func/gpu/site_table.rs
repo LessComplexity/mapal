@@ -297,6 +297,34 @@ pub(super) fn launch_key(l: &Launch) -> String {
         // regressions: `vec-spread` decides `cells` (keyed).
         .replace(", vec_spread: true", "")
         .replace(", vec_spread: false", "")
+        // window-tiles: `window-tile` decides `win` (keyed); every other
+        // launch keys as before.
+        .replace(", window_tile: true", "")
+        .replace(", window_tile: false", "")
+        .replace(", win: None", "")
+        // fill-along-k: `k-groups` decides `kg` (keyed); every other launch
+        // keys as before.
+        .replace(", k_groups: true", "")
+        .replace(", k_groups: false", "")
+        .replace(", kg: 1", "")
+        // mojo-gaps `stream-regs` decides a streamed unit's unroll and
+        // residency (no tile launch).
+        .replace(", stream_regs: true", "")
+        .replace(", stream_regs: false", "")
+        .replace(", lane_stream: true", "")
+        .replace(", lane_stream: false", "")
+        .replace(", split_skip: true", "")
+        .replace(", split_skip: false", "")
+        // endcheck-regressions `sm-share`: a stream price (no tile launch).
+        .replace(", sm_share: true", "")
+        .replace(", sm_share: false", "")
+        .replace(", clock_fence: false", "")
+        .replace(", distinct_price: false", "")
+        // host-issue: `unit-numbers` decides flow units and `host-issue` a
+        // launch price (both host-side, no kernel rung): every launch keys
+        // as before them.
+        .replace(", unit_numbers: false", "")
+        .replace(", host_issue: false", "")
         // TMA: `bulk-stage` keys the mma tile's kernel through `smem` (its
         // stages' barriers); a launch it does not stage keys as before.
         .replace(", bulk_stage: true", "")
@@ -604,8 +632,11 @@ pub(super) fn concat_kernel_text(
     k.out += &format!(" terms={terms}\n");
     match l.tiled {
         Some(g) => k.tiled(name, g),
+        None if l.win.is_some() && k.splitk == 1 && k.terms == 1 => {
+            k.window_cells(name, l.block, l.win.expect("a window tile"))
+        }
         None if l.cells > 1 => k.naive_cells(name, l.block, l.cells),
-        None => k.naive(name, l.block),
+        None => k.naive(name, l.block, l.kg),
     }
     k.stream_field();
     k.out

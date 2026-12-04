@@ -64,17 +64,69 @@ pub fn warm_of(site: &TileSite) -> [bool; 2] {
     })
 }
 
-/// Every tile site of `ir` (the IR's tile plans: affine, strided, narrow)
+/// fill-along-k: [`warm_of`] where the emission's scope knows the site —
+/// by its text, its operands alone (the backend's epilogue group reshapes
+/// `post`), or as a retained row's one-row pass of an IR site ([`row_key`]:
+/// the same operands, so the same residence). `None` outside an emission's
+/// scope ([`warm_scoped`]) or for a site no IR tile plan holds.
+pub fn warm_known(site: &TileSite) -> Option<[bool; 2]> {
+    WARM.with(|w| {
+        w.borrow().as_ref().and_then(|m| {
+            m.get(&format!("{site:?}"))
+                .or_else(|| m.get(&operand_key(site)))
+                .or_else(|| m.get(&row_key(site)))
+                .copied()
+        })
+    })
+}
+
+/// fill-along-k: whether an emission's [`WarmScope`] is open — inside one,
+/// a site [`warm_known`] does not know is priced as DRAM-resident (no fact
+/// says otherwise); outside (a site priced alone: a unit test, a replay
+/// line) the site is the whole program.
+pub fn warm_scoped() -> bool {
+    WARM.with(|w| w.borrow().is_some())
+}
+
+/// A site's extents and operand reads: the key [`warm_known`] falls back
+/// to where the backend reshaped the site's epilogue.
+fn operand_key(site: &TileSite) -> String {
+    format!(
+        "ops|{}|{}|{}|{:?}|{:?}|{:?}",
+        site.rows, site.c, site.k, site.a, site.b, site.radix
+    )
+}
+
+/// A site's reads but its row extent and `a`'s row placement (`rows`,
+/// `a.base`, `a.ci`): the key a retained row's one-row pass (`func::retain`:
+/// the same site, one row or gathered rows, `a` from base 0) shares with
+/// the IR site it is cut from — the same operand values, so the same
+/// residence. Sites of one key take the conjunction ([`WarmScope`]).
+fn row_key(site: &TileSite) -> String {
+    let a = &site.a;
+    format!(
+        "row|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+        site.c, site.k, a.slot, a.ck, a.clane, a.ksplit, a.narrow, site.b, site.radix
+    )
+}
+
+/// Every tile site of `ir` (the IR's tile plans: affine, strided, narrow,
+/// epilogue)
 /// and its warm operands at a cache keeping `keep` bytes: an operand is warm
 /// where `residence_plan` places its bytes on chip or in the cache.
 pub fn warm_sites(ir: &mapal_ir::CategoryIr, keep: u64) -> Vec<(TileSite, [bool; 2])> {
     let mut out = Vec::new();
     for (f, _) in ir.funcs() {
         let res = ir.residence_plan(f);
+        // fill-along-k: and the epilogue sites (`tile_plan_post`, a residual
+        // or scale past the fold: a decode layer's projections), after the
+        // plain ones (a replay finds a program's site by its extents first
+        // among those).
         for plan in [
             ir.tile_plan(f),
             ir.tile_plan_strided(f),
             ir.tile_plan_narrow(f),
+            ir.tile_plan_post(f),
         ] {
             for (m, site) in plan.sites.iter() {
                 let source = ir.morphism(m).expect("a site's morphism").source;
@@ -93,20 +145,29 @@ pub fn warm_sites(ir: &mapal_ir::CategoryIr, keep: u64) -> Vec<(TileSite, [bool;
 /// launch of the emission (its plans, its kernels, its host) reads one map,
 /// so a site is placed alike wherever its launch is derived. Sites of one
 /// text in several places take the conjunction (warm only where every one
-/// is). Only under `machine-place` (the map is the search's input alone).
+/// is). Under `machine-place` (the search's input) and `k-groups` (the
+/// one-cell kernel's stream price, `func::gpu::l2_resident`).
 pub struct WarmScope {
     prev: Option<std::collections::HashMap<String, [bool; 2]>>,
 }
 
 impl WarmScope {
     pub fn new(ir: &mapal_ir::CategoryIr, p: &TargetProfile, arms: crate::GpuArms) -> Self {
-        let map = match (p.gpu(), arms.on.machine_place) {
+        // fill-along-k: `k-groups` prices a one-cell kernel's stream by
+        // where its operands live (`func::gpu::l2_resident`).
+        let read = arms.on.machine_place || !arms.off.k_groups;
+        let map = match (p.gpu(), read) {
             (Some(g), true) => {
                 let mut m: std::collections::HashMap<String, [bool; 2]> = Default::default();
                 for (site, w) in warm_sites(ir, g.l2_keep_bytes()) {
-                    let e = m.entry(format!("{site:?}")).or_insert(w);
-                    e[0] &= w[0];
-                    e[1] &= w[1];
+                    // fill-along-k: also by the operands alone (an epilogue
+                    // group's site, its `post` the backend's) and as a
+                    // retained row's pass ([`row_key`]).
+                    for key in [format!("{site:?}"), operand_key(&site), row_key(&site)] {
+                        let e = m.entry(key).or_insert(w);
+                        e[0] &= w[0];
+                        e[1] &= w[1];
+                    }
                 }
                 Some(m)
             }

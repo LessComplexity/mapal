@@ -183,8 +183,15 @@ pub(super) fn host_line(
     let (mut dev, mut host) = (0, 0);
     for (f, _) in ir.funcs() {
         let plan = crate::func::gpu::tile_plan(ir, f, profile, opts.contract, opts.gpu);
-        let placed =
-            crate::func::gpu::placement(ir, f, &plan, profile, rungs.window, rungs.carry_made);
+        let placed = crate::func::gpu::placement(
+            ir,
+            f,
+            &plan,
+            profile,
+            rungs.window,
+            rungs.carry_made,
+            rungs.distinct_price,
+        );
         for (m, s) in plan.sites.iter() {
             if crate::func::gpu::gpu_site(s, profile, rungs.window) {
                 if placed.contains_key(m) {
@@ -258,11 +265,11 @@ pub(super) fn emit_module(
         fnames.insert(id, name);
     }
 
-    // ponytail: malformed/cyclic plans stay sequential; delete this fallback
-    // when path_plan's total-DAG contract is enforced before backend entry.
-    let path_plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ir.path_plan(entry)))
-        .ok()
-        .filter(path_plan_is_acyclic);
+    // The entry's plan as the fact gives it: its task graph is a DAG on every
+    // build (mapal-ir `path_dag`: a dependency cycle of the first grouping is
+    // split by stage, else merged, and recorded in `PathPlan::repair`) — no
+    // sequential fallback hides a lost plan.
+    let path_plan = Some(ir.path_plan(entry));
     // On a GPU profile the device is the parallelism: the host runs the program
     // around the offloaded sites sequentially (S62: a GPU build with no device
     // site is re-emitted as the host's CPU build, `emit_detailed`, so it takes
@@ -282,7 +289,15 @@ pub(super) fn emit_module(
         && ir.funcs().any(|(f, _)| {
             let plan = ir.tile_plan(f);
             let r = crate::func::gpu::host_rungs(profile, opts.contract, opts.gpu);
-            let dev = crate::func::gpu::placement(ir, f, &plan, profile, r.window, r.carry_made);
+            let dev = crate::func::gpu::placement(
+                ir,
+                f,
+                &plan,
+                profile,
+                r.window,
+                r.carry_made,
+                r.distinct_price,
+            );
             plan.sites
                 .iter()
                 .any(|(m, site)| !dev.contains_key(m) && packing_site(site, profile, opts.contract))
@@ -384,12 +399,42 @@ pub(super) fn emit_module(
     if parallel || funcs.contains("@mapal_par_begin(") {
         out.push_str(PAR_DECLS);
     }
+    // The running site's trap position, for the bodies several sites share
+    // (gated on the store: a module without one is byte-identical to before).
+    if funcs.contains("ptr @mapal_site\n") {
+        out.push_str("@mapal_site = internal thread_local global i64 0\n");
+    }
     // ponytail: gate the arena declarations on the emitted call itself, not on
     // a re-derived predicate — the call IS the requirement, so the two cannot
     // drift the way a `prefetch`-style pre-pass could. (PAR/PERF must gate on a
     // predicate: they are decided before any body exists.)
     if funcs.contains("@mapal_rt_alloc") {
         out.push_str(HEAP_DECLS);
+    }
+    // `pin-task`: a core-lanes task's registration (gated on the call: a
+    // module without one is byte-identical to before).
+    if funcs.contains("@mapal_par_core_lanes(") {
+        out.push_str("declare void @mapal_par_core_lanes(ptr, i32)\n");
+    }
+    // ADR-0054: a task's placement descriptor (gated on the call).
+    if funcs.contains("@mapal_par_place(") {
+        out.push_str("declare void @mapal_par_place(ptr, i32, i64, i64, i32)\n");
+    }
+    // String equality compares a literal's bytes (gated on the emitted call:
+    // a module without one is byte-identical to before).
+    if funcs.contains("@memcmp(") {
+        out.push_str("declare i32 @memcmp(ptr, ptr, i64)\n");
+    }
+    // clock-order: a task held until the host has run a loop that reads the
+    // clock (`Task::release`; gated on the call, as above).
+    if funcs.contains("@mapal_par_hold(") {
+        out.push_str(
+            "declare void @mapal_par_hold(ptr, i32)\ndeclare void @mapal_par_release(ptr, i32)\n",
+        );
+    }
+    // cpu-track `panel-split`: a slice's own panel buffer.
+    if funcs.contains("@mapal_rt_lane_buf(") {
+        out.push_str("declare ptr @mapal_rt_lane_buf(i64)\n");
     }
     // ADR-0045: the read seam and the recorded data directory, gated on the
     // emitted call (a module without a read is byte-identical to before).
@@ -629,41 +674,17 @@ pub(super) fn emit_module(
     })
 }
 
-pub(super) fn path_plan_is_acyclic(plan: &PathPlan) -> bool {
-    let mut remaining = plan
-        .tasks
-        .iter()
-        .map(|task| task.deps.len())
-        .collect::<Vec<_>>();
-    let mut ready = remaining
-        .iter()
-        .enumerate()
-        .filter_map(|(task, &deps)| (deps == 0).then_some(task))
-        .collect::<Vec<_>>();
-    let mut cursor = 0;
-    while cursor < ready.len() {
-        let before = ready[cursor];
-        cursor += 1;
-        for (after, task) in plan.tasks.iter().enumerate() {
-            if task.deps.contains(&before) {
-                remaining[after] -= 1;
-                if remaining[after] == 0 {
-                    ready.push(after);
-                }
-            }
-        }
-    }
-    ready.len() == plan.tasks.len()
-}
-
 /// Map every Map/Fold body reached from a parallel entry site to that site's
-/// topo position. Lowering mints body functions per site, so the map is
-/// single-valued; nested bodies inherit the outer entry site's trap position.
-pub(super) fn parallel_body_sites(
+/// topo position (its trap position); nested bodies inherit the outer entry
+/// site's. `None`: sites at several positions run the body — lowering mints a
+/// body per site, but `Inline` and unrolling copy a site and keep its body —
+/// so a trap it records takes the running site's position from the
+/// `@mapal_site` register the site's task sets ([`FnEmit::set_task_body_site`]).
+pub(crate) fn parallel_body_sites(
     ir: &CategoryIr,
     entry: FuncId,
     plan: &PathPlan,
-) -> SecondaryMap<FuncId, u32> {
+) -> SecondaryMap<FuncId, Option<u32>> {
     let topo = ir.topo_order(entry);
     let mut topo_pos: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
     for (i, &m) in topo.iter().enumerate() {
@@ -680,7 +701,9 @@ pub(super) fn parallel_body_sites(
             if let Operation::Map { body, .. } | Operation::Fold { body, .. } =
                 ir.morphism(m).expect("morphism resolves").op
             {
-                mark_body_closure(ir, body, topo_pos[m], &mut out);
+                // clock-order: a gated arm's site at its `Phi` (`fired_at`).
+                let at = plan.fired_at.get(m).copied().unwrap_or(topo_pos[m]);
+                mark_body_closure(ir, body, Some(at), &mut out);
             }
         }
     }
@@ -690,17 +713,23 @@ pub(super) fn parallel_body_sites(
 pub(super) fn mark_body_closure(
     ir: &CategoryIr,
     body: FuncId,
-    site_topo: u32,
-    out: &mut SecondaryMap<FuncId, u32>,
+    site_topo: Option<u32>,
+    out: &mut SecondaryMap<FuncId, Option<u32>>,
 ) {
-    if out.insert(body, site_topo).is_some() {
+    let at = match out.get(body) {
+        None => site_topo,
+        Some(&prev) if prev == site_topo => return,
+        // A second position (or a shared encloser): the running site's.
+        Some(_) => None,
+    };
+    if out.insert(body, at) == Some(None) {
         return;
     }
     for &m in &ir.func(body).expect("body resolves").morphisms {
         if let Operation::Map { body, .. } | Operation::Fold { body, .. } =
             ir.morphism(m).expect("morphism resolves").op
         {
-            mark_body_closure(ir, body, site_topo, out);
+            mark_body_closure(ir, body, at, out);
         }
     }
 }

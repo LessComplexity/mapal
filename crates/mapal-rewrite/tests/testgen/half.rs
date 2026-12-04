@@ -22,7 +22,10 @@ pub struct NarrowProg {
     /// `true`: `f16`; else `bf16`.
     pub f16: bool,
     /// The weight law's scale: 0 a model weight (`1/1856`), 1 `1/8`, 2 past
-    /// the format's overflow, 3 into its subnormals.
+    /// the format's overflow, 3 into its subnormals, 4 near its end (every
+    /// weight finite, `bf16` up to 0.42 of `f32`'s threshold: the largest
+    /// products past `f32`'s range, of both signs — a fused step keeps them
+    /// where the exact face overflows; drawn only where a test asks for it).
     pub scale: u8,
     pub mul: u64,
     pub add: u64,
@@ -85,6 +88,8 @@ pub fn narrow_src(p: &NarrowProg) -> (String, usize) {
         (1, _) => "/ 8.0".to_string(),
         (2, true) => "* 2000.0".to_string(),
         (2, false) => "* 10000000000000000000000000000000000000.0".to_string(),
+        (4, true) => "* 1280.0".to_string(),
+        (4, false) => "* 2800000000000000000000000000000000000.0".to_string(),
         (_, true) => "* 0.0000001".to_string(),
         (_, false) => "* 0.000000000000000000000000000000000000001".to_string(),
     };

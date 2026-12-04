@@ -39,6 +39,7 @@ pub(super) fn plan_line(
         (Some(_), _, _) => "wgmma",
         (None, Some(_), _) => "mma",
         (None, None, Some(_)) => "tile",
+        _ if l.win.is_some() => "window",
         _ => "naive",
     };
     let mut f = format!(
@@ -106,6 +107,43 @@ pub(super) fn plan_line(
                 f += &format!(" swz={gs}x{st}");
             }
         }
+    }
+    // window-tiles (intent.py `window-tile`): the operands whose axes overlap
+    // (a window, [`mapal_ir::TileSite::overlaps`]) on a one-thread kernel.
+    if l.tiled.is_none() && l.mma.is_none() && l.wgmma.is_none() {
+        let ov: String = [
+            ("a", mapal_ir::TileOperand::A),
+            ("b", mapal_ir::TileOperand::B),
+        ]
+        .iter()
+        .filter(|(_, op)| site.overlaps(*op))
+        .map(|(n, _)| *n)
+        .collect();
+        if !ov.is_empty() {
+            f += &format!(" overlap={ov}");
+        }
+    }
+    // window-tiles (intent.py `window-tile`): the thread's `R × V` block,
+    // its load instructions and registers as planned, and the FFMA per load
+    // the schedule issues (the one-cell kernel's 0.5).
+    if let Some(w) = l.win {
+        f += &format!(
+            " win={}x{} win_r={} win_v={} win_loads={} win_regs={} blocks_per_sm={} \
+             win_ffma_ldg={:.2}",
+            w.r,
+            w.v,
+            w.r,
+            w.v,
+            w.loads,
+            w.regs,
+            w.blocks_per_sm,
+            (w.r * w.v * site.k) as f64 / w.loads.max(1) as f64
+        );
+    }
+    // fill-along-k (intent.py `k-groups`): the groups a block cuts each
+    // cell's fold into.
+    if l.kg > 1 {
+        f += &format!(" kg={}", l.kg);
     }
     if let Some(m) = l.mma {
         f += &format!(
@@ -280,7 +318,7 @@ pub(super) fn plan_line(
 }
 
 /// The rungs a kernel's text reads ([`plan_line`]); the rest are host rungs.
-pub(super) const KERNEL_RUNGS: [&str; 49] = [
+pub(super) const KERNEL_RUNGS: [&str; 51] = [
     "arch-rungs",
     "interleave",
     "unroll",
@@ -321,6 +359,8 @@ pub(super) const KERNEL_RUNGS: [&str; 49] = [
     "streamk-fill",
     "k-fill",
     "vec-cells",
+    "window-tile",
+    "k-groups",
     "stream-fly",
     "bulk-stage",
     "wgmma-ws",

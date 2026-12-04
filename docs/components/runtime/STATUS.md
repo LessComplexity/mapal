@@ -3,6 +3,11 @@
 Reconciled 2026-08-10 (S50). Code: `crates/mapal-rt/src/lib.rs`. Gate: 21 tests in-file,
 plus every workspace suite that runs a compiled program.
 
+## 2026-12-05 update (reconcile)
+
+- Placement changed (ADR-0054, proposed, the default): each worker has a home core on the ranked CPU order, claimed across processes by per-core locks; per task a descriptor (`mapal_par_place`) chooses the lanes; `MAPAL_PIN=task` is the old default kept as an arm. `MAPAL_PIN=claim` is not the default (the 2026-11-30 open item is resolved).
+- The migration cost a lane pays is the pool's own measured 90th percentile of start moves (`migrate_ns`); 45 us where none moved. ADR-0054 stays proposed until the user reviews it.
+
 ## Built
 
 - [x] Task DAG execution: register → seal → launch → wait → finish

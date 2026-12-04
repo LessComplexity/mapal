@@ -14,6 +14,8 @@ impl Run {
                         dependents: Vec::new(),
                         deps: 0,
                         pinned: false,
+                        core_lanes: false,
+                        desc: crate::place::Desc::default(),
                     })
                     .collect(),
             ),
@@ -49,6 +51,18 @@ impl Run {
                 def: task.def.expect("registered"),
                 dependents: task.dependents.into_boxed_slice(),
                 pinned: task.pinned,
+                core_lanes: task.core_lanes,
+                desc: task.desc,
+                spread: self.pool.place.is_some() && {
+                    let def = task.def.expect("registered");
+                    def.kind == 1
+                        && crate::place::spreads(
+                            task.desc,
+                            def.width as usize,
+                            self.pool.threads,
+                            crate::topo::place_order(),
+                        )
+                },
                 deps_left: AtomicU32::new(task.deps),
                 state: AtomicU8::new(TaskState::Waiting as u8),
                 slices_left: AtomicUsize::new(0),
@@ -144,7 +158,7 @@ impl Run {
 
             let batch = std::mem::take(&mut ready);
             for task_idx in batch {
-                let (ranges, unlocked, width) = {
+                let (ranges, unlocked, width, spread) = {
                     let def = tasks[task_idx].def;
                     let ranges = slice_ranges(def, self.pool.threads);
 
@@ -153,7 +167,7 @@ impl Run {
                         // it is the single owner of that transition.
                         let unlocked = self.retire(task_idx);
                         self.epoch.fetch_add(1, Ordering::AcqRel);
-                        (Vec::new(), unlocked, 0)
+                        (Vec::new(), unlocked, 0, false)
                     } else {
                         tasks[task_idx]
                             .slices_left
@@ -161,7 +175,7 @@ impl Run {
                         tasks[task_idx]
                             .state
                             .store(TaskState::Running as u8, Ordering::Release);
-                        (ranges, Vec::new(), def.width)
+                        (ranges, Vec::new(), def.width, tasks[task_idx].spread)
                     }
                 };
 
@@ -199,7 +213,12 @@ impl Run {
                             };
                             let lane = cursor % span;
                             cursor += 1;
-                            lane
+                            // ADR-0054: a spread task's lanes interleave
+                            // over the domains.
+                            match (&self.pool.place, spread) {
+                                (Some(place), true) => place.perm[lane],
+                                _ => lane,
+                            }
                         }
                     };
                     queued.push((
@@ -256,14 +275,22 @@ impl Run {
     /// `mapal_par_trap` and `mapal_par_watermark` read, so it is pushed here
     /// exactly as `execute` does for a pooled slice.
     pub(crate) fn run_inline(self: &Arc<Self>, task_idx: usize, lo: i64, hi: i64) {
-        let def = self.tasks()[task_idx].def;
+        let task = &self.tasks()[task_idx];
+        let def = task.def;
+        // `pin-task`: the thread's placement for this task (a lane holding a
+        // core for a core-lanes task gives it back before other work).
+        crate::topo::place(self.pool.threads, task.core_lanes, nested());
         CURRENT_RUNS.with(|runs| {
             runs.borrow_mut().push(CurrentRun {
                 run: Arc::as_ptr(self),
                 task: task_idx,
             });
         });
+        let traced = crate::trace::on().then(crate::trace::now_us);
         (def.f)(lo, hi, self.frame.load(Ordering::Acquire));
+        if let Some(t0) = traced {
+            crate::trace::record(task_idx, lo, hi, t0);
+        }
         CURRENT_RUNS.with(|runs| {
             runs.borrow_mut().pop().unwrap();
         });
@@ -298,6 +325,14 @@ impl Run {
         let lane = WORKER_LANE
             .with(|lane| lane.get())
             .unwrap_or_else(|| self.pool.threads - 1);
+        self.help_on(lane, done);
+        // `pin-task`: a core-lanes slice the waiter helped with held it on a
+        // core; the wait is over, so is the hold (the host's spine work is
+        // never pinned).
+        crate::topo::leave(nested());
+    }
+
+    fn help_on(self: &Arc<Self>, lane: usize, done: impl Fn(&Self) -> bool) {
         'outer: loop {
             if done(self) {
                 return;

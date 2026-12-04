@@ -65,6 +65,22 @@ pub(super) enum Step {
 }
 
 impl<'a> FnEmit<'a> {
+    /// A step that reads the clock: a `TimeMs` or a call of a function that
+    /// reads it ([`mapal_ir::CategoryIr::reads_clock`]), or a loop whose
+    /// trip reads it (clock-order). Work a sequence moves across the step — a
+    /// hoisted zero, a `horizontal` group or `calls` chain launched at its
+    /// last member — moves across the read.
+    pub(super) fn reads_clock(&self, s: &Step) -> bool {
+        let clock = |m: &MorphismId| self.ir.reads_clock(*m);
+        match s {
+            Step::Op(m) => clock(m),
+            Step::Loop(merge) => self
+                .ir
+                .loop_plan(self.f, *merge)
+                .is_some_and(|lp| lp.decide_order.iter().chain(&lp.advance_order).any(clock)),
+        }
+    }
+
     /// **`zero-fold`** (module doc): fills `plan.zero_by` / `plan.zeroed` and
     /// gives each folding kernel its own id.
     pub(super) fn zero_fold(&self, plan: &mut ResidentPlan) {
@@ -268,11 +284,9 @@ impl<'a> FnEmit<'a> {
                 // before it (the walk syncs there): the zero is the site's
                 // own work and is not moved across it — moved, a program's
                 // timed region would leave out part of what it times
-                // (`softmax_rows_4096`'s 64 MiB zero).
-                let fence = (0..j).rev().find(|&k| {
-                    matches!(seq[k], Step::Op(m)
-                        if matches!(self.ir.morphism(m).map(|x| &x.op), Some(Operation::TimeMs)))
-                });
+                // (`softmax_rows_4096`'s 64 MiB zero). Nor across a loop
+                // whose trips read it, or a call that reads it (clock-order).
+                let fence = (0..j).rev().find(|&k| self.reads_clock(&seq[k]));
                 // kernel-merging `horizontal`: a member touching the bytes
                 // runs at its group's launch (the last member) — the zero
                 // waits for that launch, not the member's own step

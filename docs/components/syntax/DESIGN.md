@@ -308,14 +308,14 @@ pub enum TokenKind {
     EqEq, BangEq, Lt, Gt, Le, Ge, AmpAmp, PipePipe, Bang,
     Arrow,                    // ->
     BackArrow,                // <-
-    Guard(GuardKind),         // -true->  -false->  -_->  -42->   (single lexeme, §5)
+    Guard(GuardKind),         // -true->  -false->  -_->  -42->  -"a"->  (single lexeme, §5)
     Question,                 // ?   (Core+1 surface, lexed for parser-side rejection)
     At,                       // @   (§9 annotations, lexed for parser-side rejection)
     Error,                    // unknown input, carries diagnostics alongside
     Eof,                      // always last, zero-width span at end of input
 }
 
-pub enum GuardKind { True, False, Default /* -_-> */, Int(u64) }
+pub enum GuardKind { True, False, Default /* -_-> */, Int(u64), Str /* -"a"-> */ }
 ```
 
 Design choices and rationale:
@@ -388,6 +388,7 @@ This rule is a binding surface-syntax decision recorded as **ADR-0010** (the spe
 | `-false-> -> ret;` (after `}`) | `Guard(False) Arrow KwRet Semi` |
 | `-_-> "unknown";` (after `;`) | `Guard(Default) Str Semi` |
 | `-42-> f;` (after `{`) | `Guard(Int 42) Ident Semi` |
+| `-"x->y"-> 1;` (after `{`) | `Guard(Str) Int Semi` — the literal is scanned by the string rules (escapes, a `->` inside); unknown escapes report L0003 as in any string; no closing quote on the line ⇒ no guard (`Minus Str …`, L0002). The tree's `GuardDiscr::Str(span)` is the literal's span, quotes included (`unescape_string` is its value) |
 | `-7 -> abs;` (after `{`; spaced) | `Minus Int(7) Arrow Ident Semi` — adjacency fails |
 | `x * -1;` | `Ident Star Minus Int(1) Semi` — context fails (prev `Star`); adjacency would fail too (after `1` comes `;`, not `->`) |
 | `a-1->c;` | `Ident Minus Int(1) Arrow Ident Semi` — context fails (prev `Ident`) |
@@ -396,6 +397,17 @@ This rule is a binding surface-syntax decision recorded as **ADR-0010** (the spe
 | `-1.5->` (after `{`) | `Minus Float(1.5) Arrow` — float discriminants are not Core guards |
 
 The lexer keeps one piece of state for the gate (kind of the last emitted token) — the standard context-sensitivity hack (cf. regex-vs-division in JS lexers), confined to this one production and documented here.
+
+**The second gate — the one-line guard (ADR-0053 D10, amending ADR-0010).** A guard arrow is also lexed where the previous token ends an operand (`Ident`, `Int`, `Float`, `Str`, `true`, `false`, `)`, `]` — never `}`; `TokenKind::ends_operand`), at least one space or tab and nothing else separate it from the `-` (no newline, no comment), the discriminant is tight, and only spaces or tabs separate the `->` from a `{` (`lexer.rs` `one_line_gate`). The statement-initial gate never fires after an operand, so a source with no guard arrow after an operand lexes as before (the corpus pin in `tests/one_line_guard.rs`).
+
+| Input | Tokens |
+|---|---|
+| `s -3-> {` | `Ident Guard(Int 3) LBrace` — a one-line guard |
+| `(c) -true-> {`, `xs[i] -"a"-> {`, `s -3->{` | `… Guard …  LBrace` |
+| `s-3->{` | `Ident Minus Int(3) Arrow LBrace` — no space before the `-` |
+| `s -3-> x` | `Ident Minus Int(3) Arrow Ident` — no `{` |
+| `s` newline `-3-> {` | `Ident Minus Int(3) Arrow LBrace` — the arrow is on the next line |
+| `x -1-> {` | `Ident Guard(Int 1) LBrace` — the named wart: was `(x - 1)` into a block stage |
 
 ## 6. Edge-case / wart ledger
 
@@ -571,8 +583,8 @@ statement  := chain ';'                         -- ';' OPTIONAL when the chain's
             | bind-stmt ';'
             | loop-stmt
             | ';'  ⟦P0001⟧                      -- empty statement, skipped
-loop-stmt  := 'loop' block
-            | ⟦P0110⟧ ':' IDENT block           -- labeled block (ADR-0012); parsed, Core+1
+loop-stmt  := 'loop' compute? block              -- compute := ':' precision ('|' precision)* (ADR-0041 D2)
+            | ':' IDENT compute? block          -- labeled block (ADR-0012), `:acc: bf16 | f32 { … }` (ADR-0041 D2); Core
                                                 -- (un-sigiled `IDENT block` is NOT a loop form —
                                                 --  see the §14.5 heuristic)
 bind-stmt  := 'mut'? IDENT ('[' expr ']')? (':' type)? '<-' expr
@@ -584,7 +596,7 @@ chain      := expr stage* | stage+              -- headed | headless (e.g. '-> l
 stage      := '->' stage-body
 stage-body := 'ret' ('.' INT)?                  -- return target / projection (ret.0)
             | 'loop'                            -- back-edge jump, innermost loop (ADR-0011)
-            | ⟦P0110⟧ ':' IDENT                 -- labeled jump `-> :search` (ADR-0012); Core+1
+            | ':' IDENT                         -- labeled jump `-> :search` (ADR-0012); Core
             | 'mut'? IDENT ':' type             -- typed binding stage  (5 -> x: i32)
             | 'mut' IDENT                       -- mut binding stage (untyped; uniformity)
             | op-shorthand
@@ -608,8 +620,8 @@ A clean `Guard` token only exists where the lexer's gate passed; spaced and patt
 arrive as plain token runs that are *also* parseable as unary-minus expressions, so the
 choice is fixed here, by bounded lookahead at block-item-initial position, in this order:
 
-1. `Minus (KwTrue | KwFalse | Ident‹_›) Arrow` (any spacing) → **P0005 arm** (guard-arm
-   wins; a negated bool/`_` heading a flow is never sensible, so this shape is claimed
+1. `Minus (KwTrue | KwFalse | Ident‹_› | Str) Arrow` (any spacing) → **P0005 arm** (guard-arm
+   wins; a negated bool/`_`/string heading a flow is never sensible, so this shape is claimed
    unconditionally — even in a block with no other arms, so a block written entirely with
    spaced arms still classifies as a GuardBlock and gets the targeted hints).
 2. `Minus` **span-adjacent** to `Ident‹≠_›` or `[`, followed by a balanced `(…)`/`[…]`
@@ -688,15 +700,16 @@ unaffected). Flagged to Sapir with P0115's scope reading.
 Statement-initial `Ident {` is **always a struct literal** heading a chain — labeled
 blocks carry the prefix sigil (`:label { … }`, `Colon Ident LBrace`, dispatched on the
 `Colon` with one token of lookahead; `:` before an identifier occurs nowhere else in the
-grammar). Both the labeled-block statement and the `-> :label` jump stage are parsed
-precisely and rejected with **P0110** (Core+1; jumps may only target lexically enclosing
-labels — enforcement is lower/check's job once Core+1 lifts P0110).
+grammar). Both the labeled-block statement and the `-> :label` jump stage
+(`StageKind::LoopJump { label: Some(name) }`; `-> loop` is `label: None`) are Mapal-Core;
+jumps may only target lexically enclosing labels — lowering's check (L1505 / L1506), the
+parser stays name-free.
 
 **Recovery heuristic (demoted ADR-0011 scan):** when a statement-initial `Ident {`'s
 braces contain any of `Semi`, `Arrow`, `BackArrow`, or `Guard` (at any depth — a struct
 literal's field initializers, being expressions, can contain none of them), the form is
-loop-shaped, not a struct literal: emit **P0110** with the hint "labels are written
-`:NAME { … }`" and parse the body as a labeled block for recovery. Keyword-introduced
+loop-shaped, not a struct literal: emit **P0110** with the hint "a labeled block is
+written `:NAME { … }`" and parse the body as a labeled block for recovery. Keyword-introduced
 blocks (`loop`, `seq`, `map`, `fold`, `void`) are dispatched by their keyword token
 before any of this is considered.
 
@@ -794,7 +807,7 @@ pub enum StmtKind {
     Error,                             // recovery region
 }
 pub struct LoopStmt { pub label: LoopLabel, pub body: Block, pub span: SourceLoc }
-pub enum LoopLabel { Loop(SourceLoc), Custom(Name) }   // Custom ⇒ P0110 was reported
+pub enum LoopLabel { Loop(SourceLoc), Custom(Name) }   // Custom: `:name { … }` (ADR-0012)
 pub struct BindStmt { pub mut_span: Option<SourceLoc>, pub name: Name,
                       pub index: Option<Expr>,         // Some ⇒ element-update `c[i] <- x` (ADR-0021)
                       pub ty: Option<Ty>, pub value: Expr, pub span: SourceLoc }
@@ -901,7 +914,7 @@ end with the horizon, e.g. "out of Mapal-Core (HANDOFF §4); planned for Core+1"
 | P0001 | expected X, found Y (generic: missing `;`, `(e,)`, `[]`, non-INT array length, ascription on non-name, `ret`/`loop` as chain head, empty statement, …). **Not** `()` — since S29 that is the `Unit` literal (§14.6/§15), rejected downstream by lower's **L1301** when it is not a `time` head | sync per §16.1 |
 | P0002 | unclosed delimiter at EOF | span = the open token |
 | P0003 | bare expression used as a `;`-terminated statement | hint: flow it (`-> target`) or make it the block tail; tree keeps the chain |
-| P0004 | stray guard arrow outside a guard block (W1) | message: `-7-> x` is a guard arm; **fix**: built by *slicing the source lexeme* — `&source[span]` minus the trailing `->`, plus `" ->"` (never re-rendered from the clamped `GuardKind::Int`, which would rewrite an over-`u64` literal); recover: Int discr ⇒ chain head `Unary(Neg, Int)` + implicit arrow; other discrs ⇒ `Expr::Error` head |
+| P0004 | stray guard arrow outside a guard block (W1) | message: `-7-> x` is a guard arm (ADR-0053 D10 adds a hint: after a one-line guard's `}` on a later line, its next arm follows the `}` on the same line; at a statement start inside a one-line guard's block, write the block form or chain the arrows; after any other `}` on its line, bind the value first); **fix**: built by *slicing the source lexeme* — `&source[span]` minus the trailing `->`, plus `" ->"` (never re-rendered from the clamped `GuardKind::Int`, which would rewrite an over-`u64` literal); recover: Int discr ⇒ chain head `Unary(Neg, Int)` + implicit arrow; other discrs ⇒ `Expr::Error` head |
 | P0005 | the shape `Minus (true\|false\|_) Arrow` at block-item-initial position (§14.3 rule 1 — claimed unconditionally; a block of only spaced arms still becomes a GuardBlock) | **fix**: remove interior whitespace (`-true->`); recover as the meant arm |
 | P0006 | a genuinely non-arm statement (per the §14.3 precedence rules) in a block that also contains arms | for a `Minus Int Arrow` statement among arms, message adds: "if you meant a guard arm, remove the space: `-7->`". Note: at *stage* position the Guard node holds arms only (§15), so the offending statement is reported and then dropped from the tree |
 | P0007 | chained comparison (`a < b < c`) — level 5 is non-associative; enforced on **both** expression paths (plain `cmp` and the op-shorthand hole climber) | parenthesize hint; lhs kept; recovery absorbs **all** further `CMPOP add` pairs at this level (one P0007 per chain, no P0001 cascade) |
@@ -912,6 +925,7 @@ end with the horizon, e.g. "out of Mapal-Core (HANDOFF §4); planned for Core+1"
 | P0012 | statement at top level | parse it for spans, store `Item::Error` |
 | P0013 | `mut` on an element-update target (`mut c[i] <- x`) — the indexed form is a rebind (ADR-0021), not a fresh binding, so `mut` is meaningless | span = the `mut` keyword; node kept as an indexed bind |
 | P0014 | type annotation on an element-update target (`c[i]: T <- x`) — the slot type is already fixed by the array (ADR-0021) | span = the annotation type; node kept as an indexed bind |
+| P0016 | a one-line guard (`s -3-> { … }`, ADR-0053 D10) as a stage of a guard arm's chain payload (`-true-> s -3-> { … }`): it would read as the arm's next stage | message: put this arm in a block — `-true-> { s -3-> { … } }`; the stage is kept |
 | P0015 | nested/chained element-update target (`c[i][j] <- x`) — one-dimensional update only this increment (ADR-0021); ceiling: multi-dimensional update planned for a later increment | span = the extra `[…]` group(s); recovered as a clean one-dimensional indexed bind (outer index kept, inner dropped) |
 
 **Out-of-Core class (C8/C13):**
@@ -927,12 +941,12 @@ end with the horizon, e.g. "out of Mapal-Core (HANDOFF §4); planned for Core+1"
 | P0107 | `...` rest pattern outside guard arms (`[head, ...tail]` exprs) | |
 | P0108 | call expression `f(args)` / `arr.len()` | message: "use tuple-input flow: `(args) -> f`" |
 | P0109 | `::` path (`List::map`) | detected by adjacent `Colon Colon` |
-| P0110 | labeled block / labeled jump (ADR-0012): `:search { … }`, `-> :search` — and the un-sigiled loop-shaped `Ident {` heuristic (§14.5) with the "labels are written `:NAME { … }`" hint | parsed as a labeled block / Error stage; Core+1 lifts this code |
+| P0110 | the un-sigiled loop-shaped `Ident {` heuristic (§14.5) with the "a labeled block is written `:NAME { … }`" hint (the sigiled `:search { … }` / `-> :search` are Core since ADR-0012 was lifted, ADR-0052); `:loop { … }` / `-> :loop` (the keyword loop is the block labeled `loop`) | parsed as a labeled block; `:loop` as `loop { … }` / `-> loop` |
 | P0111 | `executor` declaration | skipped |
 | P0112 | `pub` / `use` | skipped |
 | P0113 | `void` — both the fanout stage (`-> void { … }`) and statement-initial `void` (with or without block, e.g. bare `void;` in full_surface.mapal) | parsed as fanout when a block follows; bare keyword ⇒ skip + `Stmt::Error` |
 | P0114 | collection operator beyond map/fold (`filter { x -> … }`) | op-block-shaped `Ident {` heuristic, §14.4 |
-| P0115 | anonymous block stage (`-> { expr } -> r`, user-guide §8.3) | parsed as StmtBlock; flagged to Sapir (scope reading) |
+| P0115 | anonymous block stage (`-> { expr } -> r`, user-guide §8.3) | parsed as StmtBlock; flagged to Sapir (scope reading); not reported on the block a P0004 stray guard arrow's recovery reads (`-4-> { … }` after a one-line guard), whose P0004 names the cause |
 | P0116 | destructuring op-block parameter (`map { (x, y) -> … }`) | |
 | P0117 | a non-chain statement (`x <- e` rebind, `loop { }`) inside a fanout block (`void { … }` — the sole `parse_fanout_block` caller after ADR-0019 moved `seq` to a statement block) | **structural, not out-of-Core**: only chains are fanout branches; each dropped statement draws P0117 at its span (replacing the old silent `filter_map` drop, ADR-0019 defect #3 — reported by direct push, not `self.diag`, so the cursor-settled cooldown cannot collapse the 2nd+ drops into silence). All chains are kept as branches, including a final branch written without a trailing `;` (the block tail, likewise no longer silently dropped); stray/spaced arms already carry P0004/P0005/P0006 and stay silent here |
 | P0119 | `/` or `%` in an array length (`[f32; n / 2]`) — a size expression takes `+`, `-`, `*` only, the operators a call can invert (ADR-0047 D2) | **structural**: reported at the operator; parsing continues past its operand |

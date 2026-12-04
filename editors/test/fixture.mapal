@@ -91,6 +91,21 @@ fn main() {
         -false-> b;
     } -> smaller;
     smaller -> println;
+    "less" -> word;
+    word -> {
+        -"less"-> 1;
+        -"t\t"-> 2;
+        -_-> 3;
+    } -> code;
+    code -> println;
+    word -"less"-> {
+        "one line" -> println;
+    } -"more"-> {
+        code -> println;
+    }
+    code -1-> {
+        b -> println;
+    }
     16 -> iota -> map {
         t -> t * width
     } -> arr;
@@ -109,6 +124,38 @@ fn main() {
             -false-> (total, counts) -> finished;
         }
     }
+    mut step: i32 <- 0;
+    :again: f32 {
+        (step < 2) -> {
+            -true-> {
+                step + 1 -> step;
+                -> :again;
+            }
+            -false-> step -> steps;
+        }
+    }
+    steps -> println;
+    // A one-arm guard writes a `mut` declared before it; the arrow back is a
+    // statement, and a `mut` holds its last value after its block.
+    mut cells: i32 <- 0;
+    mut column: i32 <- 0;
+    (steps > 1) -true-> {
+        cells + 1 -> cells;
+    }
+    :rows {
+        (cells < 6) -true-> {
+            0 -> column;
+            :columns {
+                (column < 2) -true-> {
+                    cells + 1 -> cells;
+                    column + 1 -> column;
+                    -> :columns;
+                }
+            }
+            -> :rows;
+        }
+    }
+    cells -> println;
     finished.0 -> seq {
         -> + doubled
             -> println;

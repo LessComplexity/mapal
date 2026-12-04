@@ -1,0 +1,42 @@
+// Heat spreading along a metal rod. The middle starts hot; at every step,
+// each point moves a little toward the average of its two neighbours.
+
+// The rod's length in points, and how many steps to run.
+64 -> points;
+200 -> steps;
+
+fn main() {
+    // The starting rod: 100 at the middle point, 0 everywhere else.
+    points -> iota -> map {
+        i -> (i == points / 2) -> {
+            -true-> 100.0;
+            -false-> 0.0;
+        }
+    } -> start;
+
+    // The loop's state: the rod as it is now, and the step count.
+    mut rod: [f32; points] <- start;
+    mut step: i32 <- 0;
+
+    loop {
+        (step < steps) -> {
+            -true-> {
+                // One step: a new rod, each point computed on its own from the old one.
+                // The two ends stay at 0.
+                points -> iota -> map {
+                    i -> (i > 0 && i < points - 1) -> {
+                        -true-> rod[i] + 0.25 * (rod[i - 1] - 2.0 * rod[i] + rod[i + 1]);
+                        -false-> 0.0;
+                    }
+                } -> rod;
+                step + 1 -> step;
+                -> loop;
+            }
+            -false-> rod -> final;
+        }
+    }
+
+    // The middle point, and the point 8 places to its right.
+    final[points / 2] -> println;
+    final[points / 2 + 8] -> println;
+}

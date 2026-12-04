@@ -262,6 +262,12 @@ impl Emitter<'_> {
         let sig = self.fn_sigs.get(&name).expect("sig").clone();
         let effectful = sig.effectful;
         let input = fb.input();
+        let params: Vec<&str> = fd
+            .params
+            .iter()
+            .map(|p| name_text(self.source, p.name))
+            .collect();
+        self.live = crate::live::Live::of(self.source, &fd.body, &params, self.fn_sigs);
 
         // Bind params. Effectful: input is (IoToken, A) or IoToken alone.
         let (in_ty, _) = ir_signature(&sig);
@@ -392,6 +398,8 @@ impl Emitter<'_> {
     ) -> ER<()> {
         let input = fb.input();
         let span = body.span;
+        let names: Vec<&str> = params.iter().map(|p| name_text(self.source, *p)).collect();
+        self.live = crate::live::Live::of(self.source, body, &names, self.fn_sigs);
         // ADR-0027: bind each capture to its leading input projection (the
         // broadcast edge), then the visible params after them.
         let k = caps.len() as u32;

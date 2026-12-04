@@ -49,7 +49,8 @@ PARTS = {
 KERNEL_RUNGS = ('arch-rungs interleave unroll min-blocks warp prefetch mma async wide ldmatrix warp-fill idx32 affine '
                 'pad wide-fma wgmma-hopper raster l2-gate pdl row-fit wave-gate grid-share panel-regs fill-rows '
                 'cell-fill asyncstage splitk splitk-atomic streamk row-split fill-wave fit-first tf32-radix kmajor-a full-tile '
-                'async-depth bank-plan streamk-fill k-fill vec-cells stream-fly bulk-stage wgmma-ws ws-regs tma-digits kmajor-b '
+                'async-depth bank-plan streamk-fill k-fill vec-cells window-tile k-groups stream-fly bulk-stage wgmma-ws ws-regs tma-digits '
+                'kmajor-b '
                 'stream-ld kvec-swizzle wgmma16').split()
 GPU_SYMS = ('alloc arena copy2d d2h_on d2h event free gen h2d h2d_async h2d_on init launch_l2 launchv launch launch_coop '
             'pin site sync tile unpin zero').split()
@@ -875,9 +876,21 @@ def flow_facts(f, dev):
                 # sweep-attention-2 `stream-mma`: the products on the warp matrix product.
                 stream_mma=1 if ':mma' in str(f.get('stream', '')) else 0,
                 skip=1 if str(f.get('skip', '')) == 'on' else 0,
+                # mojo-gaps `stream-regs`: the planned register count and the FFMA loops' planned unroll
+                # (`<producer>x<consumer>` steps a trip; `0x0`: LLVM's own).
+                sregs=int(f.get('sregs', 0) or 0),
+                # endcheck-regressions `sm-share`: the busiest SMs' tail the price added (ns; 0: none).
+                smtail=int(f.get('smtail', 0) or 0),
+                # mojo-gaps `lane-stream`: the producer's lanes a key (`:ln<l>` in the stream label; 0: the row
+                # groups' layout).
+                stream_lanes=int((re.findall(r':ln(\d+)', str(f.get('stream', ''))) or ['0'])[0]),
+                unroll_p=int(str(f.get('unroll', '0x0')).split('x')[0] or 0),
+                unroll_c=int((str(f.get('unroll', '0x0')).split('x') + ['0'])[1] or 0),
                 n_dissolved=len([x for x in str(f.get('dissolved', '')).split(',') if x]),
                 # sweep-attention `unit-uniform`: the operands the unit's launch moves by a captured number.
                 n_moved=len([x for x in str(f.get('moved', '')).split(';') if x]),
+                # host-issue `unit-numbers`: the host numbers the launch passes by value (`i64 %a<j>`).
+                n_args=n('args'), ll_args=len(re.findall(r'i64 %a\d', d.group(1))) if d else 0,
                 members=str(f.get('members', '')),
                 keep=[x.split(':')[0] for x in str(f.get('keep', '')).split(';') if x],
                 store=[x for x in str(f.get('store', '')).split(';') if x])

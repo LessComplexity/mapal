@@ -1,0 +1,22 @@
+// What `mut` really is: every write makes a new version of the name.
+fn add(x: i32, a: i32) -> i32 {
+    x + a
+}
+
+fn times(x: i32, a: i32) -> i32 {
+    x * a
+}
+
+fn main() {
+    3 -> x;
+    mut a: i32 <- 5;
+
+    // Reads the first `a` (5) and makes the second: 3 + 5.
+    (x, a) -> add -> a;
+
+    // Reads the second `a` (8) and makes the third: 3 * 8.
+    (x, a) -> times -> a;
+
+    // Reads the third.
+    a -> println;
+}

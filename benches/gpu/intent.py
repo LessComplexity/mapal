@@ -330,9 +330,10 @@ INTENT = {
     # one row of its unit; `; mapal.flow` says what it keeps (no store, no pointer), stores and reads.
     'flow': dict(applies="plan.kind == 'flow'", on=[
         ('kept members are not kernel parameters: the pointers are the stored members and the operands '
-         '(and a zero tail\'s: its threads, a pointer and bytes a job; a phase launch\'s phase number)',
-         'ptx.params == flow.n_store + flow.n_gmem + flow.zero_params + flow.launches '
-         'and flow.ll_params == flow.n_store + flow.n_gmem + flow.zero'),
+         '(and a zero tail\'s: its threads, a pointer and bytes a job; a phase launch\'s phase number; '
+         'host-issue `unit-numbers`: each host number by value)',
+         'ptx.params == flow.n_store + flow.n_gmem + flow.zero_params + flow.launches + flow.n_args '
+         'and flow.ll_params == flow.n_store + flow.n_gmem + flow.zero and flow.ll_args == flow.n_args'),
         ('a stored member is stored, a kept one is not: st.global iff something is stored',
          '(ptx.st_global > 0) == (flow.n_store > 0)'),
         ('shared memory is the launch\'s (tree partials, on-chip rows): none static', 'ptxas.static_smem == 0'),
@@ -370,6 +371,53 @@ INTENT = {
         ('every member body inlined: no call left in PTX', 'ptx.call == 0'),
         ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
         applies_off="plan.kind == 'flow'", off=[('no streamed unit', 'flow.stream == 0')]),
+    # mojo-gaps `stream-regs` (func/stream.rs `plan_regs`): a streamed FFMA unit's loops are unrolled as planned
+    # (`unroll=<p>x<c>` on its flow line, `llvm.loop.unroll.count`) so the operands they keep in flight fit the cap
+    # its declared residency leaves a thread (`Gpu::reg_cap`: the register file per scheduler): the planned count
+    # (`sregs`) bounds what ptxas uses, nothing spills, and the declared blocks an SM are resident. OFF
+    # (`.off-stream-regs`): LLVM's unroll, the old count (the b32 decode stream: 212 needed, 168 left, 108 B spilled).
+    'stream-regs': dict(rule=True, applies_on="plan.kind == 'flow' and flow.stream == 1 and flow.unroll_c > 0", on=[
+        ('the planned count bounds the realized registers', 'ptxas.regs <= flow.sregs'),
+        ('no spill at the declared residency', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0'),
+        ('the declared blocks an SM are resident', 'occ.blocks_per_sm >= ptx.minnctapersm')],
+        applies_off="plan.kind == 'flow' and flow.stream == 1", off=[
+        ('no planned unroll', 'flow.unroll_c == 0')]),
+    # mojo-gaps `lane-stream` (func/stream/lanes.rs, choice.rs `lane_form`): a stream unit of few rows a block whose
+    # threads outnumber its row groups (`:ln<l>`: a decode step's one query row a block, its windows split over
+    # blocks) — the producer's products along its own `k` (`l` lanes a key: a shuffle butterfly of their partials),
+    # the scores through shared memory, the cells and folds a lane a key in copies, each copy's consumer over its
+    # share of the window's keys, summed after the last window; the windows still land by cp.async once a block,
+    # nothing axis-wide stored. OFF (`.off-lane-stream`): no such geometry (the row groups' stream or the split).
+    'lane-stream': dict(rule=True, applies_on="plan.kind == 'flow' and flow.stream_lanes > 0", on=[
+        ("the key's lanes combine by shuffles (SHFL)", 'ptx.shfl > 0'),
+        ('the windows land by cp.async (LDGSTS)', 'sass.ldgsts > 0'),
+        ('the block synchronizes its scores and copies', 'sass.bar > 0'),
+        ('the planned count bounds the realized registers', 'ptxas.regs <= flow.sregs'),
+        ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
+        applies_off="plan.kind == 'flow' and flow.stream == 1", off=[
+        ('no lane geometry', 'flow.stream_lanes == 0')]),
+    # mojo-gaps `split-skip` (func/stream/body.rs, guard.rs): a masked stream (`skip=on`: a decode row's keys past
+    # its position) split over blocks (`:s<n>`) — each block its slice of the rotated windows from the row block's
+    # band, its visible windows walked, the rest voted on by its own states, the slices' partials combined by the
+    # ticket (the workspace and counter in PTX). OFF (`.off-split-skip`): a masked stream is one block a row block.
+    'split-skip': dict(rule=True, applies_on="plan.kind == 'flow' and flow.stream == 1 and flow.skip == 1", on=[
+        ('the slices combine through the ticket (atom.acq_rel add)', 'ptx.ticket > 0'),
+        ('the blocks vote on their skipped windows (the block synchronizes)', 'sass.bar > 0'),
+        ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
+        applies_off="plan.kind == 'flow' and flow.stream == 1 and flow.skip == 1", off=[
+        ('one block a row block: no ticket', 'ptx.ticket == 0')]),
+    # endcheck-regressions `sm-share` (func/stream/choice.rs `stream_ns`, rules.rs `sm_share_ns`): a price rung — a
+    # DRAM-bound stream grid whose blocks do not divide over the SMs is priced to its busiest SMs' tail (`smtail=` on
+    # the flow line; `sm-share` in its rungs where the pick carries one). The kernel realizes the geometry the price
+    # chose (the `stream` / `split-skip` / `stream-regs` intents check it); here a priced tail must be the launched
+    # grid's — more blocks than SMs, not a multiple of them: the price modelled the grid that runs. Where the tail
+    # moved a pick (the b32 decode rows: the windows split in 8, no tail) the arm's diff is the evidence
+    # (`suite_diff.py --off sm-share`). OFF (`.off-sm-share`): no tail priced.
+    'sm-share': dict(rule=True, applies_on="plan.kind == 'flow' and flow.stream == 1", on=[
+        ("a priced tail is the launched grid's: more blocks than SMs, not a multiple of them",
+         'plan.gx > occ.sms and plan.gx % occ.sms != 0')],
+        applies_off="plan.kind == 'flow' and flow.stream == 1", off=[
+        ('no tail priced', 'flow.smtail == 0')]),
     # sweep-attention-2 `stream-mma` (func/stream.rs): a stream unit whose products each admit a 16-bit member folds
     # them on the warp matrix product (`:mma` in the stream label) — the threads in its accumulator layout, the row
     # operand's `a` fragments in registers (no panel), the producer's cells passed on as the consumer's `a`
@@ -406,6 +454,25 @@ INTENT = {
     # of the unit kernel; the norm cell's loads), per gapfix-rows-operands.md.
     'shfl-tree': dict(applies="plan.kind == 'flow'", note='unit lane trees: BAR / SHFL counts of the arm diff'),
     'iota-law': dict(applies=ANY, note='a captured iota read by its law: the cell body\'s loads, the arm diff'),
+    # host-issue `host-issue` (mojo-gaps root cause 3, gaps-disasm C1): the launch decisions that priced a launch's
+    # device boundary alone price the host's issue of it too (`DeviceCost::host_launch_ns`): a sliced unit's phases
+    # as launches against one launch, a retained row's split against the zero pass and launch it adds. A price, no
+    # kernel of its own: the arm diff is the decision (no suite program's text moves on the rtx-5080).
+    'host-issue': dict(applies=ANY, note='a launch price: the arm diff is the decision (slice launches, row-split)'),
+    # host-issue `unit-numbers` (mojo-gaps root cause 3): a cell reading numbers joins a flow unit — a host number
+    # (the loop counter) by value (`args=` on the unit's line, `i64 %a<j>` parameters), a device number as a member
+    # whole fold's value or its one-element buffer (`gmem=`) — and a whole fold reading a member grows the unit: the
+    # causal step's max -> exp -> sum, three launches before, one block. Realized: the arguments are the kernel's
+    # (one by-value parameter a number), the unit holds the cell beside its folds, bodies inlined, no spill; one
+    # launch a unit is `flow-host`'s. OFF (`.off-unit-numbers`): no unit takes a number (the cell launches alone,
+    # a whole fold reading it is its own unit).
+    'unit-numbers': dict(applies="plan.kind == 'flow' and flow.n_args > 0", on=[
+        ('each host number is a by-value kernel argument (i64 %a<j>), one a number', 'flow.ll_args == flow.n_args'),
+        ('the unit holds a cell beside its folds (the number-reading cell joined)',
+         "':cell:' in flow.members and ':rowfold:' in flow.members"),
+        ('every member body inlined: no call left in PTX', 'ptx.call == 0'),
+        ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
+        applies_off="plan.kind == 'flow'", off=[('no unit takes a host number', 'flow.n_args == 0')]),
     # sweep-attention `unit-uniform` (a fact arm): a stream unit whose tile reads an operand a captured number moves
     # (a head-group loop's counter) takes it as a pointer the launch moves (`moved=`); the kernel is the unmoved
     # group's stream. `.off-unit-uniform`: no unit holds such a tile (the split realization, each site alone).
@@ -505,10 +572,16 @@ INTENT = {
     # generic-fusion `window` (design §4/§7): a site whose reads are affine in the fold's derived axes (k÷div, k%div:
     # a 2-D convolution's taps) is a device site; the naive kernel walks k in order with constant divisors. Only a
     # window site's plan line carries `taps=` (the kernel exists only with the rung on: `.off-window` keeps it host).
-    'window': dict(applies="plan.kind == 'naive' and plan.taps != ''", on=[
+    # window-tiles: the taps share their loads — FFMA per global load at least 2 (mojo-gaps: the one-cell kernel's
+    # 0.5 passed every check here; `window-tile` blocks it, so its OFF arm is the MISMATCH this check reports). The
+    # window kernel (`kind=window`) is straight-line by construction: no loop for LLVM to unroll.
+    'window': dict(applies="plan.kind in ('naive', 'window') and plan.taps != ''", on=[
         ('no integer divide or remainder left: k÷div, k%div fold to induction variables', 'ptx.div_rem == 0'),
-        ('LLVM fully unrolled the constant-trip tap walk (loop-unroll FullyUnrolled)', 'remarks.opt.full_unroll >= 1'),
-        ('straight-line taps in SASS: one FFMA (or FMUL) per tap', 'sass.ffma + sass.fmul >= plan.k')]),
+        ('LLVM fully unrolled the constant-trip tap walk (loop-unroll FullyUnrolled), or no loop was emitted',
+         "plan.kind == 'window' or remarks.opt.full_unroll >= 1"),
+        ('straight-line taps in SASS: one FFMA (or FMUL) per tap', 'sass.ffma + sass.fmul >= plan.k'),
+        ('the taps share their loads: FFMA (or FMUL) per global load at least 2 (one cell a thread: 0.5)',
+         '(sass.ffma + sass.fmul) >= 2 * sass.ldg')]),
     # recurrence-precision `radix-tile`: a map/fold whose reads are affine per digit of the cell and tap indices
     # (constant div/mod splits: a convolution's implicit GEMM, `mapal_ir::RadixTile`) is the staged FMA tile; its plan
     # line names the digit-affine addresses (`radix=b,out`). `.off-radix-tile`: the nest cell (no smem, one thread per
@@ -723,6 +796,40 @@ INTENT = {
         ('one wave: the split grid is resident at ptxas registers + smem',
          'plan.gx * plan.gy * plan.S <= occ.blocks_per_sm * occ.sms'),
         ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')]),
+    # window-tiles `window-tile` (mojo-gaps root cause 2): a site the tile does not take whose operand's axes overlap
+    # (`overlap=` on its plan: a FIR's signal, a convolution's image) folds `R x V` cells a thread (`win=RxV`),
+    # straight-line, each operand's distinct elements over the thread's block loaded once (16-byte vectors where the
+    # layout proves them), sized from the register file (`win_regs`, `.minnctapersm` = `blocks_per_sm`): FFMA per
+    # load at the schedule's planned ratio (`win_ffma_ldg`), no more loads than planned, no integer divide or
+    # remainder, no spill, ptxas within the planned registers. OFF (`.off-window-tile`): one cell a thread, both
+    # operands loaded every tap (0.5 FFMA a load).
+    'window-tile': dict(rule=True, applies_on="plan.kind == 'window'", on=[
+        ('FFMA (or FMUL) per global load at least 85 % of the schedule`s (`win_ffma_ldg`; one cell a thread: 0.5)',
+         '100 * (sass.hot.ffma + sass.hot.fmul) * plan.win_loads >= 85 * plan.win_r * plan.win_v * plan.k * sass.hot.ldg'),
+        ('loads per cell as planned: at most `win_loads` a thread (LLVM may only merge them)',
+         'sass.hot.ldg <= plan.win_loads'),
+        ('the window by 16-byte loads (LDG.128)', 'sass.hot.ldg128 > 0'),
+        ('every product unrolled: R*V*K FFMA (or FMUL) a thread', 'sass.ffma + sass.fmul >= plan.win_r * plan.win_v * plan.k'),
+        ('no integer divide or remainder: every tap a constant offset of the block`s base', 'ptx.div_rem == 0'),
+        ('ptxas within the register file the geometry was sized for: its blocks an SM resident, no spill',
+         'occ.blocks_per_sm >= plan.blocks_per_sm and ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
+        applies_off="plan.kind == 'naive' and plan.get('overlap', '') != ''", off=[
+        ('one cell a thread: a load of each operand a tap (FFMA per load at most 1)',
+         '(sass.ffma + sass.fmul) <= sass.ldg')]),
+    # fill-along-k `k-groups` (mojo-gaps root cause 1): an under-filled one-cell kernel on the free face (`kg=` on its
+    # plan: the decode step's retained K / V row, one 256-thread block a matrix before) cuts each cell's fold inside the
+    # block — `kg` groups of `block / kg` cells, group q folding the q-th `k / kg` run in order — and a shared-memory
+    # tree of log2(kg) barriers combines the partials before one plain store: no atomic, no zero pass, one unsplit
+    # launch over `kg` times the blocks (it merges: `horizontal`). OFF (`.off-k-groups`): one chain a cell, no barrier.
+    'k-groups': dict(rule=True, applies_on="plan.kind == 'naive' and plan.get('kg', 1) > 1", on=[
+        ('the tree: a barrier a level (log2 kg BAR.SYNC)', 'sass.bar >= plan.kg.bit_length() - 1'),
+        ('the partials meet in shared memory: STS and LDS', 'sass.sts >= 1 and sass.lds >= 1'),
+        ('no atomic: the cell is stored once, plainly', 'sass.red + sass.redg + sass.atom + sass.atomg == 0'),
+        ('every cell once: blocks x cells a block = the site`s cells', 'plan.gx * plan.block == plan.rows * plan.c * plan.kg'),
+        ('a group folds k / kg steps: at least that many FFMA (or FMUL) a thread', 'sass.ffma + sass.fmul >= plan.k // plan.kg'),
+        ('no spill', 'ptxas.spill_st == 0 and ptxas.spill_ld == 0')],
+        applies_off="plan.kind == 'naive' and plan.get('kg', 1) == 1 and plan.get('combine', '') == 'none'", off=[
+        ('one chain a cell: no tree barrier', 'sass.bar == 0')]),
     # gemv-stream `vec-cells`: a streaming one-thread-per-cell kernel (`cells=` on its plan) whose layout proves the
     # 16-byte load of `b` folds `cells` adjacent lanes a thread — one LDG.128 of `b` and one load of `a` a `k` step,
     # `cells` FFMA each, the trip's loads issued before its FMAs. OFF (`.off-vec-cells`): one cell a thread, a

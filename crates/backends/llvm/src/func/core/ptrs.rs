@@ -54,6 +54,23 @@ impl<'a> FnEmit<'a> {
         src: &str,
         src_paths: &[Vec<u32>],
     ) {
+        self.copy_layout_skip(ty, dst, dst_paths, src, src_paths, &[]);
+    }
+
+    /// [`Self::copy_layout`] leaving the arrays at `skip` untouched (a
+    /// carried-through position: its bytes stand elsewhere, `frame/carry.rs`).
+    pub(in crate::func) fn copy_layout_skip(
+        &mut self,
+        ty: &Ty,
+        dst: &str,
+        dst_paths: &[Vec<u32>],
+        src: &str,
+        src_paths: &[Vec<u32>],
+        skip: &[Vec<u32>],
+    ) {
+        if skip.iter().any(|p| p.is_empty()) {
+            return;
+        }
         let d_ptr = dst_paths.iter().any(|p| p.is_empty());
         let s_ptr = src_paths.iter().any(|p| p.is_empty());
         match ty {
@@ -94,12 +111,13 @@ impl<'a> FnEmit<'a> {
                     ) else {
                         continue;
                     };
-                    self.copy_layout(
+                    self.copy_layout_skip(
                         &cty,
                         &df,
                         &sub_paths(dst_paths, k),
                         &sf,
                         &sub_paths(src_paths, k),
+                        &sub_paths(skip, k),
                     );
                 }
             }

@@ -11,6 +11,9 @@
       "include": "#strings"
     },
     {
+      "include": "#labels"
+    },
+    {
       "include": "#guards"
     },
     {
@@ -92,9 +95,53 @@
         }
       ]
     },
-    "guards": {
-      "comment": "Guard arrows (single lexemes, ADR-0010): the chrome reads as an arrow, the discriminant as what it is. The name right after one heads the arm's chain, a read: it is consumed here unscoped, or the binding / call rules would claim it (`-false-> b;`). Must precede #arrows and #operators or the bare `-` wins.",
+    "labels": {
+      "comment": "ADR-0012: a label, its sigil and name: a jump `-> :outer` (matched from its arrow, so it must precede #arrows) and a labeled block `:outer {` (or `:outer: f32 {`, a compute type) where a statement starts.",
       "patterns": [
+        {
+          "match": "(->)\\s*(:[a-z_]\\w*)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.arrow.mapal"
+            },
+            "2": {
+              "name": "entity.name.label.mapal"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[{;}]))\\s*(:[a-z_]\\w*)\\b(?=\\s*[{:])",
+          "captures": {
+            "1": {
+              "name": "entity.name.label.mapal"
+            }
+          }
+        }
+      ]
+    },
+    "guards": {
+      "comment": "Guard arrows (single lexemes, ADR-0010): the chrome reads as an arrow, the discriminant as what it is (a string arm's literal as a string). The name right after one heads the arm's chain, a read: it is consumed here unscoped, or the binding / call rules would claim it (`-false-> b;`). Must precede #arrows and #operators or the bare `-` wins.",
+      "patterns": [
+        {
+          "match": "(-)(\"(?:\\\\.|[^\"\\\\])*\")(->)(?:\\s*(?!(?:enumerate|to|widen|to_f8e4m3|to_f8e5m2|widen_f32|widen_f64|widen_i64|category|executor|println|to_bf16|f8e4m3|f8e5m2|to_f16|false|print|bf16|bool|fill|fold|iota|loop|read|sqrt|tf32|time|true|type|void|cos|exp|f16|f32|f64|i32|i64|map|mut|pub|ret|seq|sin|use|zip|fn|u8)\\b)([a-z_]\\w*))?",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.arrow.mapal"
+            },
+            "2": {
+              "name": "string.quoted.double.mapal",
+              "patterns": [
+                {
+                  "name": "constant.character.escape.mapal",
+                  "match": "\\\\[nt\"\\\\]"
+                }
+              ]
+            },
+            "3": {
+              "name": "keyword.operator.arrow.mapal"
+            }
+          }
+        },
         {
           "match": "(-)(true|false)(->)(?:\\s*(?!(?:enumerate|to|widen|to_f8e4m3|to_f8e5m2|widen_f32|widen_f64|widen_i64|category|executor|println|to_bf16|f8e4m3|f8e5m2|to_f16|false|print|bf16|bool|fill|fold|iota|loop|read|sqrt|tf32|time|true|type|void|cos|exp|f16|f32|f64|i32|i64|map|mut|pub|ret|seq|sin|use|zip|fn|u8)\\b)([a-z_]\\w*))?",
           "captures": {

@@ -38,7 +38,15 @@ pub(crate) fn device_module(
     for (f, _) in ir.funcs() {
         let rungs = host_rungs(profile, contract, arms);
         let plan = tile_plan(ir, f, profile, contract, arms);
-        let dev = placement(ir, f, &plan, profile, rungs.window, rungs.carry_made);
+        let dev = placement(
+            ir,
+            f,
+            &plan,
+            profile,
+            rungs.window,
+            rungs.carry_made,
+            rungs.distinct_price,
+        );
         // A retained site's restricted pass (S53) launches its one-row kernel.
         let retained = super::super::retain::retained_sites(ir, f, profile, rungs);
         // S54 `rowfold`: the device folds, and the sites that store for them.
@@ -517,8 +525,11 @@ pub(super) fn kernel_text(
         (None, Some(m), _) if m.fmt != MmaFmt::Tf32 => k.mma16(name, m),
         (None, Some(m), _) => k.mma(name, m),
         (None, None, Some(g)) => k.tiled(name, g),
+        (None, None, None) if l.win.is_some() && k.splitk == 1 && k.terms == 1 => {
+            k.window_cells(name, l.block, l.win.expect("a window tile"))
+        }
         (None, None, None) if l.cells > 1 => k.naive_cells(name, l.block, l.cells),
-        (None, None, None) => k.naive(name, l.block),
+        (None, None, None) => k.naive(name, l.block, l.kg),
     }
     k.stream_field();
     k.out

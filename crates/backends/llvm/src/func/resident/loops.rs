@@ -18,6 +18,32 @@ impl<'a> FnEmit<'a> {
             .filter(|mo| mo.op == Operation::Update && !self.update_aliases.contains_key(mo.target))
             .map(|mo| bytes(mo.target))
             .sum();
+        // So does a call whose callee carries an argument through its loop
+        // while the argument is read again here (`frame/carry.rs`).
+        let copy = copy
+            + plan
+                .decide_order
+                .iter()
+                .chain(&plan.advance_order)
+                .map(|&m| self.ir.morphism(m).expect("morphism resolves"))
+                .filter_map(|mo| match mo.op {
+                    Operation::Call(g) => Some((mo, g)),
+                    _ => None,
+                })
+                .flat_map(|(mo, g)| {
+                    let out = self.obj_ty(mo.target);
+                    self.call_carries(mo.target, g)
+                        .into_iter()
+                        .filter(|(_, arr)| arr.is_none())
+                        .map(move |(c, _)| {
+                            let ty = match c.out.first() {
+                                Some(&q) => out.component_ty(q).cloned(),
+                                None => Some(out.clone()),
+                            };
+                            ty.and_then(|t| lower_ty(&t)).map_or(0, |l| llt_bytes(&l))
+                        })
+                })
+                .sum::<u64>();
         if let Some(p) = &self.resident {
             // (A guard arm's work counts: the arm may run on every trip.)
             for &m in plan.decide_order.iter().chain(&plan.advance_order) {

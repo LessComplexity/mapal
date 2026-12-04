@@ -1,0 +1,31 @@
+// Values outside any function belong to the whole program. They never change,
+// and numbers among them are worked out before the program starts,
+// so `days` can even set an array's length.
+7 -> days;
+days * 24 -> hours;
+
+// `_` is what a type means by default: a Week is its array, wherever an array fits.
+type Week {
+    _: [f32; days]
+}
+
+// The warmest day, found with a fold as in the week program.
+fn warmest(week: Week) -> f32 {
+    (week[0], week) -> fold {
+        best, t -> (t > best) -> {
+            -true-> t;
+            -false-> best;
+        }
+    } -> ret;
+}
+
+fn main() {
+    hours -> println;
+
+    // The type after the name says these seven numbers are a Week.
+    [20.0, 22.0, 19.0, 25.0, 24.0, 18.0, 21.0] -> temps: Week;
+    temps -> warmest -> println;
+
+    // A Week reads like its array: this is the first day.
+    temps[0] -> println;
+}

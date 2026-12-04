@@ -30,7 +30,25 @@ use crate::plan::{FusionSpec, RewritePlan};
 ///   `Output` param→ret). Emits `alias[map_target] = arr` (P1: only a
 ///   `Temporary` target, never a Return writer).
 pub fn analyze_map_fusion(ir: &CategoryIr) -> RewritePlan {
+    analyze_map_fusion_fenced(ir, true)
+}
+
+/// [`analyze_map_fusion`] with the clock fence `fence` (window-tiles
+/// `clock-fence`): two maps fuse only within one clock epoch of their
+/// function ([`CategoryIr::clock_epoch`]) — the fused map sits where the later
+/// map does, so a map before a clock read fused into one after it would move
+/// its work across the read (the image's generator of `ewconvew` ran inside
+/// the timed region). `false`: the OFF arm, fusion across a clock read.
+pub fn analyze_map_fusion_fenced(ir: &CategoryIr, fence: bool) -> RewritePlan {
     let mut plan = RewritePlan::new();
+    let mut epochs: SecondaryMap<FuncId, SecondaryMap<MorphismId, u32>> = SecondaryMap::new();
+    let mut epoch = |m: MorphismId| -> Option<u32> {
+        let f = ir.try_owner(ir.morphism(m)?.target)?;
+        if !epochs.contains_key(f) {
+            epochs.insert(f, ir.clock_epoch(f));
+        }
+        epochs[f].get(m).copied()
+    };
     let scc = scc_membership(ir);
 
     // Overlapping chains fuse at most once per pass (the driver's fixpoint reaches
@@ -117,6 +135,19 @@ pub fn analyze_map_fusion(ir: &CategoryIr) -> RewritePlan {
             || !single_full_return_writer(ir, f_body)
             || !single_full_return_writer(ir, g_body)
         {
+            continue;
+        }
+
+        // The clock fence: both maps on one side of every clock read.
+        if fence && epoch(mid_ins[0]) != epoch(m_g) {
+            continue;
+        }
+
+        // ADR-0053 G5 (work written before a guard runs where written): the
+        // fused map sits where `g` does, in `g`'s arms, so an `f` written
+        // outside them that may trap or not end (its body) fuses into no
+        // later arm's map — there it would run only when the arm is taken.
+        if ir.arm_at(mid_ins[0]) != ir.arm_at(m_g) && ir.traps_where_written(mid_ins[0]) {
             continue;
         }
 

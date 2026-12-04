@@ -1,0 +1,7 @@
+// Printing from inside a map.
+fn main() {
+    // The cells of a map have no order, so a print inside one is refused.
+    3 -> iota -> map {
+        i -> i -> println
+    } -> printed;
+}

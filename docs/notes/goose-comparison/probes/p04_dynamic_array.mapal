@@ -1,0 +1,10 @@
+// Deliberately invalid probe (rejected by the parser today), so it is exempt from `mapal fmt`, which refuses invalid input.
+fn total(xs: [f32]) -> f32 {
+    (0.0, xs) -> fold {
+        acc, x -> acc + x
+    } -> ret;
+}
+
+fn main() {
+    [1.0, 2.0] -> total -> println;
+}

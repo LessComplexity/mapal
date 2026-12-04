@@ -34,8 +34,8 @@ use std::collections::BTreeMap;
 
 use mapal_syntax::{
     ArmPayload, Block, BlockItem, Chain, CollOp, Diagnostic, Expr, ExprKind, FnDecl, GenericParam,
-    GuardArm, Item, MemberField, Name, Program, SizeExpr, SizeKind, SourceLoc, Stage, StageKind,
-    StmtKind, TokenKind, TyKind, TypeDecl,
+    GuardArm, GuardDiscr, Item, MemberField, Name, Program, SizeExpr, SizeKind, SourceLoc, Stage,
+    StageKind, StmtKind, TokenKind, TyKind, TypeDecl,
 };
 
 pub type DefId = usize;
@@ -59,6 +59,8 @@ pub enum DefKind {
     SizeParam,
     /// A format parameter of a function or a type, `name: kind` (ADR-0051 D1).
     FormatParam,
+    /// A labeled block `:name { … }` (ADR-0012); `-> :name` jumps to it.
+    Label,
 }
 
 impl DefKind {
@@ -73,6 +75,7 @@ impl DefKind {
             DefKind::BodyParam => "body parameter",
             DefKind::SizeParam => "size parameter",
             DefKind::FormatParam => "format parameter",
+            DefKind::Label => "label",
         }
     }
 }
@@ -206,6 +209,8 @@ pub struct Analysis {
     pub lexical: Vec<(SourceLoc, Class)>,
     /// Struct-literal puns `T { name }`: one name, a field and a value.
     pub puns: Vec<SourceLoc>,
+    /// One-line guard arrows (ADR-0053 D3) and what each says.
+    pub guards: Vec<(SourceLoc, String)>,
 }
 
 impl Analysis {
@@ -219,6 +224,7 @@ impl Analysis {
             occs,
             lexical,
             puns,
+            guards,
             ..
         } = w;
         let mut a = Analysis {
@@ -229,6 +235,7 @@ impl Analysis {
             occs,
             lexical,
             puns,
+            guards,
         };
         a.occs.sort_by_key(|o| (o.span.start, o.span.end));
         a.lexical.sort_by_key(|(s, _)| (s.start, s.end));
@@ -253,6 +260,14 @@ impl Analysis {
     }
 
     /// A builtin or primitive name at `offset`.
+    /// The one-line guard arrow at `offset` and its hover text.
+    pub fn guard_at(&self, offset: u32) -> Option<(SourceLoc, String)> {
+        self.guards
+            .iter()
+            .find(|(s, _)| s.start <= offset && offset <= s.end)
+            .cloned()
+    }
+
     pub fn lexical_at(&self, offset: u32) -> Option<(SourceLoc, Class)> {
         self.lexical
             .iter()
@@ -280,6 +295,8 @@ impl Analysis {
             DefKind::Type => Class::Type,
             // `_` reads as the default interpretation, a lexical class.
             DefKind::Field if d.name == "_" => return None,
+            // A label's sigil says what it is (`:outer`): a lexical class.
+            DefKind::Label => return None,
             DefKind::Field if decl => Class::FieldDeclaration,
             DefKind::Field => Class::Field,
             // A format parameter is a generic parameter like a size: the
@@ -315,7 +332,8 @@ impl Analysis {
     pub fn visible_at(&self, offset: u32) -> Vec<DefId> {
         let mut by_name: BTreeMap<&str, DefId> = BTreeMap::new();
         for (id, d) in self.defs.iter().enumerate() {
-            if d.kind == DefKind::Field {
+            // A label is no value (`-> :name` names it, ADR-0012).
+            if matches!(d.kind, DefKind::Field | DefKind::Label) {
                 continue;
             }
             if !(d.visible.start <= offset && offset <= d.visible.end) {
@@ -393,10 +411,14 @@ struct Walker<'a> {
     /// formats (ADR-0051 D1).
     sizes: BTreeMap<String, DefId>,
     frames: Vec<Frame>,
+    /// The enclosing labeled blocks, innermost last (ADR-0012): their own
+    /// namespace, read only by `-> :name`.
+    labels: Vec<(String, DefId)>,
     /// Walking a top-level chain (its bindings are globals).
     top: bool,
     /// The final chain of a routing guard's exit arm being walked.
     exit_chain: Option<*const Chain>,
+    guards: Vec<(SourceLoc, String)>,
 }
 
 /// A stage's input: its type and, when it is the chain's head, the head.
@@ -422,8 +444,10 @@ impl<'a> Walker<'a> {
             global_sites: BTreeMap::new(),
             sizes: BTreeMap::new(),
             frames: Vec::new(),
+            labels: Vec::new(),
             top: false,
             exit_chain: None,
+            guards: Vec::new(),
         }
     }
 
@@ -470,17 +494,11 @@ fn elem_of(t: &Ty) -> Ty {
     }
 }
 
-/// Whether a guard arm ends in `-> loop` (lowering's `arm_is_routing`).
-fn arm_routes(p: &ArmPayload) -> bool {
-    final_chain(p).is_some_and(|c| {
-        matches!(
-            c.stages.last(),
-            Some(Stage {
-                kind: StageKind::LoopJump,
-                ..
-            })
-        )
-    })
+/// Whether a guard arm holds the arrow back, `-> loop` or `-> :label`, among
+/// its steps or through a trailing labeled block — lowering's own rule
+/// (`arm_is_routing`).
+fn arm_routes(src: &str, p: &ArmPayload) -> bool {
+    mapal_lower::arm_is_routing(src, p)
 }
 
 /// An arm's final chain: the chain payload, or a block's tail, else its last

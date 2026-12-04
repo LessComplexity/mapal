@@ -1,0 +1,15 @@
+// Print 3, 2, 1.
+fn main() {
+    mut n: i32 <- 3;
+
+    // A block named `loop`.
+    loop {
+        n -> println;
+
+        // The guard at its end decides.
+        (n > 1) -true-> {
+            n - 1 -> n;
+            -> loop;
+        }
+    }
+}

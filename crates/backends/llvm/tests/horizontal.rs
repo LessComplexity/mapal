@@ -7,7 +7,7 @@
 //! programs (`testgen::hz_prog_strategy`).
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -94,19 +94,13 @@ fn host_line(em: &Emission) -> String {
         .to_string()
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-3 * y.abs().max(1.0), past)
 }
 
 fn launches(err: &str) -> u64 {
@@ -155,7 +149,9 @@ fn decode_merges_its_rows_and_query() {
     // panel spills (three of the four unsplit tuples: 5 kernels, ptxas) are
     // refused — one merged tuple remains.
     assert_eq!(specs.len(), 1, "{specs:?}");
-    assert!(specs[0].contains("block=256 smem=0"), "{}", specs[0]);
+    // fill-along-k `k-groups`: each row pass's groups combine through
+    // 256 words of shared memory (the members' largest).
+    assert!(specs[0].contains("block=256 smem=1024"), "{}", specs[0]);
     let dev = on.device.as_deref().unwrap();
     for s in &specs {
         let name = field(s.trim(), "kernel");
@@ -257,7 +253,8 @@ fn decode_values_through_the_merged_launch() {
         last = d - 1
     );
     let ir = lower(&src);
-    let rr = run(&ir, 4_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let on = emulated(&ir, true);
     let off = emulated(&ir, false);
@@ -271,11 +268,11 @@ fn decode_values_through_the_merged_launch() {
         let (a, ea) = eon.run(&[("MAPAL_GPU_PICK", pick)]);
         let (b, eb) = eoff.run(&[("MAPAL_GPU_PICK", pick)]);
         assert!(
-            within(&a, &rr.output),
+            within(&a, &rr.output, &rr_past),
             "pick {pick} ON: {a:?} vs {:?}",
             rr.output
         );
-        assert!(within(&b, &rr.output), "pick {pick} OFF: {b:?}");
+        assert!(within(&b, &rr.output, &rr_past), "pick {pick} OFF: {b:?}");
         // Two launches fewer every trip after the first.
         assert_eq!(
             launches(&ea) + 2 * (trips - 1),
@@ -284,10 +281,13 @@ fn decode_values_through_the_merged_launch() {
         );
         for mode in ["1", "2"] {
             let (s, _) = eon.run(&[("MAPAL_GPU_PICK", pick), ("MAPAL_EMU_SERIAL", mode)]);
-            assert!(within(&s, &rr.output), "pick {pick} serial {mode}");
+            assert!(
+                within(&s, &rr.output, &rr_past),
+                "pick {pick} serial {mode}"
+            );
         }
         let (r, _) = eon.run(&[("MAPAL_GPU_PICK", pick), ("MAPAL_EMU_REVERSE", "1")]);
-        assert!(within(&r, &rr.output), "pick {pick} reverse");
+        assert!(within(&r, &rr.output, &rr_past), "pick {pick} reverse");
     }
 }
 
@@ -356,7 +356,8 @@ fn horizontal_on_generated_programs() {
         let mut cv = Cover::default();
         let src = testgen::hz_src(p);
         let ir = lower(&src);
-        let rr = run(&ir, 4_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "#{z}\n{src}");
         let on = emulated(&ir, true);
         let off = emulated(&ir, false);
@@ -408,25 +409,28 @@ fn horizontal_on_generated_programs() {
             let (a, ea) = &runs[0];
             let (b, eb) = eoff.run(&[("MAPAL_GPU_PICK", pick)]);
             assert!(
-                within(&a, &rr.output),
+                within(&a, &rr.output, &rr_past),
                 "#{z} pick {pick}: {a:?} vs {:?}\n{src}",
                 rr.output
             );
             assert!(
-                within(&a, &b),
+                within(&a, &b, &rr_past),
                 "#{z} pick {pick}: ON {a:?} OFF {b:?}\n{src}"
             );
             assert!(launches(ea) <= launches(&eb), "#{z} pick {pick}");
             cv.fewer += usize::from(launches(ea) < launches(&eb));
             for (mode, (s, _)) in ["1", "2"].iter().zip(&runs[1..3]) {
                 assert!(
-                    within(s, &rr.output),
+                    within(s, &rr.output, &rr_past),
                     "#{z} pick {pick} serial {mode}\n{src}"
                 );
             }
             // A grid's blocks in reverse: two members sharing bytes race.
             let (r, _) = &runs[3];
-            assert!(within(r, &rr.output), "#{z} pick {pick} reverse\n{src}");
+            assert!(
+                within(r, &rr.output, &rr_past),
+                "#{z} pick {pick} reverse\n{src}"
+            );
             cv.runs += 1;
         }
         cv
@@ -475,7 +479,8 @@ fn a_hoisted_zero_waits_for_the_merged_launch() {
     ))
     .unwrap();
     let ir = lower(&src);
-    let rr = run(&ir, 20_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 20_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     let Outcome::Done(_) = rr.outcome else {
         panic!("oracle: {:?}", rr.outcome);
     };
@@ -510,7 +515,7 @@ fn a_hoisted_zero_waits_for_the_merged_launch() {
     ] {
         let (out, err) = ex.run(&mode);
         assert!(
-            within(&out, &rr.output),
+            within(&out, &rr.output, &rr_past),
             "{mode:?}\n{out}\nwant\n{}\n{err}",
             rr.output
         );

@@ -205,6 +205,11 @@ impl<'a> FnEmit<'a> {
             }
             s
         };
+        // ADR-0053 G1: an arm keeps the work it shares with a site nested in
+        // it, so a strict nested site (its work in the flat walk, before the
+        // arm's branch) would read that work unwritten — its enclosers stay
+        // strict too (sites come nested-first: an encloser after its nest).
+        let mut strict: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
         for site in ir
             .guard_plan(f)
             .into_iter()
@@ -220,8 +225,10 @@ impl<'a> FnEmit<'a> {
                     matches!(morph.op, Operation::LoopEnter)
                         || cuda_in_scc.contains_key(morph.source)
                         || cuda_in_scc.contains_key(morph.target)
+                        || strict.contains_key(m)
                 });
             if touches_loop {
+                strict.insert(site.phi, ());
                 continue;
             }
             for &m in site.on_true.own.iter().chain(site.on_false.own.iter()) {

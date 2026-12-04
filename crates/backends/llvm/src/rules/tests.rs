@@ -32,7 +32,7 @@ struct Entry<'a> {
 /// `local-rtx-5080/hardware-properties.md`. The replay must find exactly
 /// these: a rule change that fixes one moves it out, one that breaks a
 /// measurement fails here.
-const OPEN: [(&str, &str, &str, &str); 22] = [
+const OPEN: [(&str, &str, &str, &str); 23] = [
     // The launch does not read whether its operands are in L2 (flushed
     // L2 wins, warm L2 and the composed MLP lose): `residence_plan`.
     ("asyncstage", "h100-pcie", "on", "l2-flushed"),
@@ -109,12 +109,67 @@ const OPEN: [(&str, &str, &str, &str); 22] = [
     // sites itself (the `l2-gate h100 on` line); this line keeps the old
     // gate's arms, so it stays open as their record.
     ("l2-gate", "h100", "off", "-"),
+    // cpu-track `panel-kc`: the rule (k past half a core's L2) says block; the
+    // KC trio's realization loses where it fires (4096², 26.8 vs 20.8 ms).
+    ("panel-kc", "rtx-5080", "off", "-"),
     // tensor-cores-2's GeForce bf16x2n line (pipe-bound at issue 0.38,
     // ~90 % of its bf16 pipe) left here: precision `split-rate` weighs
     // the split against the FFMA tile's achieved rate
     // (`Gpu::ffma_tile_flops_per_ns`, the rtx-5080's 32200 flops a ns:
     // 0.61 of its peak), not the FFMA peak — 512 / 2 against 1.6 x 156.
 ];
+
+/// window-tiles: the window site a `win=` replay condition names —
+/// `fir:<n>:<k>` (one row of `n` lanes, `s[t + k]`) or `conv:<n>:<q>` (`n ×
+/// n` cells, `img[(i + k÷q)·(n + q − 1) + j + k%q]`), the taps broadcast;
+/// or `gemv:<rows>:<c>:<k>` (the `k-groups` rule's row-major GEMV).
+fn window_site(spec: &str) -> mapal_ir::TileSite {
+    let d: Vec<&str> = spec.split(':').collect();
+    let n = |i: usize| d[i].parse::<u64>().expect(spec);
+    let read = |ci, ck, clane, ksplit| mapal_ir::TileRead {
+        slot: 0,
+        base: 0,
+        ci,
+        ck,
+        clane,
+        ksplit,
+        narrow: None,
+    };
+    let (rows, c, k, b) = match d[0] {
+        "fir" => (1, n(1), n(2), read(0, 1, 1, None)),
+        "conv" => {
+            let (w, q) = (n(1) + n(2) - 1, n(2));
+            let ks = mapal_ir::TileKSplit {
+                div: q,
+                cq: w,
+                cr: 1,
+            };
+            (n(1), n(1), q * q, read(w, 0, 1, Some(ks)))
+        }
+        // fill-along-k `k-groups`: a GEMV row `gemv:<rows>:<c>:<k>` (`a`
+        // row-major along `k`, `b` row-major `k × c`).
+        "gemv" => (n(1), n(2), n(3), read(0, n(2), 1, None)),
+        x => panic!("window site {x}"),
+    };
+    mapal_ir::TileSite {
+        rows,
+        c,
+        k,
+        a: match d[0] {
+            "gemv" => read(k, 1, 0, None),
+            _ => read(0, 1, 0, None),
+        },
+        b,
+        seed: mapal_ir::Value::F32(0.0),
+        elem: Ty::f32(),
+        mul_a_first: true,
+        add_acc_first: true,
+        radix: None,
+        tf32: false,
+        half: None,
+        post: None,
+    }
+}
 
 /// **hardware-properties: every cited measurement, replayed.** For each
 /// line of `rung_replay.tsv` with a winner, the rules over that part's
@@ -169,6 +224,24 @@ fn rung_rules_replay() {
         // hopper-wgmma `walk-reuse`: a walked bf16 site `MxNxK`, priced
         // as `func::gpu::WALK_ARMS` records it (`mma_walk_replay`).
         let mut walk = None;
+        // window-tiles `window-tile`: a measured window site, `fir:<n>:<k>`
+        // (`y[t] = Σ c[k]·s[t + k]`) or `conv:<n>:<q>` (an `n × n` output of
+        // `q × q` taps), priced by the rule over the part's properties.
+        let mut win = None;
+        let mut kg = None;
+        // mojo-gaps `stream-regs`: a stream kernel's `threads`, the blocks
+        // an SM its OFF arm declared and the registers it needs there
+        // (`spill=<threads>:<blocks>:<regs>`) — the cap the part's register
+        // file leaves (`Gpu::reg_cap`) holds none of it, and the residency
+        // the rule derives is below the declared one. `lane-stream`: the
+        // measured geometry `lanes=<b>:<kb>:<threads>:<k>` is one the part
+        // admits (`lane_form`; the pick is the stream rule's price over the
+        // program's facts).
+        let mut spill: Option<[u64; 3]> = None;
+        let mut lanes: Option<[u64; 4]> = None;
+        // endcheck-regressions `sm-share`: the measured stream grid's
+        // blocks (`grid=<blocks>`).
+        let mut grid: Option<u64> = None;
         for kv in cond.split(',') {
             let Some((k, v)) = kv.split_once('=') else {
                 continue;
@@ -194,6 +267,19 @@ fn rung_rules_replay() {
                 // gapfix `stream-ld`: the bytes of an operand the grid
                 // reads once.
                 "read_once" => read_once = Some(v.parse::<u64>().expect("read_once")),
+                "win" => win = Some(window_site(v)),
+                // fill-along-k: the site `k-groups` prices (its rule, on the
+                // free face where the fold regroups).
+                "kg" => kg = Some(window_site(v)),
+                "spill" => {
+                    let d: Vec<u64> = v.split(':').map(|x| x.parse().expect(line)).collect();
+                    spill = Some([d[0], d[1], d[2]]);
+                }
+                "lanes" => {
+                    let d: Vec<u64> = v.split(':').map(|x| x.parse().expect(line)).collect();
+                    lanes = Some([d[0], d[1], d[2], d[3]]);
+                }
+                "grid" => grid = Some(v.parse::<u64>().expect("grid")),
                 // wgmma-16bit: `a`'s home (read below).
                 "a" => {}
                 _ => {
@@ -252,7 +338,12 @@ fn rung_rules_replay() {
                 let mut v = r.get(e.rung) && guard;
                 // The site's side of the priced rules.
                 if let (Some(b), "row-split") = (row_bytes, e.rung) {
-                    v = v && row_split_pays(&g, b);
+                    v = v && row_split_pays(&g, b, r.host_issue);
+                }
+                // host-issue: its ON arm wins where the issue-priced split
+                // declines what the device-only price took (the lost split).
+                if let (Some(b), "host-issue") = (row_bytes, e.rung) {
+                    v = v && !row_split_pays(&g, b, true) && row_split_pays(&g, b, false);
                 }
                 if let (Some(rep), "pdl") = (repeats, e.rung) {
                     v = pdl_pays(&g, rep);
@@ -294,6 +385,27 @@ fn rung_rules_replay() {
                         .unwrap_or_else(|| panic!("{line}: no measured walk"));
                     let (price, rate) = a.price(&g);
                     v = v && price.pays(&g, rate);
+                }
+                if let (Some(site), "k-groups") = (&kg, e.rung) {
+                    let free = crate::GpuArms {
+                        free: true,
+                        ..crate::GpuArms::default()
+                    };
+                    v = v && crate::func::gpu::launch(site, p, fc != Face::Exact, free).kg > 1;
+                }
+                if let (Some(site), "window-tile") = (&win, e.rung) {
+                    v = v && crate::func::gpu::window_fit(site, p, &r).is_some();
+                }
+                if let (Some([t, n, regs]), "stream-regs") = (spill, e.rung) {
+                    v = v && g.reg_cap(t, n) < regs && g.blocks_for_regs(t, regs) < n;
+                }
+                if let (Some([b, kb, t, k]), "lane-stream") = (lanes, e.rung) {
+                    v = v
+                        && crate::func::flow::stream::lane_form(true, &[k], g.warp, t, b, kb, 1)
+                            .is_some();
+                }
+                if let (Some(b), "sm-share") = (grid, e.rung) {
+                    v = v && sm_share_tail(&g, b);
                 }
                 if let (Some(b), "stream-ld") = (read_once, e.rung) {
                     v = v && stream_ld_pays(&g, b);
@@ -348,7 +460,7 @@ fn rung_rules_replay() {
     }
     assert_eq!(open, OPEN.to_vec(), "measurements the rules do not pick");
     // The counts the evidence file reports.
-    assert_eq!((picked, null, mixed, open.len()), (181, 83, 18, 22));
+    assert_eq!((picked, null, mixed, open.len()), (198, 86, 18, 23));
 }
 
 /// precision `split-rate`: the split is weighed against the FFMA tile's
@@ -463,4 +575,54 @@ fn rungs_read_properties_never_names() {
     ] {
         assert!(!generic.gpu_rungs(2, true).get(n), "{n}");
     }
+}
+
+/// host-issue: a retained 256 × 256 `f32` row (a decode step's K / V row)
+/// saves more than the split's device boundaries on the RTX 4090 and 5080
+/// but less than the launches the host issues for it (`fill-along-k.md`:
+/// the 4090 lost 2.9 µs a site a step) — the price with the issue declines
+/// it, the device-only price took it; a part without a measured issue keeps
+/// the device price.
+#[test]
+fn row_split_prices_host_issue() {
+    for p in [crate::profile::RTX_4090, crate::profile::RTX_5080] {
+        let g = p.gpu().expect("a GPU");
+        assert!(row_split_pays(g, 262_144, false), "{}", p.name);
+        assert!(!row_split_pays(g, 262_144, true), "{}", p.name);
+    }
+    let g = crate::profile::RTX_3090.gpu().expect("a GPU");
+    assert_eq!(g.cost.map(|d| d.issue_ns), Some(0));
+    assert_eq!(
+        row_split_pays(g, 262_144, true),
+        row_split_pays(g, 262_144, false)
+    );
+}
+
+/// endcheck-regressions `sm-share`: the busiest SMs' tail of a memory-bound
+/// one-wave grid, at the measured decode stream (256 blocks over 84 SMs:
+/// `mem` 604.4 µs, the busiest SM's own pace 195.5 µs for its 4 blocks — 595
+/// µs for the SMs of 3, then 48.9 alone), and none where the blocks divide
+/// over the SMs, fit one a SM, or leave the busiest SMs sharing the level.
+#[test]
+fn sm_share_prices_the_busiest_tail() {
+    let ns = sm_share_ns(84, 256, 604.4, 195.5);
+    assert!((ns - 643.9).abs() < 0.5, "{ns}");
+    assert_eq!(sm_share_ns(84, 252, 604.4, 195.5), 604.4);
+    assert_eq!(sm_share_ns(84, 64, 151.1, 51.0), 151.1);
+    // 128 blocks: 44 SMs of 2 still share the level past the 40 of 1.
+    let half = sm_share_ns(84, 128, 302.2, 102.1);
+    assert!((half - 302.2).abs() < 1e-6, "{half}");
+    // Never below the shared level's time.
+    for blocks in [85u64, 100, 170, 200, 256, 300, 400] {
+        for own in [0.0, 50.0, 300.0, 600.0] {
+            assert!(sm_share_ns(84, blocks, 600.0, own) >= 600.0 - 1e-9);
+        }
+    }
+    let g = RTX_5080.gpu().expect("gpu");
+    assert!(sm_share_tail(g, 256) && sm_share_tail(g, 512));
+    assert!(!sm_share_tail(g, 252) && !sm_share_tail(g, 64) && !sm_share_tail(g, 420));
+    // The same windows split in two: 512 blocks over the scheduler's
+    // refills, 7 on the busiest SMs (618.4 / 617.9 measured).
+    let s2 = sm_share_ns(84, 512, 604.4, 171.0);
+    assert!((s2 - 619.3).abs() < 0.5, "{s2}");
 }

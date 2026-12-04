@@ -181,7 +181,10 @@ fn ty_has_token(ty: &Ty) -> bool {
 enum GuardFlavor {
     Host,
     Task,
-    TaskBody(u32),
+    /// A body a task's site runs: its traps record at the site's topo
+    /// position, or (`None`: sites at several positions share the body) at
+    /// the `@mapal_site` register the running site's task sets.
+    TaskBody(Option<u32>),
 }
 
 #[derive(Clone)]
@@ -197,17 +200,26 @@ struct FrameLayout {
     fields: SecondaryMap<ObjectId, FrameField>,
     order: Vec<ObjectId>,
     packed: SecondaryMap<MorphismId, PackedField>,
+    /// cpu-track `line-align`: `[p x i8]` padding before `order[i]` (0 = none),
+    /// so every bulk array starts on a cache line; empty = no padding.
+    pads: Vec<u64>,
+    /// The frame block's alignment (the line, under `line-align`).
+    align: u64,
 }
 
 impl FrameLayout {
     /// The literal-struct spelling of `%Frame` — the named-type definition's
     /// body, and the text `llt_bytes` sizes for the heap-lowering gate.
     fn struct_llt(&self) -> String {
-        let mut fields = self
-            .order
-            .iter()
-            .map(|o| self.fields[*o].llt.clone())
-            .collect::<Vec<_>>();
+        let mut fields = Vec::new();
+        for (i, o) in self.order.iter().enumerate() {
+            if let Some(&pad) = self.pads.get(i)
+                && pad > 0
+            {
+                fields.push(format!("[{pad} x i8]"));
+            }
+            fields.push(self.fields[*o].llt.clone());
+        }
         fields.extend((0..self.packed.len()).map(|_| "ptr".to_owned()));
         format!("{{ {} }}", fields.join(", "))
     }
@@ -247,6 +259,11 @@ struct HostEmit {
     /// the loop is entered — the per-iteration hook inside the cone comes too
     /// late for the first read (S24 review find).
     pre_loop: SecondaryMap<MorphismId, Vec<CheckpointEmit>>,
+    /// clock-order: the tasks held until the host has run a loop or a call
+    /// that reads the clock (`Task::release`; a packed site's pack, held to
+    /// its site's `Task::fence`), keyed by that loop's `LoopEnter` or the
+    /// call: the host releases them right after it emits it.
+    released: SecondaryMap<MorphismId, Vec<usize>>,
 }
 
 /// Per-function emission state (DESIGN Dat `FnCtx`). `slots` is partial — erased
@@ -702,6 +719,7 @@ struct PackedBuffer {
 
 /// Shared emission context for one gated tiled site's lane-loop trio: every
 /// SSA name and lowered type the seed/k/store loops need, built once per site.
+#[derive(Clone)]
 struct TileCtx {
     acc: String,
     acc_llt: String,
@@ -727,6 +745,9 @@ struct TileCtx {
     /// half of L2 at this site's element width.
     tile_kc: u64,
     packed: Option<PackedBuffer>,
+    /// cpu-track `panel-split`: the j-tile the packed buffer starts at (the
+    /// slice's own panel; `None` = the whole packed `b`, panel 0 first).
+    panel_jt0: Option<String>,
     contract_flag: &'static str,
 }
 
@@ -769,6 +790,7 @@ pub(crate) mod horizontal;
 mod hostpar;
 mod ops;
 mod packed;
+mod panels;
 pub(crate) mod resident;
 mod retain;
 pub(crate) mod rowfold;
@@ -777,6 +799,7 @@ mod tile;
 mod trio;
 mod vec;
 mod window;
+mod window_ssa;
 mod zero;
 
 // --- free helpers ---------------------------------------------------------

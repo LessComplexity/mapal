@@ -5,15 +5,20 @@ use super::*;
 // --- tokens ---------------------------------------------------------------
 
 #[test]
-fn token_in_phi() {
-    // A Phi branch of ty ((IoToken, i32), bool) → TokenInPhi.
+fn token_phi_over_one_fork_seals() {
+    // ADR-0053 I1 (was `TokenInPhi`): a Phi branch of ty `(IoToken, i32)`
+    // whose two slots are one fork's walks (both the input) is admitted and
+    // meets there; the result carries the token on.
     let pair = Ty::Tuple(vec![Ty::IoToken, Ty::i32()]);
     let (mut b, f) = one_fn(pair.clone(), pair.clone());
     let mut fb = b.build_fn(f).unwrap();
     let x = fb.input();
     let cond = fb.constant(Value::Bool(true), L).unwrap();
-    let e = fb.phi(x, x, cond, Dest::Fresh(None), L).unwrap_err();
-    assert_eq!(e, IrError::TokenInPhi);
+    let y = fb.phi(x, x, cond, Dest::Fresh(None), L).unwrap();
+    fb.output(y, None, L).unwrap();
+    fb.finish().unwrap();
+    let ir = b.seal(f).unwrap();
+    assert!(crate::validate::validate(&ir).is_empty());
 }
 
 #[test]
@@ -152,6 +157,72 @@ fn time_ms_rejects_non_token_source() {
     );
 }
 
+/// `p : IoToken → IoToken` (prints 7) and `main` looping twice over
+/// `(token, i)`: the loop state's token goes to `p` bare on the back route
+/// (`twice`: a second bare call on that route too) and to the exit route.
+fn bare_call_loop(twice: bool) -> Result<CategoryIr, IrError> {
+    let mut b = IrBuilder::new();
+    let p = b
+        .declare(FuncKind::Named, "p", Ty::IoToken, Ty::IoToken, L)
+        .unwrap();
+    {
+        let mut fb = b.build_fn(p).unwrap();
+        let t0 = fb.input();
+        let seven = fb.constant(Value::I32(7), L).unwrap();
+        let t1 = fb.println(t0, seven, L).unwrap();
+        fb.output(t1, None, L).unwrap();
+        fb.finish().unwrap();
+    }
+    let main = b
+        .declare(FuncKind::Named, "main", Ty::IoToken, Ty::IoToken, L)
+        .unwrap();
+    {
+        let mut fb = b.build_fn(main).unwrap();
+        let t0 = fb.input();
+        let zero = fb.constant(Value::I32(0), L).unwrap();
+        let init = fb.pack(&[t0, zero], Dest::Fresh(None), L).unwrap();
+        let lh = fb.begin_loop(init, L).unwrap();
+        let merge = fb.merge_of(&lh);
+        let tok = fb.proj(merge, 0, Dest::Fresh(None), L).unwrap();
+        let i = fb.proj(merge, 1, Dest::Fresh(None), L).unwrap();
+        let two = fb.constant(Value::I32(2), L).unwrap();
+        let go = fb
+            .binop(Operation::Lt, i, two, Dest::Fresh(None), L)
+            .unwrap();
+        let stop = fb.unop(Operation::Not, go, Dest::Fresh(None), L).unwrap();
+        let mut t1 = fb.call(p, tok, Dest::Fresh(None), L).unwrap();
+        if twice {
+            let t2 = fb.call(p, tok, Dest::Fresh(None), L).unwrap();
+            t1 = fb.pack(&[t1, t2], Dest::Fresh(None), L).unwrap();
+            t1 = fb.proj(t1, 0, Dest::Fresh(None), L).unwrap();
+        }
+        let one = fb.constant(Value::I32(1), L).unwrap();
+        let i2 = fb
+            .binop(Operation::Add, i, one, Dest::Fresh(None), L)
+            .unwrap();
+        let next = fb.pack(&[t1, i2], Dest::Fresh(None), L).unwrap();
+        fb.loop_back(&lh, next, go, L).unwrap();
+        fb.loop_exit(&lh, tok, stop, Dest::Ret { slot: None }, L)
+            .unwrap();
+        fb.end_loop(lh).unwrap();
+        fb.finish().unwrap();
+    }
+    b.seal(main)
+}
+
+#[test]
+fn a_bare_token_call_forks_a_loop() {
+    use crate::validate::validate;
+    // The loop fork is classified by what each token consumer reaches, not by
+    // its operation: a `Call` of an effectful function reading nothing but the
+    // token (`() -> p` in a loop, or an outlined loop whose inputs are all
+    // call-site constants) is the back route's consumer.
+    let ir = bare_call_loop(false).unwrap();
+    assert!(validate(&ir).is_empty(), "{:?}", validate(&ir));
+    // Two consumers on the back route and one on the exit: no fork.
+    assert_eq!(bare_call_loop(true).unwrap_err(), IrError::TokenNotLinear);
+}
+
 // --- struct name conflict -------------------------------------------------
 
 #[test]
@@ -246,4 +317,62 @@ fn recursive_call() {
     }
     let e = b.seal(f).unwrap_err();
     assert!(matches!(e, IrError::RecursiveCall { .. }));
+}
+
+#[test]
+fn settle_output_ty_before_writes_and_calls() {
+    // A callee declared with an open output (Unit), built while its caller
+    // is open: its output type settles once its body knows it; a write or a
+    // call fixes it (RetTypeMismatch after).
+    let mut b = IrBuilder::new();
+    let f = b
+        .declare(FuncKind::Named, "main", Ty::i32(), Ty::Bool, L)
+        .unwrap();
+    let mut fb = b.build_fn(f).unwrap();
+    let x = fb.input();
+    let g = fb
+        .module()
+        .declare(FuncKind::Named, "g", Ty::i32(), Ty::Unit, L)
+        .unwrap();
+    {
+        let mut gb = fb.module().build_fn(g).unwrap();
+        let y = gb.input();
+        let k = gb.constant(Value::I32(0), L).unwrap();
+        let r = gb.binop(Operation::Lt, y, k, Dest::Fresh(None), L).unwrap();
+        gb.settle_output_ty(Ty::Bool).unwrap();
+        gb.output(r, None, L).unwrap();
+        assert_eq!(
+            gb.settle_output_ty(Ty::i32()).unwrap_err(),
+            IrError::RetTypeMismatch
+        );
+        gb.finish().unwrap();
+    }
+    fb.call(g, x, Dest::Ret { slot: None }, L).unwrap();
+    fb.finish().unwrap();
+    let ir = b.seal(f).unwrap();
+    let out = ir.func(g).unwrap().output;
+    assert_eq!(ir.object(out).unwrap().ty, Ty::Bool);
+}
+
+#[test]
+fn settle_output_ty_after_a_call() {
+    // Once called, the callee's output type is the call's: it stays.
+    let mut b = IrBuilder::new();
+    let g = b
+        .declare(FuncKind::Named, "g", Ty::i32(), Ty::i32(), L)
+        .unwrap();
+    let f = b
+        .declare(FuncKind::Named, "main", Ty::i32(), Ty::i32(), L)
+        .unwrap();
+    {
+        let mut fb = b.build_fn(f).unwrap();
+        let x = fb.input();
+        fb.call(g, x, Dest::Ret { slot: None }, L).unwrap();
+        fb.finish().unwrap();
+    }
+    let mut gb = b.build_fn(g).unwrap();
+    assert_eq!(
+        gb.settle_output_ty(Ty::Bool).unwrap_err(),
+        IrError::RetTypeMismatch
+    );
 }

@@ -142,15 +142,16 @@ fn lower_src(src: &str) -> CategoryIr {
 /// and it is what makes a matmul site recognizable in the first place.
 fn emit_at(src: &str, target: &'static str, contract: bool) -> String {
     let ir = mapal_rewrite::rewrite(lower_src(src)).ir;
-    emit_with_opts(
-        &ir,
-        &EmitOpts {
-            contract,
-            target,
-            ..EmitOpts::exact()
-        },
-    )
-    .expect("emits")
+    let mut opts = EmitOpts {
+        contract,
+        target,
+        ..EmitOpts::exact()
+    };
+    // cpu-track `line-align` reads the L1d line, which `apple-m4-sme` declares
+    // and `apple-m` does not: the frame's padding is a property difference,
+    // not the rung's, so both sides lay the frame out the old way.
+    mapal_backend_llvm::flags::apply(&mut opts, "--gpu-off=line-align").expect("a rung");
+    emit_with_opts(&ir, &opts).expect("emits")
 }
 
 fn assert_no_sme(ll: &str, why: &str) {

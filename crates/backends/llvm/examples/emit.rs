@@ -91,7 +91,11 @@ fn main() -> ExitCode {
         }
     };
     let ir = if rewrite {
-        let r = mapal_rewrite::rewrite(ir);
+        // window-tiles `clock-fence`: its OFF arm is the rewrite's.
+        let fence = mapal_rewrite::RewriteOpts {
+            clock_fence: !opts.gpu.off.clock_fence,
+        };
+        let r = mapal_rewrite::rewrite_opts(ir, fence);
         r.ir
     } else {
         ir

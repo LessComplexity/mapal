@@ -532,7 +532,7 @@ fn check(clang: &str, i: usize, p: &testgen::Wgmma16Prog) -> Cover {
             let (y, w, m) = (g[2 * q], weak[2 * q], weak[2 * q + 1]);
             let tol = 2.0 * c * m + rel * w.abs();
             assert!(
-                (y - w).abs() <= tol,
+                mapal_ir::face_admits(y, w, tol, None),
                 "{what} pair {q}: {y} vs {w} (M {m}, tol {tol})\n{src}"
             );
         }

@@ -1,0 +1,7 @@
+fn main() {
+    4 -> iota -> map {
+        i -> i -> println;
+        i
+    } -> xs;
+    xs[0] -> println;
+}

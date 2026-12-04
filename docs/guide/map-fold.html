@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>map and fold — the Mapal guide</title>
+<meta name="description" content="A new value for every cell, and many values combined into one.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="values.html">
+<link rel="next" href="guards.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>6 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html" aria-current="page">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 6 of 15">
+<a href="values.html" rel="prev">← <span class="t">Values and functions</span><span class="s">Previous</span></a>
+<span class="of">Chapter 6 of 15</span>
+<a href="guards.html" rel="next"><span class="t">Guards</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:40%"></i></div>
+<h1>map and fold</h1>
+<!-- guide:content begin -->
+<p class="lede">The two steps most Mapal programs are built from: <code>map</code> makes a new value for every cell of an array, and <code>fold</code> combines many values into one.</p>
+<p>To do something to every item you may write a <code>for</code> loop, call <code>.map()</code>, or use a list comprehension; to combine them, an accumulator loop or <code>reduce</code>. <code>map</code> and <code>fold</code> are those, with two differences: a <code>map</code> states that its cells are independent, and a <code>fold</code> puts its starting value first.</p>
+<div class="compare">
+  <div><p class="cmp-h">In JavaScript</p><!-- code:hl begin lang=javascript --><pre class="known" data-lang="javascript"><code>squares <span class="mp-operator">=</span> numbers<span class="mp-punctuation">.</span><span class="mp-function">map</span><span class="mp-punctuation">(</span>i <span class="mp-operator">=&gt;</span> i <span class="mp-operator">*</span> i<span class="mp-punctuation">)</span><span class="mp-punctuation">;</span>
+
+total <span class="mp-operator">=</span> digits<span class="mp-punctuation">.</span><span class="mp-function">reduce</span><span class="mp-punctuation">(</span>
+    <span class="mp-punctuation">(</span>sum<span class="mp-punctuation">,</span> d<span class="mp-punctuation">)</span> <span class="mp-operator">=&gt;</span> sum <span class="mp-operator">+</span> d<span class="mp-punctuation">,</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span><span class="mp-punctuation">;</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from map.mapal and fold.mapal</span></p><!-- mapal:hl begin id=cmp-map excerpt=docs/guide/programs/map.mapal:7-9 --><pre class="hl"><code><span class="mp-variable">numbers</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter-declaration">i</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">i</span> <span class="mp-operator">*</span> <span class="mp-parameter">i</span>
+<span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">squares</span><span class="mp-punctuation">;</span></code></pre><!-- mapal:hl end -->
+<!-- mapal:hl begin id=cmp-fold excerpt=docs/guide/programs/fold.mapal:6-8 --><pre class="hl"><code><span class="mp-punctuation">(</span><span class="mp-number">0</span><span class="mp-punctuation">,</span> <span class="mp-variable">digits</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">d</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">d</span>
+<span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">total</span><span class="mp-punctuation">;</span></code></pre><!-- mapal:hl end --></div>
+</div>
+<h2>map: every cell on its own</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-map src=docs/guide/programs/map.mapal show=inline title="map" --><figure class="hl-demo" id="src-map"><pre class="hl" id="src-map-src"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// `iota` makes the numbers 0, 1, 2, ... up to the size: here 0 to 7.</span>
+    <span class="mp-number">8</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">iota</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">numbers</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `map` makes one new value per cell: `i` stands for the cell, and the body's last line</span>
+    <span class="mp-comment">// is its new value. No cell sees another, so they can all be computed at once.</span>
+    <span class="mp-variable">numbers</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">i</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">i</span> <span class="mp-operator">*</span> <span class="mp-parameter">i</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">squares</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">squares</span><span class="mp-punctuation">[</span><span class="mp-number">7</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A map body may read other values by name: every price gets the same tax.</span>
+    <span class="mp-punctuation">[</span><span class="mp-float">1.5</span><span class="mp-punctuation">,</span> <span class="mp-float">2.0</span><span class="mp-punctuation">,</span> <span class="mp-float">4.0</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">prices</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-number">3</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+    <span class="mp-float">1.25</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">tax</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">prices</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">p</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">p</span> <span class="mp-operator">*</span> <span class="mp-variable">tax</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">with_tax</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">with_tax</span><span class="mp-punctuation">[</span><span class="mp-number">2</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `zip` pairs two arrays cell by cell: pair.0 comes from the first, pair.1 from the second.</span>
+    <span class="mp-punctuation">(</span><span class="mp-punctuation">[</span><span class="mp-number">1</span><span class="mp-punctuation">,</span> <span class="mp-number">2</span><span class="mp-punctuation">,</span> <span class="mp-number">3</span><span class="mp-punctuation">]</span><span class="mp-punctuation">,</span> <span class="mp-punctuation">[</span><span class="mp-number">10</span><span class="mp-punctuation">,</span> <span class="mp-number">20</span><span class="mp-punctuation">,</span> <span class="mp-number">30</span><span class="mp-punctuation">]</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">zip</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">pair</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">pair</span><span class="mp-punctuation">.</span><span class="mp-number">0</span> <span class="mp-operator">*</span> <span class="mp-parameter">pair</span><span class="mp-punctuation">.</span><span class="mp-number">1</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">products</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">products</span><span class="mp-punctuation">[</span><span class="mp-number">2</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>map — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/map.mapal"><code>docs/guide/programs/map.mapal</code></a>, 25 lines</span><button type="button" class="hl-copy" data-copy="src-map-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-map kind=cmd file=docs/guide/programs/map.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp map.mapal</span>
+49
+5
+90</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>The important promise of <code>map</code> is that <strong>every cell is independent</strong>. That one fact is what lets the compiler spread the work across CPU cores or thousands of GPU threads without you saying how. It is also why a map body cannot print: its cells have no order.</p>
+<!-- exposition:gen id=out-print-in-map kind=cmd file=docs/guide/programs/errors/print-in-map.mapal fail=1 begin -->
+<div class="io"><pre class="out term err"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp print-in-map.mapal</span>
+print-in-map.mapal:5:16 error[L1605] (lower) a map/fold body cannot print, read the clock or call something that does: its cells have no set order (they may run in parallel). Map to values, then print the result (`arr -&gt; map { a -&gt; a * 2 }`)</code></pre></div>
+<!-- exposition:gen end -->
+<h2>fold: combining</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-fold src=docs/guide/programs/fold.mapal show=inline title="fold" --><figure class="hl-demo" id="src-fold"><pre class="hl" id="src-fold-src"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">[</span><span class="mp-number">3</span><span class="mp-punctuation">,</span> <span class="mp-number">1</span><span class="mp-punctuation">,</span> <span class="mp-number">4</span><span class="mp-punctuation">,</span> <span class="mp-number">1</span><span class="mp-punctuation">,</span> <span class="mp-number">5</span><span class="mp-punctuation">,</span> <span class="mp-number">9</span><span class="mp-punctuation">,</span> <span class="mp-number">2</span><span class="mp-punctuation">,</span> <span class="mp-number">6</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">digits</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">i32</span><span class="mp-punctuation">;</span> <span class="mp-number">8</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A running total: start from 0. `sum` is the total so far, `d` the next item,</span>
+    <span class="mp-comment">// and the body's result becomes the new `sum`.</span>
+    <span class="mp-punctuation">(</span><span class="mp-number">0</span><span class="mp-punctuation">,</span> <span class="mp-variable">digits</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">d</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">d</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">total</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">total</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Any way of combining works. Start from the first digit and keep the larger value</span>
+    <span class="mp-comment">// at every step (the guard picks one of two values; guards get their own chapter).</span>
+    <span class="mp-punctuation">(</span><span class="mp-variable">digits</span><span class="mp-punctuation">[</span><span class="mp-number">0</span><span class="mp-punctuation">]</span><span class="mp-punctuation">,</span> <span class="mp-variable">digits</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">best</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">d</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">d</span> <span class="mp-operator">&gt;</span> <span class="mp-parameter">best</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-parameter">d</span><span class="mp-punctuation">;</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-parameter">best</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">largest</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">largest</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>fold — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/fold.mapal"><code>docs/guide/programs/fold.mapal</code></a>, 20 lines</span><button type="button" class="hl-copy" data-copy="src-fold-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-fold kind=cmd file=docs/guide/programs/fold.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp fold.mapal</span>
+31
+9</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>A fold says how values combine, not in what order, so the compiler may split the work into parts and combine the parts at the end. With whole numbers the answer is always the same. With floating point, adding in a different order can change the last digits, so Mapal promises each result <strong>within a stated error bound</strong>, not bit for bit. The interpreter can tell you that bound, one line per printed number, here for the week program from <a href="dataflow.html">Thinking in dataflow</a>:</p>
+<!-- exposition:gen id=out-bound kind=cmd file=docs/guide/programs/week.mapal cmds="run --interp --bound" begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp --bound week.mapal</span>
+2.029964870027412e-5
+0e0</code></pre></div>
+<!-- exposition:gen end -->
+<p>The average is correct to within about 0.00002; the warmest day is exact.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="values.html"><span>Previous</span><b>Values and functions</b></a>
+<a class="next" href="guards.html"><span>Next</span><b>Guards</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

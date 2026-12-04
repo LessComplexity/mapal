@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Backends and where things stand — the Mapal guide</title>
+<meta name="description" content="What runs today, how new hardware comes in, and what the language cannot do yet.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="cpu-gpu.html">
+<link rel="next" href="tools.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>13 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html" aria-current="page">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 13 of 15">
+<a href="cpu-gpu.html" rel="prev">← <span class="t">One program, CPU and GPU</span><span class="s">Previous</span></a>
+<span class="of">Chapter 13 of 15</span>
+<a href="tools.html" rel="next"><span class="t">Tools</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:87%"></i></div>
+<h1>Backends and where things stand</h1>
+<!-- guide:content begin -->
+<p class="lede">Mapal is a research compiler, built in the open. Here is what works today and what does not, plainly.</p>
+<div class="status">
+  <div><h3>Runs today</h3><ul><li>the interpreter, which defines what every program means</li><li>CPUs, compiled through LLVM; the test suite runs on Linux and macOS</li><li>NVIDIA GPUs: compiled through LLVM to PTX, run with CUDA</li><li>editor support for Neovim and VS Code</li></ul></div>
+  <div><h3>How new hardware comes in</h3><ul><li>a new chip of a kind already supported needs only its measured properties</li><li>a new kind of hardware, such as another GPU maker's chips, needs its own backend, which describes the machine as facts</li><li>either way, programs never change</li></ul></div>
+  <div><h3>Next on the roadmap</h3><ul><li>one cost model that chooses the mapping (today rules over the same facts choose it)</li><li>an AMD GPU backend</li><li>a PyTorch importer</li><li>later, hardware design (ASICs) from the same programs</li></ul></div>
+</div>
+<p>None of those future targets exists yet: no AMD, FPGA or ASIC backend runs today. Details: <a href="https://github.com/LessComplexity/mapal/blob/main/docs/STATUS.md">status</a> and <a href="https://github.com/LessComplexity/mapal/blob/main/docs/roadmap.md">roadmap</a>.</p>
+<h2 id="not-yet">Not there yet</h2>
+<p>Some things you may reach for are not in the language yet. Each is refused with a named error rather than half-working. These are the errors you get today:</p>
+<!-- exposition:gen id=gaps kind=gaps files=docs/guide/programs/not-yet/recursion.mapal,docs/guide/programs/not-yet/text-from-guard.mapal,docs/guide/programs/not-yet/string-argument.mapal,docs/guide/programs/not-yet/print-array.mapal,docs/guide/programs/not-yet/function-value.mapal,docs/guide/programs/not-yet/dynamic-array.mapal,docs/guide/programs/not-yet/enum.mapal begin -->
+<div class="gaps"><div class="gap"><pre class="hl"><code><span class="mp-comment">// A function that calls itself.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">factorial</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">n</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">n</span> <span class="mp-operator">-</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">factorial</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">rest</span><span class="mp-punctuation">;</span>
+    <span class="mp-parameter">n</span> <span class="mp-operator">*</span> <span class="mp-variable">rest</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">5</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">factorial</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>recursion.mapal:2:4 error[L1008] (lower) recursive call cycle: factorial -&gt; factorial (recursion is out of Core)</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// Choosing a piece of text with a guard.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">3</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">x</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">(</span><span class="mp-variable">x</span> <span class="mp-operator">&gt;</span> <span class="mp-number">2</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-string">"big"</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-string">"small"</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">word</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">word</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>text-from-guard.mapal:4:13 error[L1206] (lower) a string is printed, compared or matched by a guard, never passed, stored or returned</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// Passing text to a function.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">shout</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">word</span><span class="mp-punctuation">:</span> <span class="mp-variable">str</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">0</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-string">"hello"</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">shout</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>string-argument.mapal:2:16 error[L1102] (lower) unknown type `str`: a type is a number format, `bool`, a declared type, or a format parameter declared after the function or type name (`fn f&lt;…, str: float&gt;`, ADR-0051)</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// Printing a whole array.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">[</span><span class="mp-number">1</span><span class="mp-punctuation">,</span> <span class="mp-number">2</span><span class="mp-punctuation">,</span> <span class="mp-number">3</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">numbers</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">i32</span><span class="mp-punctuation">;</span> <span class="mp-number">3</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">numbers</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>print-array.mapal:4:16 error[L1207] (lower) cannot print `[i32; 3]`</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// Passing a function around as a value.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">double</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">x</span> <span class="mp-operator">*</span> <span class="mp-number">2</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-function">double</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">step</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>function-value.mapal:7:5 error[L1105] (lower) function `double` used as a value</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// An array whose length is not known.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">total</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">xs</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">i32</span><span class="mp-punctuation">]</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">(</span><span class="mp-number">0</span><span class="mp-punctuation">,</span> <span class="mp-parameter">xs</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">x</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">x</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">[</span><span class="mp-number">1</span><span class="mp-punctuation">,</span> <span class="mp-number">2</span><span class="mp-punctuation">,</span> <span class="mp-number">3</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">total</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>dynamic-array.mapal:2:14 error[P0104] (parse) dynamic array / slice types (`[T]`) are out of Mapal-Core (HANDOFF §4); planned for Core+1</code></pre></div>
+<div class="gap"><pre class="hl"><code><span class="mp-comment">// A type with variants.</span>
+<span class="mp-keyword">type</span> <span class="mp-type-declaration">Shape</span> <span class="mp-punctuation">{</span>
+    <span class="mp-operator">-</span><span class="mp-type">Circle</span><span class="mp-punctuation">(</span><span class="mp-primitive">f32</span><span class="mp-punctuation">)</span>
+    <span class="mp-operator">-</span><span class="mp-type">Square</span><span class="mp-punctuation">(</span><span class="mp-primitive">f32</span><span class="mp-punctuation">)</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><pre class="out err"><code>enum.mapal:3:5 error[P0105] (parse) enum/coproduct variants in a `type` body are out of Mapal-Core (HANDOFF §4); planned for Core+1 coproducts</code></pre></div></div>
+<!-- exposition:gen end -->
+<p>Ways around them today: a <code>loop</code> instead of recursion; choose a number in a guard, or print inside its arm, instead of taking text out of it; print an array's cells one by one; give every array its length in its type, with <a href="types.html#generic">size-generic functions</a> when it varies.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="cpu-gpu.html"><span>Previous</span><b>One program, CPU and GPU</b></a>
+<a class="next" href="tools.html"><span>Next</span><b>Tools</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

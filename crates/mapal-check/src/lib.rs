@@ -10,6 +10,9 @@
 //! - **Pass 2 — E2 effect legality** (T0201, `effects`): no effectful morphism
 //!   inside a parallel-fanout branch (§4), the node-kind-keyed walk (`Fanout`
 //!   opens the illegal context; `SeqBlock` recurses sticky — ADR-0019).
+//! - **Pass 3 — unused values in guard arms** (L1414, a warning: ADR-0053,
+//!   `unused_arm`): a named value written in an arm that nothing reads. It
+//!   runs only when its arm is taken; the program is accepted.
 //!
 //! Determinism is sacred (C-check-5): no `HashMap` anywhere; exclusivity
 //! findings in `funcs()` insertion order, then effect findings in tree walk
@@ -18,6 +21,7 @@
 mod diag;
 mod effects;
 mod exclusivity;
+mod unused_arm;
 
 // `diag` (TCode + the diag constructor) stays crate-private, mirroring
 // mapal-lower (only `pub fn lower` is exported; LCode/diag are internal). The
@@ -28,8 +32,8 @@ use mapal_syntax::{Diagnostic, Program};
 
 /// Check a sealed, `validate()`-clean program (DESIGN §1).
 ///
-/// Empty vec = accept. Non-empty = reject; diagnostics are
-/// [`mapal_syntax::Diagnostic`] with `severity: Error`, `fix: None`.
+/// No error = accept: an `Error` diagnostic (a T-code) rejects, a `Warning`
+/// (L1414) is reported and accepted; `fix: None`.
 ///
 /// `source`, `program`, and `ir` must be the same source's `parse`/`lower`
 /// (the standard `parse → lower → check` pipeline). Mismatched inputs are a
@@ -50,5 +54,6 @@ pub fn check(source: &str, program: &Program, ir: &CategoryIr) -> Vec<Diagnostic
     // findings (tree walk order) — the C-check-5 determinism order.
     exclusivity::check(ir, &mut out);
     effects::check(source, program, ir, &mut out);
+    unused_arm::check(ir, &mut out);
     out
 }

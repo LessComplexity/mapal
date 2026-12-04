@@ -1,0 +1,8 @@
+// Passing a function around as a value.
+fn double(x: i32) -> i32 {
+    x * 2
+}
+
+fn main() {
+    double -> step;
+}

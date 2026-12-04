@@ -22,12 +22,14 @@ fn arg(v: i32) -> RValue {
     RValue::Scalar(Value::I32(v))
 }
 
-/// Review find [0]: nested-site subtraction cascades the loop's payload
-/// consumers out of the arm; the re-close must then drop the unit's handle
+/// Review find [0]: nested-site subtraction cascaded the loop's payload
+/// consumers out of the arm, and the re-close had to drop the unit's handle
 /// too (re-tested with the join predicate), or the un-gated survivors read an
 /// object the gated loop never wrote — an interp PANIC on a valid graph.
-/// Post-fix: the handle is dropped, the loop runs unconditionally, and the
-/// body's `7 / i` (i from 0) traps — the strict meaning.
+/// ADR-0053 G1: subtraction takes the nested site's FINAL work and the
+/// re-close counts a consumer the nested site owns as covered, so the payload
+/// consumers stay with the outer arm and the loop stays gated: `a = -1` (arm
+/// not taken) is `Done(1)`, `a = 1` runs the loop and its `7 / 0` traps.
 #[test]
 fn reclose_drops_the_handle_when_the_units_outputs_leak() {
     for a in [-1i32, 1] {
@@ -73,12 +75,28 @@ fn reclose_drops_the_handle_when_the_units_outputs_leak() {
         }
         let ir = b.seal(f).unwrap();
         assert!(validate(&ir).is_empty());
-        // Pre-fix this PANICKED (`read before write`) for both inputs. The
-        // strict meaning is a trap: the loop is not arm-exclusive after
-        // subtraction, so it runs, and `7 / 0` fires on the first iteration.
+        // Pre-fix this PANICKED (`read before write`) for both inputs; then
+        // the cascade ran the loop unconditionally (Trapped for both). The
+        // loop is the outer true arm's: it runs only when `p > 0`.
         let rr = std::panic::catch_unwind(|| eval_call(&ir, ir.entry(), arg(a), BUDGET))
             .expect("interp must never panic on a valid graph");
-        assert!(matches!(rr, Outcome::Trapped(_)), "a={a}: {:?}", rr);
+        if a > 0 {
+            assert!(matches!(rr, Outcome::Trapped(_)), "a={a}: {:?}", rr);
+        } else {
+            assert!(
+                matches!(rr, Outcome::Done(RValue::Scalar(Value::I32(1)))),
+                "a={a}: {:?}",
+                rr
+            );
+        }
+        let res = rewrite(ir);
+        assert!(validate(&res.ir).is_empty());
+        let rw = eval_call(&res.ir, res.ir.entry(), arg(a), BUDGET);
+        assert_eq!(
+            std::mem::discriminant(&rw),
+            std::mem::discriminant(&rr),
+            "a={a}: rewritten {rw:?} vs raw {rr:?}"
+        );
     }
 }
 

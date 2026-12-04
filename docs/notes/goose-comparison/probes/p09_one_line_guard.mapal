@@ -1,0 +1,7 @@
+// Deliberately invalid probe (rejected by the parser today), so it is exempt from `mapal fmt`, which refuses invalid input.
+fn main() {
+    3 -> s;
+    s -3-> {
+        7 -> println;
+    }
+}

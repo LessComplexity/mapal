@@ -19,6 +19,22 @@ pub(super) fn combine(
         return mma_combine(l, &m, site, profile, order, arms);
     }
     let gpu = profile.gpu().expect("a GPU site has a GPU profile");
+    // fill-along-k: the split is weighed against the one-cell grid (the
+    // k-groups kernel is the ordered realization's own fill, [`kgroup_fit`]).
+    let one;
+    let l = match l.kg > 1 {
+        true => {
+            one = Launch {
+                gx: cell_blocks(site, 1),
+                gy: 1,
+                smem: 0,
+                kg: 1,
+                ..*l
+            };
+            &one
+        }
+        false => l,
+    };
     let rungs = l.rungs;
     let e = elem_bytes_of(&site.elem);
     let panels = site.k / l.tiled.map_or(1, |g| g.bk);

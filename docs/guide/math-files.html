@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Math, files and number formats — the Mapal guide</title>
+<meta name="description" content="sqrt, exp, sin and cos; reading a file; bf16 and its conversions.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="types.html">
+<link rel="next" href="compile.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>10 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html" aria-current="page">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 10 of 15">
+<a href="types.html" rel="prev">← <span class="t">Top-level values, types and generic functions</span><span class="s">Previous</span></a>
+<span class="of">Chapter 10 of 15</span>
+<a href="compile.html" rel="next"><span class="t">From code to a running program</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:67%"></i></div>
+<h1>Math, files and number formats</h1>
+<!-- guide:content begin -->
+<p class="lede">Math functions, data from files, and smaller number formats for big data.</p>
+<h2>Math</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-math src=docs/guide/programs/math.mapal show=inline title="Math" --><figure class="hl-demo" id="src-math"><pre class="hl" id="src-math-src"><code><span class="mp-comment">// Math functions are steps in a pipeline, like everything else: x -&gt; sqrt, never sqrt(x).</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-float">2.0</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">f32</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">x</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">sqrt</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">x</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">exp</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// sin and cos take an angle in radians.</span>
+    <span class="mp-float">0.5</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">angle</span><span class="mp-punctuation">:</span> <span class="mp-primitive">f32</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">angle</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">sin</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">s</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">angle</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">cos</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">c</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">s</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">c</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A quick check: sin² + cos² is 1.</span>
+    <span class="mp-variable">s</span> <span class="mp-operator">*</span> <span class="mp-variable">s</span> <span class="mp-operator">+</span> <span class="mp-variable">c</span> <span class="mp-operator">*</span> <span class="mp-variable">c</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Math — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/math.mapal"><code>docs/guide/programs/math.mapal</code></a>, 16 lines</span><button type="button" class="hl-copy" data-copy="src-math-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-math kind=cmd file=docs/guide/programs/math.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp math.mapal</span>
+1.4142135
+7.389056
+0.47942555
+0.87758255
+1</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>Like everything else, the math functions come with a stated accuracy, which lets each target use its fastest way to compute them that meets it.</p>
+<h2>Reading a file</h2>
+<p><code>read</code> loads a file of raw numbers; the name's type says what is in it. Make a file of seven <code>f32</code> temperatures, for example with this Python script:</p>
+<p class="cmp-h">Python</p>
+<!-- code:hl begin lang=python src=docs/guide/programs/make_temps.py id=src-make-temps title="Making temps.bin" --><figure class="hl-demo" id="src-make-temps"><pre class="known" data-lang="python" id="src-make-temps-src"><code><span class="mp-comment"># Write seven temperatures to temps.bin, as the raw f32 numbers read.mapal reads.</span>
+<span class="mp-keyword">import</span> struct
+
+temps <span class="mp-operator">=</span> <span class="mp-punctuation">[</span><span class="mp-number">20</span><span class="mp-punctuation">,</span> <span class="mp-number">22</span><span class="mp-punctuation">,</span> <span class="mp-number">19</span><span class="mp-punctuation">,</span> <span class="mp-number">25</span><span class="mp-punctuation">,</span> <span class="mp-number">24</span><span class="mp-punctuation">,</span> <span class="mp-number">18</span><span class="mp-punctuation">,</span> <span class="mp-number">21</span><span class="mp-punctuation">]</span>
+
+<span class="mp-keyword">with</span> <span class="mp-builtin">open</span><span class="mp-punctuation">(</span><span class="mp-string">"temps.bin"</span><span class="mp-punctuation">,</span> <span class="mp-string">"wb"</span><span class="mp-punctuation">)</span> <span class="mp-keyword">as</span> f<span class="mp-operator">:</span>
+    f<span class="mp-punctuation">.</span><span class="mp-function">write</span><span class="mp-punctuation">(</span>struct<span class="mp-punctuation">.</span><span class="mp-function">pack</span><span class="mp-punctuation">(</span><span class="mp-string">"&lt;7f"</span><span class="mp-punctuation">,</span> <span class="mp-operator">*</span>temps<span class="mp-punctuation">)</span><span class="mp-punctuation">)</span></code></pre><figcaption><span>Making temps.bin — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/make_temps.py"><code>docs/guide/programs/make_temps.py</code></a>, 7 lines</span><button type="button" class="hl-copy" data-copy="src-make-temps-src" data-eol="1">Copy</button></figcaption></figure><!-- code:hl end -->
+<p>Run it with <code>python3 make_temps.py</code> in the folder where <code>read.mapal</code> is.</p>
+<div class="example">
+<!-- mapal:hl begin id=src-read src=docs/guide/programs/read.mapal show=inline title="Reading a file" --><figure class="hl-demo" id="src-read"><pre class="hl" id="src-read-src"><code><span class="mp-comment">// Read seven f32 values from a file next to this program.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// `read` loads a file's raw bytes, and the type after the name says what they are:</span>
+    <span class="mp-comment">// seven f32 numbers, so the file must be exactly 7 × 4 bytes long.</span>
+    <span class="mp-string">"temps.bin"</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">read</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">temps</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-number">7</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// From here on, temps is an ordinary array.</span>
+    <span class="mp-punctuation">(</span><span class="mp-float">0.0</span><span class="mp-punctuation">,</span> <span class="mp-variable">temps</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">t</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">t</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">total</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">total</span> <span class="mp-operator">/</span> <span class="mp-float">7.0</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Reading a file — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/read.mapal"><code>docs/guide/programs/read.mapal</code></a>, 12 lines</span><button type="button" class="hl-copy" data-copy="src-read-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-read kind=cmd file=docs/guide/programs/read.mapal cmds="run --interp|run" begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp read.mapal</span>
+21.285715
+<span class="prompt">$ </span><span class="cmd">mapal run read.mapal</span>
+21.285715</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>A relative path is found next to the program (or in the folder <code>MAPAL_DATA_DIR</code> names, if you set it). A file of the wrong size, or a missing one, stops the program with a clear message.</p>
+<h2>Number formats</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-formats src=docs/guide/programs/formats.mapal show=inline title="Number formats" --><figure class="hl-demo" id="src-formats"><pre class="hl" id="src-formats-src"><code><span class="mp-comment">// bf16 keeps a number in half the bytes of an f32, with fewer digits.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-float">3.14159265</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">pi</span><span class="mp-punctuation">:</span> <span class="mp-primitive">f32</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `to&lt;bf16&gt;` rounds into the small format; `widen&lt;f32&gt;` brings it back exactly.</span>
+    <span class="mp-variable">pi</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">to</span><span class="mp-size-bracket">&lt;</span><span class="mp-primitive">bf16</span><span class="mp-size-bracket">&gt;</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">small</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">small</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">widen</span><span class="mp-size-bracket">&lt;</span><span class="mp-primitive">f32</span><span class="mp-size-bracket">&gt;</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">back</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// The original, the rounded value, and what the rounding lost.</span>
+    <span class="mp-variable">pi</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">back</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">pi</span> <span class="mp-operator">-</span> <span class="mp-variable">back</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A whole number becomes a float the same way.</span>
+    <span class="mp-number">7</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">widen</span><span class="mp-size-bracket">&lt;</span><span class="mp-primitive">f32</span><span class="mp-size-bracket">&gt;</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">seven</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">seven</span> <span class="mp-operator">/</span> <span class="mp-float">2.0</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Number formats — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/formats.mapal"><code>docs/guide/programs/formats.mapal</code></a>, 17 lines</span><button type="button" class="hl-copy" data-copy="src-formats-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-formats kind=cmd file=docs/guide/programs/formats.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp formats.mapal</span>
+3.1415927
+3.140625
+0.000967741
+3.5</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p><code>bf16</code> and <code>f16</code> make big data sets half as large. They are for storing, not for arithmetic: you widen a value to compute with it. <code>widen</code> only does conversions that lose nothing, and the compiler checks that; <code>to</code> is the one that may round.</p>
+<p>That is the core of the language. The <a href="https://github.com/LessComplexity/mapal/blob/main/docs/syntax.md">syntax reference</a> lists every form, including a few not covered here.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="types.html"><span>Previous</span><b>Top-level values, types and generic functions</b></a>
+<a class="next" href="compile.html"><span>Next</span><b>From code to a running program</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

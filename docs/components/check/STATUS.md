@@ -5,6 +5,10 @@ Last updated: 2026-07-25 · S29 — the `time` builtin joins the effectful-built
 Spec references: user-guide.md §5 (E2, ADR-0003), §6 (E3, ADR-0004), §7 (error values); category-ir.md §2.6 (Kleisli effects) + §10 (lifetime); architecture.md §2.2.4 (type checker) + §2.2.5 (lifetime/escape).
 Depends on: ir, syntax (lower as dev-dep for fixtures) Depended on by: interp (IN3, by assumption), rewrite, backends, cli
 
+## 2026-12-05 update (reconcile)
+
+- Pass 3 `unused_arm` reports L1414 as a warning (an unused value in a guard arm); the CLI fails only on errors.
+
 ## What works
 
 - `check(source, program, ir) -> Vec<Diagnostic>` — the two owed passes, **30 tests green**:

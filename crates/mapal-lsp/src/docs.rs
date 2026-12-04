@@ -59,3 +59,15 @@ pub fn primitive(name: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// The hover of a builtin or primitive-type name.
+pub fn lexical(builtin: bool, name: &str) -> String {
+    if builtin {
+        format!("builtin `{name}`\n\n{}", self::builtin(name).unwrap_or(""))
+    } else {
+        format!(
+            "primitive type `{name}`\n\n{}",
+            primitive(name).unwrap_or("")
+        )
+    }
+}

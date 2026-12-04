@@ -1,0 +1,25 @@
+fn main() {
+    // `iota` makes the numbers 0, 1, 2, ... up to the size: here 0 to 7.
+    8 -> iota -> numbers;
+
+    // `map` makes one new value per cell: `i` stands for the cell, and the body's last line
+    // is its new value. No cell sees another, so they can all be computed at once.
+    numbers -> map {
+        i -> i * i
+    } -> squares;
+    squares[7] -> println;
+
+    // A map body may read other values by name: every price gets the same tax.
+    [1.5, 2.0, 4.0] -> prices: [f32; 3];
+    1.25 -> tax;
+    prices -> map {
+        p -> p * tax
+    } -> with_tax;
+    with_tax[2] -> println;
+
+    // `zip` pairs two arrays cell by cell: pair.0 comes from the first, pair.1 from the second.
+    ([1, 2, 3], [10, 20, 30]) -> zip -> map {
+        pair -> pair.0 * pair.1
+    } -> products;
+    products[2] -> println;
+}

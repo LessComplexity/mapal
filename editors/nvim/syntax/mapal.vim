@@ -118,9 +118,26 @@ syn match flowGuardBool contained "\<\%(true\|false\)\>"
 syn match flowGuardInt  contained "\<\d\+\>"
 syn match flowGuardWild contained "_"
 
+" A string arm `-"a"->` (where a statement starts, as the lexer reads it):
+" the chrome around the literal, which is a string (below).
+syn match flowGuardArrow +\%(^\s*\|[{;}]\s*\)\@<=-\ze"\%(\\.\|[^"\\]\)*"->+
+syn match flowGuardArrow +\%(\%(^\s*\|[{;}]\s*\)-"\%(\\.\|[^"\\]\)*"\)\@<=->+
+" A one-line guard's string arrow `s -"a"-> {` (ADR-0053 D10): after an
+" operand on its line (spaces or tabs between), its block opening next.
+syn match flowGuardArrow +\%(\%(\w\|[)\]"]\)[ \t]\+\)\@<=-\ze"\%(\\.\|[^"\\]\)*"->[ \t]*{+
+syn match flowGuardArrow +\%(\%(\w\|[)\]"]\)[ \t]\+-"\%(\\.\|[^"\\]\)*"\)\@<=->\ze[ \t]*{+
+
 " The name right after a guard arrow heads the arm's chain: a read, not a
 " binding or a call (`-false-> b;`, `-_-> n -> double;`). No highlight.
 syn match flowGuardValue "\%(-\%(true\|false\|_\|\d\+\)->\s*\)\@<=\<[a-z_]\w*\>"
+syn match flowGuardValue +\%(-"\%(\\.\|[^"\\]\)*"->\s*\)\@<=\<[a-z_]\w*\>+
+
+" ---------------------------------------------------------------------------
+" Labels (ADR-0012): the sigil and the name, a jump `-> :outer` and a labeled
+" block `:outer {` where a statement starts.
+" ---------------------------------------------------------------------------
+syn match flowLabel "\%(->\s*\)\@<=:\h\w*\>"
+syn match flowLabel "\%(^\s*\|[{;}]\s*\)\@<=:\h\w*\>\ze\s*[{:]"
 
 " ---------------------------------------------------------------------------
 " Strings and comments (last: they win over everything inside them).
@@ -150,6 +167,7 @@ hi default link flowGuardArrow   Statement
 hi default link flowGuardBool    Boolean
 hi default link flowGuardInt     Number
 hi default link flowGuardWild    Special
+hi default link flowLabel        Label
 hi default link flowSizeBracket  Delimiter
 hi default link flowDefaultField Special
 hi default link flowBuiltin      Function

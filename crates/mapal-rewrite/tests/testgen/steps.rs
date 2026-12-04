@@ -122,6 +122,11 @@ pub(super) fn emit_step(
             ) else {
                 return;
             };
+            // Stamped as the lowering stamps a guard (ADR-0053 step 2b):
+            // its arms are values written before it, so work that may trap
+            // runs where written (G5, the user's decision of 2026-12-04).
+            let site = fb.new_guard_site();
+            fb.closing_site(site);
             pool.i32s
                 .push(fb.phi(x, y, cond, Dest::Fresh(None), L()).unwrap());
         }
@@ -140,11 +145,17 @@ pub(super) fn emit_step(
                 return;
             };
             let op = if modulo { Mod } else { Div };
+            // Stamped as the lowering stamps a guard (ADR-0053 step 2b): the
+            // division is written in its arm; its operands before the guard
+            // run where written (G5, the user's decision of 2026-12-04).
+            let site = fb.new_guard_site();
+            fb.enter_arm(site, u8::from(!on_true));
             if ctx.trap_free {
                 // Same rule as `Step::Bin`: a const non-zero divisor.
                 y = fb.constant(Value::I32((b as i32 % 7) + 1), L()).unwrap();
             }
             let risky = fb.binop(op, x, y, Dest::Fresh(None), L()).unwrap();
+            fb.leave_arm();
             // NOT pushed to the pool: the whole point is that this object's
             // only consumer is the Phi arm, so the arm exclusively owns it.
             let other = pick(&pool.i32s, a.wrapping_add(1)).unwrap_or(x);
@@ -153,6 +164,7 @@ pub(super) fn emit_step(
             } else {
                 (other, risky)
             };
+            fb.closing_site(site);
             pool.i32s
                 .push(fb.phi(t, e, cond, Dest::Fresh(None), L()).unwrap());
         }
@@ -510,7 +522,10 @@ pub(super) fn build_carry_loop(
                 }
             },
             4 => {
-                // A guard choosing between an arm-owned fresh array and another.
+                // A guard choosing between an arm-owned fresh array and another,
+                // stamped as the lowering stamps one (ADR-0053 step 2b).
+                let site = fb.new_guard_site();
+                fb.enter_arm(site, b % 2);
                 let arm = match pick(&ctx.map_bodies, b) {
                     Some(bd) => fb.map(bd, x, fresh.clone(), L()).unwrap(),
                     None if b % 3 == 0 => {
@@ -522,6 +537,7 @@ pub(super) fn build_carry_loop(
                         fb.update(x, at, i, fresh.clone(), L()).unwrap()
                     }
                 };
+                fb.leave_arm();
                 let other = take(&lp.arrs, op / 8);
                 let lim = c(fb, i32::from(b % 4));
                 let g = fb.binop(Lt, i, lim, fresh.clone(), L()).unwrap();
@@ -530,6 +546,7 @@ pub(super) fn build_carry_loop(
                 } else {
                     (other, arm)
                 };
+                fb.closing_site(site);
                 lp.arrs.push(fb.phi(t, e, g, fresh.clone(), L()).unwrap());
             }
             5 => {

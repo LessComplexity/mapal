@@ -221,8 +221,26 @@ the control makes that legible, which is why it is in the table (rule 22).
    `mapal_par_task` — but the fence lives in task edges and the sequential path has none.
 2. **`path_plan_is_acyclic` is still needed.** The fix removes the sibling-merge cycle
    class, not every cycle: a scalar value that feeds a bulk op *and* feeds a scalar consumer
-   of that op's output would still close one. The `ponytail:` note at `llvm/src/gpu_rungs/kernel_rounds.rs:152`
+   of that op's output would still close one. The `ponytail:` note in `llvm/src/emit.rs`
    ("delete this fallback when `path_plan`'s total-DAG contract is enforced") stands.
    `mapal-ir/tests/algos/path.rs::assert_acyclic` is the pin that exists now.
+   **Closed (path-dag, 2026-11-29):** the predicted class occurred: an input field's
+   `Proj` read by a fold's captures and by a later map's (the readable Llama's RMSNorm).
+   A second class occurred too: a clock fence keyed on source position, with an inlined
+   callee inside the bracket. `mapal-ir/src/algo/path_dag.rs` now cuts such components
+   by stage, fences by topo position, and merges and reports any cycle left
+   (`PathPlan::repair`). The fallback is deleted.
+   **Review (path-dag, 2026-11-29):** two hangs of the parallel host remained, both
+   pre-existing and found by drawing a host-spine clock (a loop that prints) into the
+   generator. (a) A clock inside an effectful loop still waited by source position, so an
+   inlined map of the loop's exit, a task the host runs after the loop, was "written
+   before" the read: the host waited inside the loop for itself. The wait now also needs
+   the task before the read in topo order (`paths.rs`, `task_last`). (b) A scalar
+   component with work on both sides of a clock read (an array literal read by the loop's
+   entry state and by a later map's capture glue) got no fence edge. Its earlier work ran
+   inside the bracket, and the host's read of it before the clock waited for the clock
+   task, which the host runs later. `path_dag` now cuts such components by stage too.
+   Across the 502 committed programs only `examples/llama.mapal`'s main plan moves (one
+   more piece), and its GPU text is byte-identical.
 3. **1 thread is still 0.60–0.87× of numpy** on both machines — S48's standing P0,
    untouched here.

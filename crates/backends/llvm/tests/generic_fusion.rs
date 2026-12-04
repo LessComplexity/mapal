@@ -3,7 +3,7 @@
 //! and off, and the launches and stored intermediates the facts require.
 
 use mapal_backend_llvm::{EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run, run_bound};
 use mapal_ir::{CategoryIr, MorphismId, ObjectId, Operation};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -200,7 +200,8 @@ fn default_face_rows_are_lanes_with_tree_folds() {
     };
     for (src, target) in [(softmax(N), "rtx-4090"), (attention(64, 16), "h100-pcie")] {
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         let on = emission_on(&ir, target, &[], EmitOpts::default());
         let dev = on.device.as_ref().expect("a device unit");
         let line = dev
@@ -216,7 +217,7 @@ fn default_face_rows_are_lanes_with_tree_folds() {
         assert!(dev.contains("@llvm.nvvm.barrier0()"), "{target}");
         let got = emu::run_emulated(&clang, &on.text, dev);
         assert!(
-            within(&got, &rr.output),
+            within(&got, &rr.output, &rr_past),
             "{target}: {got:?} vs {:?}",
             rr.output
         );
@@ -241,7 +242,8 @@ fn default_face_rows_are_lanes_with_tree_folds() {
 fn a_lone_fold_over_a_column_major_store_is_no_tree_unit() {
     let src = head(N) + &row_fold("r", "c", N, "0.0", "acc + e") + &tail("r", N);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     let units = |em: &mapal_backend_llvm::Emission| launches(&em.text).1;
     let col = ["rowfold-layout"];
     let on = emission_arms(&ir, "rtx-4090", &col, &[], EmitOpts::default());
@@ -253,7 +255,11 @@ fn a_lone_fold_over_a_column_major_store_is_no_tree_unit() {
     };
     for em in [&on, &off] {
         let got = emu::run_emulated(&clang, &em.text, em.device.as_ref().expect("a device unit"));
-        assert!(within(&got, &rr.output), "{got:?} vs {:?}", rr.output);
+        assert!(
+            within(&got, &rr.output, &rr_past),
+            "{got:?} vs {:?}",
+            rr.output
+        );
     }
 }
 
@@ -282,11 +288,12 @@ fn tree_gate_on_generated_chains() {
         if units(&on) >= units(&off) {
             return (0, findings);
         }
-        let rr = run(&ir, 400_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         for em in [&on, &off] {
             let got =
                 emu::run_emulated(&clang, &em.text, em.device.as_ref().expect("a device unit"));
-            if !within(&got, &rr.output) {
+            if !within(&got, &rr.output, &rr_past) {
                 findings.push(format!("chain#{z}: {got:?} vs {:?}\n{src}", rr.output));
             }
         }
@@ -354,8 +361,9 @@ fn halo_of_a_free_cell_is_recomputed() {
     );
 }
 
-/// `window`: a 2-D convolution (`k÷3`, `k%3` taps) runs on the device; OFF it
-/// is the host's conv rung. Its per-cell consumer is the tile root's epilogue.
+/// `window`: a 2-D convolution (`k÷3`, `k%3` taps) runs on the device (the
+/// window kernel, `window-tile`; one cell a thread on its OFF arm); OFF it is
+/// the host's conv rung. Its per-cell consumer is the tile root's epilogue.
 #[test]
 fn window_conv_runs_on_the_device() {
     if emu::clang().is_none() {
@@ -385,8 +393,20 @@ fn window_conv_runs_on_the_device() {
     let clang = emu::clang().unwrap();
     let on = emission(&ir, "rtx-4090", &[]);
     let dev = on.device.as_ref().expect("the conv is a device site");
-    assert!(dev.contains("kind=naive") && dev.contains("epi=1"), "{dev}");
+    // window-tiles: the register-blocked window kernel where its price
+    // wins; `window-tile` off, one cell a thread.
+    assert!(
+        dev.contains("kind=window") && dev.contains("epi=1"),
+        "{dev}"
+    );
     assert_eq!(emu::run_emulated(&clang, &on.text, dev), rr.output);
+    let cells = emission(&ir, "rtx-4090", &["window-tile"]);
+    let cdev = cells.device.as_ref().expect("the conv is a device site");
+    assert!(
+        cdev.contains("kind=naive") && cdev.contains("epi=1"),
+        "{cdev}"
+    );
+    assert_eq!(emu::run_emulated(&clang, &cells.text, cdev), rr.output);
     let off = emission(&ir, "rtx-4090", &["window"]);
     assert!(
         off.device.is_none(),
@@ -627,7 +647,8 @@ fn generic_fusion_chains_values_launches_and_stores() {
         let mut g = G::default();
         let src = ch.source();
         let ir = lower(&src);
-        let rr = run(&ir, 400_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(
             matches!(rr.outcome, Outcome::Done(_)),
             "chain#{z} does not finish\n{src}"
@@ -673,7 +694,7 @@ fn generic_fusion_chains_values_launches_and_stores() {
                     emu::run_emulated(&clang, &a.text, da),
                     emu::run_emulated(&clang, &b.text, db),
                 );
-                if !within(&ga, &rr.output) || !within(&gb, &rr.output) {
+                if !within(&ga, &rr.output, &rr_past) || !within(&gb, &rr.output, &rr_past) {
                     g.findings.push(format!(
                         "chain#{z} {target} default face: on {ga:?} off {gb:?} vs {:?}\n{src}",
                         rr.output
@@ -918,16 +939,10 @@ fn every_device_kernel_has_a_launch_site() {
 /// The default face's values against the interpreter's: every numeric token
 /// within a relative 1e-4 of the larger magnitude (or 1e-4 absolute below 1),
 /// the rest equal.
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter()
-            .zip(&w)
-            .all(|(a, b)| match (a.parse::<f64>(), b.parse::<f64>()) {
-                (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                _ => a == b,
-            })
+///
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), past)
 }

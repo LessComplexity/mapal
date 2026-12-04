@@ -100,8 +100,10 @@ fn main() {}
 }
 
 #[test]
-fn l1504_inner_exit_not_ret() {
-    // a nested loop whose inner exit does not terminate in `-> ret`.
+fn an_inner_loop_may_leave_without_returning() {
+    // A nested loop whose leaving arm does not return stands as a function
+    // of its own, called in the outer loop (one canonical loop a function;
+    // before, L1504): its leaving arm's steps run after the call.
     let src = r#"fn f(n: i32) -> i32 {
     mut i: i32 <- 0;
     mut total: i32 <- 0;
@@ -124,7 +126,7 @@ fn l1504_inner_exit_not_ret() {
 }
 fn main() {}
 "#;
-    assert_rejects(src, "L1504");
+    lower_ok(src);
 }
 
 #[test]

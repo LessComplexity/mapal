@@ -82,6 +82,17 @@ pub(crate) struct Launch {
     /// thread of the one-thread-per-cell kernel folds, one 16-byte load of
     /// `b` a `k` step ([`vec_cells`]); 1 everywhere else.
     pub cells: u64,
+    /// window-tiles `window-tile`: the register-blocked window kernel's
+    /// geometry ([`window_fit`]): `R × V` cells a thread, each operand's
+    /// distinct elements over the thread's block loaded once. `None`: every
+    /// other kernel.
+    pub win: Option<WinTile>,
+    /// fill-along-k `k-groups`: the groups a block of the one-cell kernel
+    /// cuts each cell's `k` into ([`kgroup_fit`]): `block / kg` cells a block,
+    /// group `q` folding the `q`-th `k / kg` run in order, the partials
+    /// combined by a shared-memory tree before one plain store. 1: every
+    /// other kernel.
+    pub kg: u64,
 }
 
 /// The realization of a tile site's `k` fold (ADR-0040 D3/D4).
@@ -344,6 +355,8 @@ pub(super) fn launch_split_rules(
                 rungs,
                 combine: Combine::None,
                 cells: 1,
+                win: None,
+                kg: 1,
             };
         }
         let tile = (rungs.mma && rungs.half_tile)
@@ -404,6 +417,8 @@ pub(super) fn launch_split_rules(
                 rungs,
                 combine: Combine::None,
                 cells: 1,
+                win: None,
+                kg: 1,
             };
         }
     }
@@ -474,6 +489,8 @@ pub(super) fn launch_split_rules(
                     rungs,
                     combine: Combine::None,
                     cells: 1,
+                    win: None,
+                    kg: 1,
                 };
             }
             let mma = profile.gpu_mma_tile_at(
@@ -511,6 +528,8 @@ pub(super) fn launch_split_rules(
                     rungs,
                     combine: Combine::None,
                     cells: 1,
+                    win: None,
+                    kg: 1,
                 };
             }
         }
@@ -577,6 +596,8 @@ pub(super) fn launch_split_rules(
                 rungs,
                 combine: Combine::None,
                 cells: 1,
+                win: None,
+                kg: 1,
             };
         }
     }
@@ -771,8 +792,34 @@ pub(super) fn launch_split_rules(
             rungs,
             combine: Combine::None,
             cells: 1,
+            win: None,
+            kg: 1,
         },
         None => {
+            // window-tiles `window-tile`: an ordered window site the tile
+            // does not take, blocked `R × V` cells a thread where the cost
+            // model prices it below one cell a thread ([`window_fit`]).
+            if let Some(w) = (split == 1)
+                .then(|| window_fit(site, profile, &rungs))
+                .flatten()
+            {
+                return Launch {
+                    arithmetic,
+                    tiled: None,
+                    mma: None,
+                    wgmma: None,
+                    gx: w.blocks(site),
+                    gy: 1,
+                    block: NAIVE_THREADS,
+                    smem: 0,
+                    raster: 1,
+                    rungs,
+                    combine: Combine::None,
+                    cells: 1,
+                    win: Some(w),
+                    kg: 1,
+                };
+            }
             // gemv-stream `vec-cells`: the ordered kernel takes the vector
             // cells where their grid alone puts a block on every SM; a split
             // kernel takes them where the split grid does ([`resized`]).
@@ -781,7 +828,7 @@ pub(super) fn launch_split_rules(
                 true => v,
                 false => 1,
             };
-            Launch {
+            let one = Launch {
                 arithmetic,
                 tiled: None,
                 mma: None,
@@ -796,6 +843,18 @@ pub(super) fn launch_split_rules(
                 rungs,
                 combine: Combine::None,
                 cells,
+                win: None,
+                kg: 1,
+            };
+            // fill-along-k `k-groups`: an under-filled ordered kernel cuts
+            // its fold inside the block where the price says so
+            // ([`kgroup_fit`]); a split grid fills along `k` its own way.
+            match (split, cells) {
+                (1, 1) => match kgroup_fit(site, profile, &one, arms.free) {
+                    1 => one,
+                    kg => kgroup_launch(site, &one, kg),
+                },
+                _ => one,
             }
         }
     }

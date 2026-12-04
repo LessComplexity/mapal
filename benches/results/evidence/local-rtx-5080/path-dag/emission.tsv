@@ -1,0 +1,8 @@
+# examples/emit --rewrite, base (the step-2 tree) vs new (path-dag), every committed program (benches/, examples/, docs/exposition, crates/ test programs) + the model variants benches/model/variant.py makes; GPU: --target=rtx-5080 --host=x86-64-v3 (host + device text), CPU: --target=x86-64-v3
+set	target	programs	same	diff	err	differing
+committed	gpu	501	498	2	1	examples/softmax; examples/vector; scratch:fence_inline; 
+committed	cpu	501	496	4	1	examples/softmax; examples/vector; scratch:fence_inline; crates/backends/llvm/tests/structure/llama_tiny_readable; examples/llama; 
+model variants (prompt_length 512; 2048 --compute bf16; 128 --cache bf16)	gpu	3	3	0	0	
+model variants	cpu	3	0	3	0	all three (sequential host -> parallel host)
+suite (benches/local/suite.txt, 35 stems)	gpu+cpu	35	35	0	0	none: null by construction, no A/B
+# examples/vector: a parse error on both emitters (pre-existing). The diffs: llama_tiny_readable/llama/softmax/fence_inline CPU = the parallel host the cyclic plan had lost; softmax/fence_inline GPU = the CPU build a GPU target with no device site re-emits.

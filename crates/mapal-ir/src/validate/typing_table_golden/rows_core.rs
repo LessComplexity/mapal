@@ -218,10 +218,12 @@ pub(super) fn core_rows(fx: &Fx) -> Vec<Case> {
             p,
             false,
         ),
-        // Str is printable (P) but NOT comparable — A ∈ N ∪ {Bool} only.
+        // Str is printable (P) and compares by equality (a string guard's
+        // arms; `Eq` / `Neq` only) — A ∈ N ∪ {Bool, Str}.
+        ("Eq str", Eq, tup(&[Ty::Str, Ty::Str]), Ty::Bool, p, true),
         (
-            "Eq str rejected",
-            Eq,
+            "Lt str rejected",
+            Lt,
             tup(&[Ty::Str, Ty::Str]),
             Ty::Bool,
             p,
@@ -328,7 +330,8 @@ pub(super) fn core_rows(fx: &Fx) -> Vec<Case> {
             p,
             false,
         ),
-        // Phi: (T,T,Bool) -> T, T token-free.
+        // Phi: (T,T,Bool) -> T; a token-bearing T is admitted (ADR-0053 I1:
+        // that its slots are one fork's meet is `check_tokens`', not typing).
         (
             "Phi ok",
             Phi,
@@ -370,12 +373,12 @@ pub(super) fn core_rows(fx: &Fx) -> Vec<Case> {
             false,
         ),
         (
-            "Phi token rejected",
+            "Phi token admitted",
             Phi,
             tup(&[Ty::IoToken, Ty::IoToken, Ty::Bool]),
             Ty::IoToken,
             p,
-            false,
+            true,
         ),
         // Call(f): source = f.input ty, target = f.output ty (call_f: i32 -> f32).
         ("Call ok", Call(fx.call_f), i32t.clone(), f32t(), p, true),

@@ -73,6 +73,7 @@ pub(crate) fn placement(
     profile: &TargetProfile,
     window: bool,
     carry: bool,
+    distinct: bool,
 ) -> SecondaryMap<MorphismId, ()> {
     let mut dev = SecondaryMap::new();
     if profile.gpu().is_none() {
@@ -91,7 +92,7 @@ pub(crate) fn placement(
             .saturating_mul(site.rows)
             .saturating_mul(site.c)
             .saturating_mul(site.k);
-        let bytes = crate::profile::site_bytes(site);
+        let bytes = crate::profile::site_bytes(site, distinct);
         if fed || profile.device_pays(flops, bytes) {
             dev.insert(m, ());
         }
@@ -293,7 +294,15 @@ pub(crate) fn tile_plan(
         }
     }
     // S62: an extra is a site only where it is placed on the device.
-    let dev = placement(ir, f, &plan, profile, rungs.window, rungs.carry_made);
+    let dev = placement(
+        ir,
+        f,
+        &plan,
+        profile,
+        rungs.window,
+        rungs.carry_made,
+        rungs.distinct_price,
+    );
     let extra: Vec<MorphismId> = plan
         .sites
         .iter()

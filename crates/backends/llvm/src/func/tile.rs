@@ -481,8 +481,14 @@ impl<'a> FnEmit<'a> {
             tile_i,
             tile_kc,
             packed,
+            panel_jt0: None,
             contract_flag: self.fp_flags(&site.elem),
         };
+        // cpu-track `panel-split`: a parallel slice of a panel-major site.
+        if ctx.packed.is_some() && self.split_range && self.panel_split_site(site) {
+            self.emit_tile_panels(source, site, &ctx, &i_ctr, &j_ctr);
+            return;
+        }
         let (lo, hi) = self.bulk_bounds(n);
 
         let i_lo = self.tmp();

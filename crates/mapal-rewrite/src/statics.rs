@@ -135,12 +135,22 @@ fn drop_cones(ir: &CategoryIr, f: mapal_ir::FuncId, done: &[ObjectId], plan: &mu
         .map(|(mg, _)| *mg)
         .collect();
     let output = ir.func(f).map(|d| d.output);
+    // ADR-0053 step 2b: a guard's arms' unused lines run only at its `Phi`;
+    // gone with it (one arm evaluated without a trap, the other never runs).
+    let lines = ir.arm_lines(f);
     let mut cone: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
     let mut stack: Vec<ObjectId> = Vec::new();
     for &r in done {
         for &m in ir.in_edges(r) {
             if let Some(mm) = ir.morphism(m) {
                 stack.push(mm.source);
+            }
+            for &d in lines
+                .get(m)
+                .into_iter()
+                .flat_map(|l| l.dead.iter().flatten())
+            {
+                stack.extend(ir.morphism(d).map(|x| x.target));
             }
         }
     }
@@ -162,6 +172,13 @@ fn drop_cones(ir: &CategoryIr, f: mapal_ir::FuncId, done: &[ObjectId], plan: &mu
         for &m in ir.in_edges(o) {
             if let Some(mm) = ir.morphism(m) {
                 stack.push(mm.source);
+            }
+            for &d in lines
+                .get(m)
+                .into_iter()
+                .flat_map(|l| l.dead.iter().flatten())
+            {
+                stack.extend(ir.morphism(d).map(|x| x.target));
             }
         }
         // A loop goes whole: every member is a candidate.

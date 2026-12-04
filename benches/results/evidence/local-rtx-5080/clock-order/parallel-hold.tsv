@@ -1,0 +1,11 @@
+# clock-order (2026-12-03), review round 2 finding 1: work written after a loop that reads the clock, in the native parallel walk. `path_plan` gives its task a dependency on the host spine (`Task::release`); the driver registers it held (`mapal_par_hold`) and releases it after the loop (`mapal_par_release`). CPU only (taskset 8-31,40-63, nice 19), one run each: an ordering check, not a timing result. Times in ms, as each program prints them (a trip: the read after it minus the one before; final: t1 minus the loop's last read). The review's rows are its own runs (3 each, ranges).
+program	arm	trip 1	trip 2	trip 3	final bracket	what it shows
+loopcall (review probe: a 3-trip loop reading the clock, then `(a, 0.5) -> heavy -> after`, on no loop state)	round 2 (review, fixed binary)	45.5-46.4	29.8-30.1	29.8-30.2	0.0024-0.0075	the post-loop call ran during trip 1 and was timed there; its own bracket timed nothing
+loopcall	this change	29.99	30.81	29.64	15.38	held until the host ran the loop: timed in its own bracket
+loopcall	--gpu-off=clock-fence (measurement arm: no hold)	29.65	29.70	30.02	0.0037	launched free: it overlaps the loop again
+loopconc (review probe: a pure loop written after the clock loop)	round 2 (review, fixed binary)	89.7-90.6	30	30	0.0024-0.013	the pure loop ran in trip 1's bracket
+loopconc	this change	29.70	29.72	29.97	59.27	timed in its own bracket
+straddle (`cases.rs` STRADDLE: a trap-capable value written before the loop, read only by a gated arm after it beside a value written after the loop)	round 3 partial (interrupted agent's binary)	-	-	-	-	hung: killed by `timeout 60` (exit 124) — the checkpoint in the loop waited for the arm's task, which waited for a held one
+straddle	this change	-	-	-	-	exit 0: no hold where a task waiting for it starts before the loop (`reach` in `path_plan`)
+96 generated clock programs (`testgen::clock_calls_strategy`, deterministic draw)	this change, `mapal test` (native vs the oracle, timeout 180 s each)	-	-	-	-	96 PASS, none timed out; 23 hold tasks (117 holds)
+81 committed timed programs with a clock read after a loop (llama, fixture included)	this change, `--emit-only --target=native`	-	-	-	-	all 81 parallel walks, none holds a task: no `mapal_par_hold` emitted — the committed suite is unchanged by the hold

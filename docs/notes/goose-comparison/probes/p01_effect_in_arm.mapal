@@ -1,0 +1,11 @@
+fn main() {
+    5 -> v;
+    (v > 0) -> {
+        -true-> {
+            1 -> println;
+        }
+        -false-> {
+            0 -> println;
+        }
+    }
+}

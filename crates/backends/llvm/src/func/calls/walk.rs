@@ -20,6 +20,7 @@ impl FnEmit<'_> {
         let Some(gpu) = self.profile.gpu() else {
             return;
         };
+        let rungs = gpu::host_rungs(self.profile, self.contract, self.gpu_arms);
         let shapes: Vec<Option<Shape>> = seq
             .iter()
             .enumerate()
@@ -71,12 +72,14 @@ impl FnEmit<'_> {
             };
             let Some((steps, g)) = unit else {
                 // A step that stays where it is: it closes the chain when it
-                // touches a member's bytes (the members run after it).
+                // touches a member's bytes (the members run after it), or
+                // reads the clock (clock-order, `clock-fence`).
                 if !structural(j)
-                    && chain
-                        .members
-                        .iter()
-                        .any(|&(i, ..)| self.hz_conflict(plan, acc, &access[i], &access[j]))
+                    && ((rungs.clock_fence && self.reads_clock(&seq[j]))
+                        || chain
+                            .members
+                            .iter()
+                            .any(|&(i, ..)| self.hz_conflict(plan, acc, &access[i], &access[j])))
                 {
                     self.calls_close(plan, seq, acc, access, &shapes, &mut chain, dead, stats);
                 }

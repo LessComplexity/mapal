@@ -31,8 +31,10 @@ mod builders;
 mod chains;
 mod collections;
 mod decl;
+mod effect_guards;
 mod exprs;
 mod guards;
+mod labeled;
 mod loop_exits;
 mod loops;
 mod scan;
@@ -77,6 +79,10 @@ pub struct Binding {
     /// order). Carried-state order is declaration order (LD4); a rebind keeps
     /// the original `decl_seq`.
     pub decl_seq: u32,
+    /// Which write this binding is (drift-map D8.2): a guard arm wrote a
+    /// name when the binding it leaves is another write than the one before
+    /// the guard — writing the value the name already holds is a write too.
+    pub write: u32,
 }
 
 /// A short alias for the per-function diagnostic-or-id result. Emission is
@@ -115,6 +121,10 @@ struct Emitter<'a> {
     enclosing_token_loop: bool,
     /// names carried by an enclosing loop (an inner loop assigning one is L1504).
     outer_carried: std::collections::BTreeSet<String>,
+    /// The names each loop head and guard arm of this body may read
+    /// ([`crate::live`]): a loop carries, and an outlined loop returns, only
+    /// those.
+    live: crate::live::Live,
     /// The current map/fold body's read-capture names (ADR-0027; empty outside
     /// a body). A `-> name` targeting one is a fresh body-local shadow, never
     /// a rebind of the shared capture (D2b — a rebind after a read is already
@@ -132,6 +142,22 @@ struct Emitter<'a> {
     mono: &'a Mono<'a>,
     /// ADR-0047 D4: the instance's size values (empty in a fixed-size fn).
     sizes: &'a SizeEnv,
+    /// ADR-0012: the loop being outlined into its own function (its exit arm
+    /// jumps to an enclosing label), while its function is emitted.
+    outlined: Option<labeled::Outlined>,
+    /// Drift-map D8.5: the names the loop being lowered assigns that the code
+    /// after it reads — its exit carries them — and the ones its exit kept
+    /// (readable after the loop; the others are unreadable until written).
+    keep: Vec<String>,
+    kept: BTreeSet<String>,
+    /// The enclosing `mut`s the loop being lowered assigns, and which write
+    /// each held where the loop's exit was lowered (`exit_with_reads`): a
+    /// name the exit keeps no value of is unreadable after the loop unless
+    /// the leaving arm's steps — lowered after the exit — wrote it since.
+    assigned: Vec<String>,
+    exit_writes: BTreeMap<String, u32>,
+    /// The writes minted so far ([`Binding::write`]).
+    writes: u32,
 }
 
 /// A body's `: compute` as the IR's set; `outer` where it has none.
@@ -165,7 +191,7 @@ fn ir_err(e: IrError, span: syn::SourceLoc) -> syn::Diagnostic {
         IrError::SlotOutOfRange => (LCode::SlotOutOfRange, "slot index out of range".to_string()),
         IrError::StrOutsidePrint => (
             LCode::StrOutsidePrint,
-            "string value used outside `print`".to_string(),
+            "a string is printed, compared or matched by a guard, never passed, stored or returned".to_string(),
         ),
         IrError::EmptyProduct => (LCode::EmptyArray, "empty product/array".to_string()),
         IrError::TyTooDeep => (LCode::TypeTooDeep, "type nests too deeply".to_string()),
@@ -358,11 +384,18 @@ pub fn lower_program(
             derived: std::collections::BTreeSet::new(),
             enclosing_token_loop: false,
             outer_carried: std::collections::BTreeSet::new(),
+            keep: Vec::new(),
+            assigned: Vec::new(),
+            exit_writes: BTreeMap::new(),
+            kept: BTreeSet::new(),
+            writes: 0,
+            live: Default::default(),
             captures: std::collections::BTreeSet::new(),
             packed: BTreeMap::new(),
             prec,
             mono,
             sizes: env,
+            outlined: None,
         };
         let fb = b.build_fn(fid).map_err(|e| vec![ir_err(e, fd.span)])?;
         if let Err(e) = em.emit_fn(fd, fb).map_err(note) {
@@ -513,11 +546,18 @@ fn build_bodies(
             derived: std::collections::BTreeSet::new(),
             enclosing_token_loop: false,
             outer_carried: std::collections::BTreeSet::new(),
+            keep: Vec::new(),
+            assigned: Vec::new(),
+            exit_writes: BTreeMap::new(),
+            kept: BTreeSet::new(),
+            writes: 0,
+            live: Default::default(),
             captures: std::collections::BTreeSet::new(),
             packed: BTreeMap::new(),
             prec,
             mono,
             sizes,
+            outlined: None,
         };
         let fb = b.build_fn(bid).map_err(|e| ir_err(e, stage.span))?;
         em.emit_body(
@@ -663,6 +703,10 @@ pub enum ChainCtx {
     },
     BodyReturn,
     HeadlessSeed(ObjectId),
+    /// ADR-0053 D2: a headless chain seeded like [`ChainCtx::HeadlessSeed`]
+    /// whose value nothing reads — an arm's tail in a statement guard. A
+    /// guard ending it is a statement guard too (its arms may act).
+    HeadlessStmt(ObjectId),
     /// A return-position tail whose value the caller consumes directly (the
     /// effectful-B-present path packs it with the token — §8.1). Behaves like
     /// `Statement` (the value is handed back, not written to Ret), but the chain

@@ -53,6 +53,26 @@ pub struct PlanShape {
     /// `bk` steps of fragment `LDS`, the panel copies (`LDG` / `LDGSTS`) and
     /// their `STS` — against `acc · bk` FFMA. 0 for the naive kernel (no term).
     pub lsu: u64,
+    /// window-tiles: the distinct elements operand `a` / `b` reads over the
+    /// whole iteration space ([`mapal_ir::TileSite::distinct_whole`]) — the
+    /// DRAM floor's operand bytes. 0: the dense view (`rows · k`, `k · c`).
+    pub da: u64,
+    pub db: u64,
+    /// window-tiles: the bytes one block reads from the L2 over its `kb`
+    /// (its operands' distinct elements over the block's cells). 0: the
+    /// panel model (`(bm · ea + bn · eb) · kb`).
+    pub l2: u64,
+    /// fill-along-k: the distinct bytes one block of the one-cell kernel
+    /// streams over its `kb` ([`mapal_ir::TileSite::distinct`] over its cells)
+    /// — its latency chain is the loaded latency plus its busiest SM's blocks'
+    /// bytes at the rate one SM streams alone
+    /// ([`DeviceCost::sm_bytes_per_ns`]), not one trip in flight. 0: the
+    /// Little's-law chain (`trips · lat / fly`).
+    pub sm: u64,
+    /// fill-along-k `k-groups`: the groups a block cuts each cell's `k` into
+    /// (each group's partial combined by a shared-memory tree: `log₂ kg`
+    /// barriers, [`Gpu::bar_ns`] each). 0 / 1: none.
+    pub kg: u64,
 }
 
 /// plan-cost-terms: the `k` steps one trip of the naive kernel's loop issues
@@ -513,6 +533,34 @@ impl Gpu {
     /// a residency bound by threads leaves a thread.
     pub fn regs_per_resident_thread(&self) -> u64 {
         self.regs_per_sm / self.max_threads_per_sm.max(1)
+    }
+
+    /// stream-regs: **the registers a thread may hold when `blocks` blocks of
+    /// `threads` are resident** — the cap `ptxas` sets at `.minnctapersm
+    /// blocks`: each scheduler's partition of the register file
+    /// (`regs_per_sm / schedulers`) holds the busiest partition's warps
+    /// (`⌈blocks · warps / schedulers⌉`), at whole allocation units
+    /// ([`Self::reg_alloc_unit`] a warp), at most [`Self::regs_per_thread`].
+    /// 64 threads at 5 blocks: 168, not the whole file's 204 (the decode
+    /// stream that spilled 108 B, window-tiles `distinct-price`).
+    pub fn reg_cap(&self, threads: u64, blocks: u64) -> u64 {
+        let parts = self.schedulers();
+        let warps = threads.div_ceil(self.warp.max(1)) * blocks.max(1);
+        let per = (self.regs_per_sm / parts) / (warps.div_ceil(parts) * self.warp.max(1)).max(1);
+        let unit = (self.reg_alloc_unit / self.warp.max(1)).max(1);
+        (per / unit * unit).min(self.regs_per_thread)
+    }
+
+    /// stream-regs: the most blocks of `threads` an SM holds whose
+    /// [`Self::reg_cap`] leaves each thread `regs` (0: not even one).
+    pub fn blocks_for_regs(&self, threads: u64, regs: u64) -> u64 {
+        let most = self
+            .max_blocks_per_sm
+            .min(self.max_threads_per_sm / threads.max(1));
+        (1..=most)
+            .rev()
+            .find(|&b| self.reg_cap(threads, b) >= regs)
+            .unwrap_or(0)
     }
 
     /// hardware-properties: the L2 bytes per SM — the share of the shared

@@ -105,6 +105,14 @@ impl<'a> FnEmit<'a> {
     ) -> String {
         let jt = self.tmp();
         self.line(format!("{jt} = udiv i64 {j0}, {}", ctx.tile_j));
+        let jt = match &ctx.panel_jt0 {
+            Some(jt0) => {
+                let local = self.tmp();
+                self.line(format!("{local} = sub i64 {jt}, {jt0}"));
+                local
+            }
+            None => jt,
+        };
         let panel_base = self.tmp();
         self.line(format!(
             "{panel_base} = mul i64 {jt}, {}",

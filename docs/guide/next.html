@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Where next — the Mapal guide</title>
+<meta name="description" content="The exposition, the architecture, the reference and the examples.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="tools.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>15 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html" aria-current="page">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 15 of 15">
+<a href="tools.html" rel="prev">← <span class="t">Tools</span><span class="s">Previous</span></a>
+<span class="of">Chapter 15 of 15</span>
+<span></span>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:100%"></i></div>
+<h1>Where next</h1>
+<!-- guide:content begin -->
+<p class="lede">You have seen the whole core of the language. Here is where to go from here.</p>
+<div class="cards">
+  <a href="../language-exposition.html"><b>The exposition</b><span>Bigger programs and everything the compiler derives from them, measured performance, and how the compiler works.</span></a>
+  <a href="../architecture-map.html"><b>The architecture</b><span>The compiler as a map: every component and what it does, each linked to its code.</span></a>
+  <a href="https://github.com/LessComplexity/mapal/blob/main/docs/syntax.md"><b>Syntax reference</b><span>Every form of the language in one place.</span></a>
+  <a href="https://github.com/LessComplexity/mapal/tree/main/examples"><b>Examples</b><span>Small complete programs: softmax, a filter, a calculator, Fibonacci and more.</span></a>
+  <a href="https://github.com/LessComplexity/mapal/blob/main/examples/llama.mapal"><b>A whole language model</b><span>Llama-3.2-1B in one readable Mapal file.</span></a>
+  <a href="https://github.com/LessComplexity/mapal/blob/main/docs/philosophy.md"><b>The philosophy</b><span>Why describing the flow beats describing control, and the decisions behind it.</span></a>
+</div>
+<p>Every program in this guide is in <a href="https://github.com/LessComplexity/mapal/tree/main/docs/guide/programs"><code>docs/guide/programs/</code></a>. Questions, bugs and ideas are welcome on <a href="https://github.com/LessComplexity/mapal/issues">GitHub</a>; <a href="https://github.com/LessComplexity/mapal/blob/main/CONTRIBUTING.md">CONTRIBUTING</a> explains how the project works.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="tools.html"><span>Previous</span><b>Tools</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

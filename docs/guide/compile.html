@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>From code to a running program — the Mapal guide</title>
+<meta name="description" content="How the facts about your program meet the facts about the hardware.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="math-files.html">
+<link rel="next" href="cpu-gpu.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>11 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html" aria-current="page">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 11 of 15">
+<a href="math-files.html" rel="prev">← <span class="t">Math, files and number formats</span><span class="s">Previous</span></a>
+<span class="of">Chapter 11 of 15</span>
+<a href="cpu-gpu.html" rel="next"><span class="t">One program, CPU and GPU</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:73%"></i></div>
+<h1>From code to a running program</h1>
+<!-- guide:content begin -->
+<p class="lede">Your program says what to compute. The hardware has its own story: where data can be kept, what can do arithmetic, and how fast data moves. The compiler's work is to bring the two together.</p>
+<figure class="journey" id="journey" aria-labelledby="journey-cap">
+  <div class="jgrid">
+    <p class="jlane jl1">Your program</p>
+    <div class="jcard j1" style="--d:0s"><h3><span class="jno">1</span>Your source</h3><p>Values, and the steps that make them. The computation itself; no threads, no memory layout, no chip.</p><div class="mono">rod -> map { i -> … } -> rod;</div></div>
+    <div class="jdown ja1" aria-hidden="true"></div>
+    <div class="jcard j2" style="--d:1.2s"><h3><span class="jno">2</span>A dataflow graph</h3><p>Every value a node, every step an arrow.</p>
+      <svg viewBox="0 0 260 70" width="260" height="70" aria-hidden="true" focusable="false"><g fill="none" stroke="var(--accent)" stroke-width="2"><path d="M40 35 L105 15"/><path d="M40 35 L105 55"/><path d="M140 15 L205 35"/><path d="M140 55 L205 35"/></g><g fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"><circle cx="28" cy="35" r="12"/><circle cx="122" cy="15" r="12"/><circle cx="122" cy="55" r="12"/><circle cx="222" cy="35" r="12"/></g></svg></div>
+    <div class="jdown ja2" aria-hidden="true"></div>
+    <div class="jcard j3" style="--d:2.4s"><h3><span class="jno">3</span>Facts about the flow</h3><ul><li>which steps are independent</li><li>which values each step reads</li><li>when each value is used for the last time</li></ul></div>
+    <p class="jlane jl2">The hardware</p>
+    <div class="jcard jb" style="--d:.6s"><h3><span class="jno">B</span>A backend</h3><p>One per kind of hardware: today CPUs and NVIDIA GPUs. It describes its machine to the compiler as facts, measured or asked from the device.</p></div>
+    <div class="jdown jab" aria-hidden="true"></div>
+    <div class="jcard j4" style="--d:1.8s"><h3><span class="jno">4</span>Facts about the hardware</h3><ul><li>where bytes can live, and how many fit there</li><li>what can compute, and how fast</li><li>how quickly bytes move between places</li></ul></div>
+    <div class="jmerge" aria-hidden="true"><svg viewBox="0 0 1000 46" preserveAspectRatio="none" focusable="false"><path d="M250 0 C250 24, 500 14, 500 36" vector-effect="non-scaling-stroke"/><path d="M750 0 C750 24, 500 14, 500 36" vector-effect="non-scaling-stroke"/><polygon points="492,35 508,35 500,46"/></svg></div>
+    <div class="jcard j5" style="--d:3.4s"><h3><span class="jno">5</span>The compiler picks a mapping</h3><ul><li>which step runs on which chip, and how it is split up</li><li>what stays in fast memory close to the work</li><li>what is copied, and when; what is computed while compiling</li></ul></div>
+    <div class="jdown ja5" aria-hidden="true"></div>
+    <div class="jcard j6" style="--d:4.4s"><h3><span class="jno">6</span>A program that runs</h3><p>An executable: machine code for the CPU and, where the compiler chose the GPU, the GPU kernels it launches.</p></div>
+  </div>
+  <div class="jctrl"><button type="button" id="jpause" aria-pressed="false">Pause animation</button></div>
+  <figcaption id="journey-cap">From source to a running program: what comes from your code and what comes from the hardware meet in step 5.</figcaption>
+</figure>
+<h2>The same steps, in words</h2>
+<p>The compiler reads your source into a graph (steps 1 and 2) and works out facts about the flow from the graph alone (step 3): which steps can run at the same time, what each one reads, and when a value is no longer needed.</p>
+<p>A backend contributes the other half (steps B and 4). It describes the machine as facts: the kinds of memory and how much each holds, what can do arithmetic and how fast, and how quickly data moves between them. Some are asked from the device, some are measured on it.</p>
+<p>The compiler then matches the two (step 5) and writes the program out (step 6). Your source describes the computation; where each part of it goes on the machine is the compiler's choice, which is why the same file can run on a different machine without a change. The <a href="cpu-gpu.html">next chapter</a> shows exactly that.</p>
+<h2 id="inside">Looking inside</h2>
+<div class="tablewrap"><table class="cmdtab">
+  <thead><tr><th scope="col">Command</th><th scope="col">What it shows</th></tr></thead>
+  <tbody>
+    <tr><td><code>mapal dump-ir --mermaid=flow file.mapal</code></td><td>the named values and what each reads, as a <a href="https://mermaid.js.org/">Mermaid</a> diagram, like the graph in <a href="dataflow.html">Thinking in dataflow</a></td></tr>
+    <tr><td><code>mapal dump-ir file.mapal</code></td><td>the whole graph as text; <code>--stage=lowered</code> right after reading your source, <code>--stage=llvm</code> and <code>--stage=device</code> the code generated for the CPU and the GPU</td></tr>
+    <tr><td><code>mapal build --emit-only file.mapal</code></td><td>the generated code as files, without building an executable</td></tr>
+    <tr><td><code>mapal test file.mapal</code></td><td>runs the compiled program and the interpreter and compares their output</td></tr>
+  </tbody>
+</table></div>
+<p>The <a href="../language-exposition.html">exposition</a> walks bigger programs through each of these stages, with the facts the compiler derived and the code it generated.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="math-files.html"><span>Previous</span><b>Math, files and number formats</b></a>
+<a class="next" href="cpu-gpu.html"><span>Next</span><b>One program, CPU and GPU</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

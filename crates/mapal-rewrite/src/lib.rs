@@ -26,10 +26,13 @@ mod replay;
 mod statics;
 mod unroll;
 
-pub use driver::{MAX_ROUNDS, PassId, RewriteReport, RewriteResult, rewrite, rewrite_with};
+pub use driver::{
+    MAX_ROUNDS, PassId, RewriteOpts, RewriteReport, RewriteResult, rewrite, rewrite_opts,
+    rewrite_with, rewrite_with_opts,
+};
 pub use equations::analyze_const_fold;
-pub use functor_laws::analyze_map_fusion;
-pub use graph_rewrites::{analyze_cse, analyze_dce};
+pub use functor_laws::{analyze_map_fusion, analyze_map_fusion_fenced};
+pub use graph_rewrites::{analyze_cse, analyze_cse_fenced, analyze_dce};
 pub use inline::{INLINE_MAX_BODY, analyze_inline};
 pub use lift::analyze_lift;
 pub use naturality::{NATURALITY_LAWS, NaturalityLaw};

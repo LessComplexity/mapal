@@ -167,6 +167,15 @@ fn replay_fn(
     remap.insert(def.input, fb.input());
 
     let mut done: SecondaryMap<ObjectId, bool> = SecondaryMap::new();
+    // ADR-0053 step 2b: an unrolled loop's trips build its body sites' arm
+    // work the loop's cones do not hold, each in its own arm.
+    for (merge, _) in plan.unroll.iter() {
+        if ir.owner(merge) == fid {
+            for o in unrolled_held(ir, merge) {
+                done.insert(o, true);
+            }
+        }
+    }
 
     // Phase A — body objects (constants, materialized products, op temporaries,
     // loop quartets). The Return object and its direct-writer primitives are
@@ -191,8 +200,10 @@ fn replay_fn(
         );
     }
 
-    // Phase B — Return writers (DESIGN §1.1: `Dest::Ret` canonical form).
+    // Phase B — Return writers (DESIGN §1.1: `Dest::Ret` canonical form),
+    // each where it ran (clock-order).
     for &m in ir.in_edges(ret_obj) {
+        fb.copying(ir.stamp(m));
         reconstruct_return_writer(&mut fb, ir, plan, fmap, fused, lifted, remap, m);
     }
 
@@ -200,9 +211,43 @@ fn replay_fn(
         .expect("replay: finish rejected a rebuilt function");
 }
 
-/// Phase A dispatch for one object.
+/// Phase A dispatch for one object. clock-order: the morphisms rebuilding
+/// `o` run where its defining edge did ([`CategoryIr::inlined_at`], under
+/// the call sites of an enclosing inlining), in its arms (ADR-0053 step 2b,
+/// [`CategoryIr::arm_at`]); the scope is restored after.
 #[allow(clippy::too_many_arguments)]
 fn reconstruct_a(
+    fb: &mut mapal_ir::FnBuilder<'_>,
+    ir: &CategoryIr,
+    plan: &RewritePlan,
+    fmap: &SecondaryMap<FuncId, FuncId>,
+    fused: &SecondaryMap<MorphismId, FuncId>,
+    lifted: &SecondaryMap<ObjectId, FuncId>,
+    remap: &mut SecondaryMap<ObjectId, ObjectId>,
+    done: &mut SecondaryMap<ObjectId, bool>,
+    obj_order: &[ObjectId],
+    o: ObjectId,
+    ret_obj: ObjectId,
+    ret_dest: &RetDest,
+) {
+    let scope = fb.inline_scope();
+    fb.copying(site_of(ir, o));
+    reconstruct_obj(
+        fb, ir, plan, fmap, fused, lifted, remap, done, obj_order, o, ret_obj, ret_dest,
+    );
+    fb.set_inline_scope(scope);
+}
+
+/// clock-order: the stamp of the edge defining `o` — its call sites and
+/// arms (none for a constant or a parameter).
+pub(super) fn site_of(ir: &CategoryIr, o: ObjectId) -> mapal_ir::Stamp<'_> {
+    ir.in_edges(o)
+        .first()
+        .map_or_else(Default::default, |&m| ir.stamp(m))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconstruct_obj(
     fb: &mut mapal_ir::FnBuilder<'_>,
     ir: &CategoryIr,
     plan: &RewritePlan,

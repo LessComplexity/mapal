@@ -242,20 +242,12 @@ fn rung_rules_counted_and_valued_on_unseen_parts_and_programs() {
     assert!(moved >= 6, "the rules change the emission ({moved})");
 }
 
-/// Printed values equal within the default face's bound (relative 1e-4).
+/// Printed values equal within the default face's bound (relative 1e-4):
+/// two realizations (priced and unpriced), no interpreter run — no value
+/// past the range known, so a non-finite value equals the other's
+/// (`emu::within_face_by`, `mapal_ir::face_admits`).
 fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), &[])
 }
 
 /// `--cost=` overrides by name.

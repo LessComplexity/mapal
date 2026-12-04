@@ -39,6 +39,15 @@ impl<'a> FnEmit<'a> {
         let op = morph.op;
         let source = morph.source;
         let target = morph.target;
+        // A body sites at several positions share records a trap at the
+        // running site's: its task says which, on the thread running it.
+        if let Operation::Map { body, .. } | Operation::Fold { body, .. } = op
+            && matches!(self.guard_flavor, GuardFlavor::Task)
+            && self.par.as_ref().is_some_and(|par| par.sets_site(body))
+        {
+            let at = self.task_pos(m);
+            self.line(format!("store i64 {at}, ptr @mapal_site"));
+        }
 
         match op {
             Operation::Pair { slot, .. } => {
@@ -101,6 +110,13 @@ impl<'a> FnEmit<'a> {
                     let llt = lower_ty(&self.obj_ty(target)).expect("read array lowers");
                     self.emit_memcpy(&dst, &src, &llt);
                 }
+            }
+            Operation::Proj { .. } if self.update_aliases.contains_key(target) => {
+                // A call's carried-through position, written in place in its
+                // argument's buffer (`frame/carry.rs`): no bytes move.
+                let arr = self.update_aliases[target];
+                let slot = self.slot(arr).expect("carried-through array slot");
+                self.slots.insert(target, slot);
             }
             Operation::Proj { index } => {
                 if self.host_free(target) {
@@ -256,7 +272,11 @@ impl<'a> FnEmit<'a> {
                                 self.emit_morphism(g);
                             }
                         }
-                        if matches!(self.obj_ty(target), Ty::Array { .. }) {
+                        if lower_ty(&self.obj_ty(target)).is_none() {
+                            // ADR-0053 D9: a statement guard's token `Phi`
+                            // is erased — the branch is its whole meaning
+                            // (the arm's effects are emitted in it, in order).
+                        } else if matches!(self.obj_ty(target), Ty::Array { .. }) {
                             let p = self
                                 .array_operand_ptr(source, Some(slot))
                                 .expect("phi arm array ptr");
@@ -353,7 +373,9 @@ impl<'a> FnEmit<'a> {
                 unreachable!("loop ops are driver-owned")
             }
         }
-        if self.watermark && self.local_trap_site(m) {
+        // clock-order: a gated arm's sites are decided at its `Phi` (all of
+        // them: `fired_at`), so none of them publishes past the others.
+        if self.watermark && self.local_trap_site(m) && !self.gated.contains_key(m) {
             self.emit_watermark(m);
         }
     }
@@ -445,7 +467,7 @@ impl<'a> FnEmit<'a> {
                 // MIN/−1 guard dead (the oracle's behavior is identical — the
                 // checks cannot fire).
                 let dconst = const_int_operand(self.ir, source, 1);
-                let zero_dead = matches!(dconst, Some(v) if v != 0);
+                let zero_dead = !super::frame::div_zero_live(self.ir, source);
                 let min_dead = matches!(dconst, Some(v) if v != -1);
                 if !zero_dead && !matches!(self.guard_flavor, GuardFlavor::Host) {
                     self.emit_task_div(m, target, op, &llt, &a, &b, signed, min_dead);
@@ -483,6 +505,19 @@ impl<'a> FnEmit<'a> {
                     self.line(format!("br label %{ldone}"));
                     self.label_line(&ldone);
                 } else {
+                    // cpu-track `unsigned-div`: a positive constant divisor and a
+                    // dividend `bounds_proof` ranges at ≥ 0 — the signed quotient
+                    // and remainder are the unsigned ones, which need no sign
+                    // fix-up (the transpose cell's `t / 1024`, `t % 1024`: shifts
+                    // and masks).
+                    let signed = signed
+                        && !(dconst.is_some_and(|v| v > 0)
+                            && !self.gpu_arms.off.unsigned_div
+                            && self
+                                .ir
+                                .bounds_proof(self.f)
+                                .dividend_range(m)
+                                .is_some_and(|(lo, _)| lo >= 0));
                     let sop = match (signed, op) {
                         (true, Operation::Div) => "sdiv",
                         (true, Operation::Mod) => "srem",

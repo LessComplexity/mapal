@@ -25,6 +25,10 @@ pub enum GuardKind {
     Default,
     /// `-<digits>->`; value clamped to `u64::MAX` on overflow (L0008).
     Int(u64),
+    /// `-"text"->` — a string-literal discriminant. Payload-free like the
+    /// `Str` token: the literal is `&source[span.start + 1 .. span.end - 2]`
+    /// (quotes included), unescaped by [`unescape_string`].
+    Str,
 }
 
 /// The kind of a token. Payload-free except `Guard`, which carries its
@@ -88,7 +92,7 @@ pub enum TokenKind {
     Arrow,
     /// `<-`
     BackArrow,
-    /// `-true->` `-false->` `-_->` `-42->` (single lexeme, §5).
+    /// `-true->` `-false->` `-_->` `-42->` `-"a"->` (single lexeme, §5).
     Guard(GuardKind),
     /// `?` — Core+1 surface, lexed for parser-side rejection.
     Question,
@@ -104,6 +108,19 @@ impl Token {
     #[inline]
     pub(crate) fn new(kind: TokenKind, span: SourceLoc) -> Self {
         Token { kind, span }
+    }
+}
+
+impl TokenKind {
+    /// Whether a token of this kind ends an operand (ADR-0053 D10): a name, a
+    /// literal, `true` / `false`, `)` or `]` — never `}`. A guard arrow after
+    /// one, on the same line, is a one-line guard (`s -3-> { … }`).
+    pub fn ends_operand(self) -> bool {
+        use TokenKind::*;
+        matches!(
+            self,
+            Ident | Int | Float | Str | KwTrue | KwFalse | RParen | RBracket
+        )
     }
 }
 

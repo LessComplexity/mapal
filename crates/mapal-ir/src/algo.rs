@@ -14,14 +14,25 @@ use crate::graph::{CategoryIr, FuncId, MorphismId, ObjectId, ObjectKind, Operati
 use crate::ty::{Ty, Value, ty_contains_token};
 
 mod algebra;
+mod arm_lines;
 mod bounds;
+mod carry_through;
 mod cells;
+mod clock;
+mod distinct;
+#[cfg(test)]
+mod distinct_tests;
 mod elem;
+mod face;
 mod folds;
 mod guard;
+mod guard_own;
+mod guard_walk;
 mod last_use;
 mod linear;
 mod loops;
+mod path_dag;
+mod path_spine;
 mod paths;
 mod plan_types;
 mod precision;
@@ -34,6 +45,7 @@ mod stream;
 mod tensor_form_tests;
 mod tile_types;
 mod tiles;
+mod topo_gates;
 mod unchanged;
 mod write_delta;
 pub use self::last_use::*;
@@ -43,7 +55,11 @@ pub use algebra::{
     DepLaw, FmaPair, FoldCombine, FoldCombinePlan, Regroup, RescaleArg, RowDep, StepAlgebra,
     StepFlags, whole_rows,
 };
+pub use arm_lines::ArmLines;
 pub use bounds::BoundsProof;
+pub use carry_through::CarryThrough;
+pub use distinct::{DistinctElems, ReadCoord, RowReuse, TileOperand, distinct_of};
+pub use face::{FaceValues, face_admits};
 pub use linear::LinearSite;
 pub use precision::{
     NarrowStore, PrecisionPlan, bound_coef, bound_coef_unit, bound_coef_units, gamma,
@@ -91,7 +107,8 @@ pub struct LoopPlan {
     /// The SCC's objects (membership set; deterministic order).
     pub scc_objects: Vec<ObjectId>,
     /// Decide phase (ADR-0016): body morphisms whose target is backward-reachable
-    /// from `exit_route` — the cond + exit-route feeders, run every iteration.
+    /// from `exit_route` — the cond + exit-route feeders, run every iteration;
+    /// a token `Phi`'s triple reaches its arms' inputs (ADR-0053 G2).
     pub decide_order: Vec<MorphismId>,
     /// Advance phase: the rest of the body (next-state), skipped on the exit step.
     pub advance_order: Vec<MorphismId>,
@@ -157,6 +174,26 @@ pub struct Task {
     pub trap_min: Option<u32>,
     /// Whether a trap-capable pure named call pins this task to the host spine.
     pub pinned: bool,
+    /// clock-order: the last clock fence the task's work is written past —
+    /// the topo position of the `LoopEnter` of an ungated host loop that
+    /// reads the clock (the host runs the whole loop there) or of a call on
+    /// the host spine, outside every loop, of a function that reads it
+    /// ([`CategoryIr::reads_clock`]: the host runs it whole there) — the
+    /// last one before the host first waits for the task or a task waiting
+    /// for it: a checkpoint's wait (one inside a loop at the loop's entry)
+    /// or a pinned run (a hold to a later one would make the host wait for
+    /// itself). Neither the task nor work a backend adds to it (a packed
+    /// site's pack) may start before the host has passed it.
+    pub fence: Option<u32>,
+    /// clock-order: a dependency on the host spine — `fence`, where none of
+    /// the task's dependencies already starts after it (and the task is not
+    /// pinned: the host runs it). It may not start before the host has run
+    /// the fence: registered held (`mapal_par_hold`), the host releases it
+    /// to the pool right after the loop or the call (`mapal_par_release`).
+    /// Without it, work written after the fence started at launch and ran
+    /// during the loop's trips (the call's) — timed by their reads instead of
+    /// the next one.
+    pub release: Option<u32>,
 }
 
 /// The execution shape of a [`Task`].
@@ -203,10 +240,41 @@ pub struct Checkpoint {
 /// The deterministic task DAG and host-spine checkpoints for one function.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathPlan {
-    /// Schedulable pure tasks. Task ids are vector indices.
+    /// Schedulable pure tasks. Task ids are vector indices. Their dependency
+    /// graph is acyclic on every build (`algo/path_dag.rs`).
     pub tasks: Vec<Task>,
     /// Token-operation checkpoints in topo order, followed by function exit.
     pub checkpoints: Vec<Checkpoint>,
+    /// How the first grouping's dependency cycles were removed — empty on a
+    /// plan that had none.
+    pub repair: PathRepair,
+    /// clock-order: a gated guard arm's own work, at the topo position of
+    /// the outermost gated `Phi` that fires it (through nested arms) — where
+    /// it runs in every walk, so where its traps are recorded and observed
+    /// (a task's trap sites, its watermarks, the trap a body records). Any
+    /// other morphism's is its own topo position.
+    pub fired_at: SecondaryMap<MorphismId, u32>,
+    /// clock-order: where each task starts — the run position of its first
+    /// member doing work (a gated arm's at its `Phi`, [`Self::fired_at`]; a
+    /// `Pair` writing a literal does none, unless it is all the task does).
+    /// The host runs a pinned task there (`mapal_par_run_pinned`), keyed by
+    /// the morphism at that topo position (one of the task's).
+    pub run_at: Vec<u32>,
+}
+
+/// How [`PathPlan`]'s task graph was made acyclic (`algo/path_dag.rs`): the
+/// first grouping cuts scalar work into undirected dataflow components, and a
+/// component reaching both a bulk task's input and its output sits before
+/// and after it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PathRepair {
+    /// Scalar components on a cycle or across a clock read cut into pieces
+    /// of one stage (the task boundaries on a member's longest path from the
+    /// input).
+    pub split: u32,
+    /// Tasks made by merging a cycle the split left (the backstop: one
+    /// sequential task in topo order). Empty on every program known.
+    pub merged: Vec<TaskId>,
 }
 
 /// One loop's complete driver region (plan-s40): SCC-incident morphisms,
@@ -230,19 +298,31 @@ struct LoopUnit {
 
 /// One arm of a Phi-position guard (plan-s39). `own` is the arm's exclusive
 /// work: the morphisms whose every path to an observable root passes through
-/// this arm's `Pair` edge — they fire only when the condition picks this arm.
+/// this arm's `Pair` edge — they fire only when the condition picks this arm —
+/// less the work written before a clock read the `Phi` is after that may run
+/// there, and, at a lowered guard, less the work its stamp places outside the
+/// arm that may trap or not end: work written before a guard runs where
+/// written (ADR-0053 G5, the user's decision). An unused line written in the
+/// arm is the arm's by its stamp (G3, step 2b: [`CategoryIr::arm_lines`]) and
+/// keeps the arm's work it reads in the arm; a dead consumer no stamp places
+/// (written outside every arm, or in a graph a builder made) is no arm's, so
+/// it keeps the work it reads out of the arm.
 ///
 /// Ownership is DIRECT: a nested guard's own morphisms belong to the nested
 /// site (whose `phi` stays in this list as the gate that fires it), so the
 /// own-lists of all sites partition the gated morphisms — each has exactly one
-/// innermost owner.
+/// innermost owner. Work an arm shares with a site nested in it stays the
+/// arm's when it must be gated (G1: it may trap where written, or reads such
+/// work); total work it shares runs where it is written. A nested site that
+/// reads the arm's work fires from its `phi` when the arm does
+/// ([`GuardSite::enclosed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardArm {
     /// The arm's value object (the triple's `Pair` slot 0/1 feeder).
     pub value: ObjectId,
     /// The boundary `Pair` edge writing `value` into the Phi triple.
     pub edge: MorphismId,
-    /// Direct exclusive work in topo order; `edge` is last. Empty ⇒ the value
+    /// Direct exclusive work in topo order, `edge` last. Empty ⇒ the value
     /// is computed unconditionally (a parameter, constant, or shared object)
     /// and there is nothing to gate.
     pub own: Vec<MorphismId>,
@@ -261,6 +341,13 @@ pub struct GuardArm {
     /// body's below it): the read is safe only while the arm runs alone, so
     /// the arm is gated (`can_trap` stays false — no trap check is emitted).
     pub cond_reads: bool,
+    /// ADR-0053 D7: the arm acts — its TRANSITIVE exclusive work holds a
+    /// morphism threading the world token (source and target token-bearing):
+    /// a `Print`, `TimeMs`, `Read`, a token-threading `Call`, a token-carrying
+    /// loop's handle, the token's `Pair` / `Proj` / nested `Phi`, and the
+    /// boundary edge of a token slot — so both arms of a token-bearing `Phi`
+    /// act and every such `Phi` is gated. Inherited upward like `can_trap`.
+    pub effects: bool,
 }
 
 /// A Phi-position guard site (plan-s39): the condition and the two arms'
@@ -275,11 +362,21 @@ pub struct GuardSite {
     pub cond: ObjectId,
     pub on_true: GuardArm,
     pub on_false: GuardArm,
+    /// ADR-0053 D7: the site's `Phi` lies in the work of a gated arm (its own
+    /// list, a nested site's, or a loop unit's it owns) and its work must
+    /// fire with that arm: it is gated by its own flags, its work (nested
+    /// sites' and owned loops' included) reads work only a gated site fires
+    /// (G1 keeps trap-capable shared work in the enclosing arm), or an
+    /// enclosing arm's condition narrows it. Such a site fires from its
+    /// `Phi` when the arm fires. A total, light site reading only work every
+    /// walk runs is not enclosed: its arms stay eager.
+    pub enclosed: bool,
 }
 
 impl GuardSite {
-    /// Whether consumers must gate this site. Legality first: a trap-capable
-    /// arm can never be evaluated ungated, and no cost argument buys it. Then
+    /// Whether consumers must gate this site. Legality first: an arm that
+    /// acts (ADR-0053 O5) or may trap can never be evaluated ungated, and no
+    /// cost argument buys it. Then
     /// cost: a `heavy` arm is worth branching around. Everything else — two
     /// arms of scalar arithmetic — stays ungated, because for a total arm of a
     /// few register ops, gating and computing are the same work and the branch
@@ -287,10 +384,34 @@ impl GuardSite {
     /// boundary `Pair` edge, so an "empty" arm is never literally empty; this
     /// predicate, not emptiness, is the test.
     pub fn gated(&self) -> bool {
-        [&self.on_true, &self.on_false]
-            .iter()
-            .any(|a| a.can_trap || a.heavy || a.cond_reads)
+        self.enclosed
+            || [&self.on_true, &self.on_false]
+                .iter()
+                .any(|a| a.effects || a.can_trap || a.heavy || a.cond_reads)
     }
+}
+
+/// ADR-0053 G2: a token-bearing `Phi`'s arms as their token walks make them,
+/// before any consumer closure ([`CategoryIr::token_arms`]). Graph-local: it
+/// reads no other fact, so `topo_order` and `guard_structure` both read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenArms {
+    /// Each arm's walk work, the true arm first, its boundary edge aside:
+    /// what writes the arm's token-bearing objects (the token operations, the
+    /// token's `Pair` / `Proj` with their co-writers, nested meets, a loop's
+    /// machinery) and the cone of their non-token results with the
+    /// co-writers of the products in it — the seeds `guard_structure` starts
+    /// each arm's closure from.
+    pub work: [Vec<MorphismId>; 2],
+    /// The objects that work reads and does not write — nor the body of a
+    /// loop it holds (its `LoopEnter` in the work) — sorted: what the arms
+    /// take from outside. Both arms fire at the `Phi`, so `topo_order` places
+    /// it after every one of them. A dataflow ancestor of the `Phi` already
+    /// is; a cone part that dies in the arm (a value computed from the arm's
+    /// clock reading or read array that nothing reads) may read one that is
+    /// not — a loop's result the program prints later (its `LoopEnter` is
+    /// deferred until nothing else is ready), a value written after the guard.
+    pub inputs: Vec<ObjectId>,
 }
 
 /// Pair-fed primitives whose product source can disappear into the operation.

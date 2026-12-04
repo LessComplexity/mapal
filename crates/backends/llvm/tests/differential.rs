@@ -86,8 +86,16 @@ mod batching;
 mod conv2d;
 #[path = "differential/device.rs"]
 mod device;
+#[path = "differential/effect_arms.rs"]
+mod effect_arms;
+#[path = "differential/effect_arms_gpu.rs"]
+mod effect_arms_gpu;
 #[path = "differential/fir.rs"]
 mod fir;
+#[path = "differential/guards.rs"]
+mod guards;
+#[path = "differential/guide_forms.rs"]
+mod guide_forms;
 #[path = "differential/harness.rs"]
 mod harness;
 #[path = "differential/loops_calls.rs"]
@@ -100,6 +108,8 @@ mod matmul_kc;
 mod matmul_shapes;
 #[path = "differential/movement.rs"]
 mod movement;
+#[path = "differential/nest_arrays.rs"]
+mod nest_arrays;
 use batching::*;
 use conv2d::*;
 use harness::*;

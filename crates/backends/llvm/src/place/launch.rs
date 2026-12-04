@@ -319,6 +319,22 @@ pub fn schedule_of(
         )
     } else {
         params.push(("cells", l.cells));
+        // window-tiles `window-tile`: the register-blocked geometry rides
+        // the one-thread kernel's schedule as its parameters.
+        if let Some(w) = l.win {
+            params.extend([
+                ("win_r", w.r),
+                ("win_v", w.v),
+                ("win_loads", w.loads),
+                ("win_regs", w.regs),
+                ("win_blocks", w.blocks_per_sm),
+            ]);
+        }
+        // fill-along-k `k-groups`: the in-block groups ride as a parameter
+        // (open: a group count as the block level's `k` cut in the space).
+        if l.kg > 1 {
+            params.push(("kg", l.kg));
+        }
         let per = (gpu.max_threads_per_sm / l.block.max(1)).min(gpu.max_blocks_per_sm);
         let bn = (NAIVE_THREADS * l.cells).min(site.c);
         let bm = ((NAIVE_THREADS * l.cells) / site.c.max(1)).clamp(1, site.rows.max(1));
@@ -374,6 +390,8 @@ pub fn launch_of(
     let mut mma = None;
     let mut wgmma = None;
     let (gx, gy, block, smem, cells);
+    let mut win = None;
+    let mut kg = 1;
     let arithmetic = match x.lowering {
         NAIVE | FMA => match x.op {
             OP_MULADD => Arithmetic::SeparateMulAdd,
@@ -405,10 +423,25 @@ pub fn launch_of(
     match x.lowering {
         NAIVE => {
             cells = param(x, "cells").max(1);
-            gx = cell_blocks(site, cells);
+            win = (param(x, "win_r") > 0).then(|| crate::func::gpu::WinTile {
+                r: param(x, "win_r"),
+                v: param(x, "win_v"),
+                loads: param(x, "win_loads"),
+                regs: param(x, "win_regs"),
+                blocks_per_sm: param(x, "win_blocks"),
+            });
+            kg = param(x, "kg").max(1);
+            gx = match win {
+                Some(w) => w.blocks(site),
+                None if kg > 1 => site.rows * site.c / (NAIVE_THREADS / kg),
+                None => cell_blocks(site, cells),
+            };
             gy = 1;
             block = NAIVE_THREADS;
-            smem = 0;
+            smem = match kg {
+                1 => 0,
+                _ => NAIVE_THREADS * e,
+            };
         }
         FMA => {
             let [tm, tn, _] = x.levels[0].ext;
@@ -517,5 +550,7 @@ pub fn launch_of(
             gpu.sms * x.per_unit.max(1),
         ),
         cells,
+        win,
+        kg,
     }
 }

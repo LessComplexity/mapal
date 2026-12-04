@@ -1,0 +1,36 @@
+# suite safety net: this step's suite run (now) against step 2's (prev), ON arms; 'null' = now's null arm / now's ON
+pt_causal_1024_256                   now    8.5742 prev   12.2346 prev/now 1.427 [1.415, 1.442] p 2.9e-11 null 1.003 [0.992, 1.026] NOW FASTER
+pt_conv_2048_5                       now    0.0205 prev    0.0184 prev/now 0.898 [0.882, 0.987] p 0.00019 null 0.996 [0.947, 1.095] NOW SLOWER
+pt_decode_1024_256                   now    6.8243 prev    6.9847 prev/now 1.024 [1.006, 1.044] p 0.00098 null 1.002 [0.992, 1.022] NOW FASTER
+pt_ew_4096                           now    0.4133 prev    0.4144 prev/now 1.003 [0.999, 1.007] p 0.062 null 0.997 [0.993, 1.005] 
+pt_ewconvew_2048_5                   now    0.0317 prev    0.0301 prev/now 0.951 [0.929, 0.988] p 0.0083 null 1.011 [0.959, 1.050] NOW SLOWER
+pt_fir_4194304_16                    now    0.0194 prev    0.0170 prev/now 0.875 [0.856, 0.890] p 2e-08 null 0.978 [0.899, 1.006] NOW SLOWER
+pt_firew_rowsum_2048x2048_16         now    0.0254 prev    0.0238 prev/now 0.938 [0.912, 1.027] p 0.033 null 1.019 [0.990, 1.088] 
+pt_gen_1024_512_256                  now    4.4344 prev    6.0025 prev/now 1.354 [1.332, 1.380] p 2.9e-11 null 1.002 [0.973, 1.038] NOW FASTER
+pt_indep_512                         now    0.0422 prev    0.0419 prev/now 0.992 [0.975, 1.059] p 0.093 null 1.010 [0.952, 1.065] 
+pt_loop_4096                         now   26.9026 prev   26.9667 prev/now 1.002 [1.001, 1.003] p 0.00098 null 1.000 [0.999, 1.001] NOW FASTER
+pt_loopmm_1024_8                     now    0.6109 prev    0.6115 prev/now 1.001 [0.999, 1.004] p 0.18 null 1.000 [0.997, 1.003] 
+pt_mlp2_2048_tf32                    now    1.5721 prev    1.5696 prev/now 0.998 [0.997, 0.999] p 0.00013 null 1.000 [0.999, 1.001] NOW SLOWER
+pt_mlp_2048_tf32                     now    0.7867 prev    0.7847 prev/now 0.997 [0.997, 0.998] p 6.2e-05 null 1.000 [1.000, 1.002] NOW SLOWER
+pt_mlp_512                           now    0.0399 prev    0.0377 prev/now 0.946 [0.923, 0.991] p 0.0013 null 1.016 [0.980, 1.063] NOW SLOWER
+pt_pj_m16_n2048_k7168                now    0.0378 prev    0.0344 prev/now 0.909 [0.901, 0.961] p 0.0018 null 0.958 [0.913, 1.018] NOW SLOWER
+pt_prefill_1024_512_256              now    4.6069 prev    6.2187 prev/now 1.350 [1.255, 1.404] p 2.9e-11 null 1.055 [0.927, 1.126] NOW FASTER
+pt_rt_mlp2_1024                      now    2.5656 prev    2.5579 prev/now 0.997 [0.991, 0.999] p 4.6e-06 null 1.157 [0.999, 1.170] NOW SLOWER
+pt_rt_mlp2_2048                      now   14.7428 prev   14.7038 prev/now 0.997 [0.855, 0.999] p 3.2e-08 null 1.079 [0.858, 1.179] NOW SLOWER
+pt_smlp_4096_256_1024                now    0.1613 prev    0.1575 prev/now 0.976 [0.968, 0.993] p 3.5e-05 null 1.000 [0.984, 1.016] NOW SLOWER
+
+# the NOW SLOWER rows' null arms (the same PTX as ON) across the two sessions: they moved alike
+pt_fir_4194304_16              on    prev/now 0.875 [0.856, 0.890]
+pt_fir_4194304_16              null  prev/now 0.904 [0.882, 0.988]
+pt_conv_2048_5                 on    prev/now 0.898 [0.882, 0.987]
+pt_conv_2048_5                 null  prev/now 0.901 [0.883, 0.962]
+pt_ewconvew_2048_5             on    prev/now 0.951 [0.929, 0.988]
+pt_ewconvew_2048_5             null  prev/now 0.948 [0.936, 1.000]
+pt_mlp_512                     on    prev/now 0.946 [0.923, 0.991]
+pt_mlp_512                     null  prev/now 0.935 [0.920, 0.960]
+pt_pj_m16_n2048_k7168          on    prev/now 0.909 [0.901, 0.961]
+pt_pj_m16_n2048_k7168          null  prev/now 0.939 [0.898, 0.987]
+pt_smlp_4096_256_1024          on    prev/now 0.976 [0.968, 0.993]
+pt_smlp_4096_256_1024          null  prev/now 0.983 [0.973, 0.999]
+pt_mlp_2048_tf32               on    prev/now 0.997 [0.997, 0.998]
+pt_mlp_2048_tf32               null  prev/now 0.996 [0.996, 0.997]

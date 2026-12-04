@@ -1,0 +1,37 @@
+// A type with named fields (a struct): a Point has an x and a y.
+type Point {
+    x: f32,
+    y: f32
+}
+
+fn main() {
+    // Whole numbers: i32 for everyday use, i64 for numbers past about two billion.
+    42 -> answer: i32;
+    3000000000 -> big: i64;
+
+    // A number with a fraction, and a true / false value.
+    0.5 -> half: f32;
+    true -> ready: bool;
+
+    // A tuple groups values side by side; a struct gives each one a name.
+    (7, 2.5) -> pair;
+    Point {
+        x: 3.0,
+        y: 4.0
+    } -> p;
+
+    // An array's length is part of its type: exactly three i32s.
+    [10, 20, 30] -> numbers: [i32; 3];
+
+    // Dividing whole numbers drops the fraction; % is what is left over.
+    answer / 5 -> println;
+    answer % 5 -> println;
+    big * 2 -> println;
+    half * 3.0 -> println;
+    (ready && answer > 40) -> println;
+
+    // .0 is a tuple's first value, .x a struct's field, [2] an array's third cell.
+    pair.0 -> println;
+    p.x * p.x + p.y * p.y -> println;
+    numbers[2] -> println;
+}

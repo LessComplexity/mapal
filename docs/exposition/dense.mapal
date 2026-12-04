@@ -1,4 +1,4 @@
-// A dense layer: a matrix product, a bias and a ReLU. What to compute, not how.
+// A dense layer: a matrix product, a bias and a ReLU. The computation, not its placement on a machine.
 64 -> n;
 
 fn main() {

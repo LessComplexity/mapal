@@ -77,13 +77,13 @@ impl<'a> FnEmit<'a> {
         self.line(format!("store i64 {i_lo}, ptr {i_ctr}"));
 
         // plan-s31-deduced-blocking item 4. Row blocking is applied because the
-        // RECORD says this read slides — `i_reuse(b) == Sliding{q}` — not
+        // RECORD says this read slides — `row_reuse(B) == Sliding{q}` — not
         // because the site is conv2d; it is the same predicate the matmul rung
         // uses at q = 0 (`Invariant`). Interior full-window rows run TI at a
         // time; head and tail rows keep the TI=1 path, the rung-2 i split.
         let ti = self.profile.tile_i();
-        let sliding = match crate::reuse::i_reuse(site, &site.b) {
-            crate::reuse::Reuse::Sliding { q } if site.rows > 1 && ti > 1 => Some(q),
+        let sliding = match site.row_reuse(mapal_ir::TileOperand::B) {
+            mapal_ir::RowReuse::Sliding { q } if site.rows > 1 && ti > 1 => Some(q),
             _ => None,
         };
         if let Some(q) = sliding {
@@ -247,7 +247,7 @@ impl<'a> FnEmit<'a> {
     /// matmul512 0.436 → 2.41. This is the granularity nest being coupled: the
     /// slice must contain at least the block the tile rung is built from.
     ///
-    /// **The factor comes from the reuse structure**, the same `i_reuse` that
+    /// **The factor comes from the reuse structure**, the same `row_reuse` (mapal-ir) that
     /// drives row blocking one level down. A row-invariant read (`ci == 0`,
     /// matmul's `b`) pays nothing at a slice boundary, so over-decomposing is
     /// free and gives work stealing something to steal — without it a dispatch
@@ -284,8 +284,8 @@ impl<'a> FnEmit<'a> {
         // its own run, and that path is not the one the lever exercised.
         // Until that is explained, `1` reproduces today's slicing exactly and
         // the floor below is the only behaviour change (plan-s32 §2.6).
-        let oversub = match crate::reuse::i_reuse(site, &site.b) {
-            crate::reuse::Reuse::Invariant => 4,
+        let oversub = match site.row_reuse(mapal_ir::TileOperand::B) {
+            mapal_ir::RowReuse::Invariant => 4,
             _ => 1,
         };
         (floor, oversub)
@@ -436,7 +436,7 @@ impl<'a> FnEmit<'a> {
         // wrong about what blocking buys.
         debug_assert_eq!(
             (ti - 1) * q + kq_rows,
-            crate::reuse::distinct_runs(site, &site.b, ti),
+            site.sliding_runs(mapal_ir::TileOperand::B, ti),
             "block tap-row union must match the deduced reuse"
         );
 

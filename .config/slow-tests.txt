@@ -33,6 +33,7 @@ mapal-backend-llvm::device_geometry	uniform_base_on_generated_programs
 mapal-backend-llvm::differential	basics::differential_examples_raw_and_rewritten
 mapal-backend-llvm::differential	device::differential_device_loops_values_and_movement
 mapal-backend-llvm::differential	device::differential_natural_twins_values_and_movement
+mapal-backend-llvm::differential	effect_arms_gpu::differential_acting_arm_device_site_moves_only_in_its_branch
 mapal-backend-llvm::differential	movement::differential_carried_loops_values_and_movement
 mapal-backend-llvm::dispatch_width	width_rule_on_native
 mapal-backend-llvm::exp	exact_face_bytes_and_default_bound_on_generated_programs
@@ -118,6 +119,8 @@ mapal-backend-llvm::tf32_tile	tf32_tile_counted_and_bounded_on_unseen_programs
 mapal-backend-llvm::wgmma16	deep_stages_equal_the_warp_tile
 mapal-backend-llvm::wgmma16	generated_ws16_within_the_bound
 mapal-backend-llvm::wgmma16	ws16_equals_the_warp_tile
+mapal-backend-llvm::unit_numbers	unit_numbers_on_generated_programs
+mapal-backend-llvm::unit_numbers	unit_numbers_on_wider_programs
 mapal-backend-llvm::zero_fold	decode_values_with_the_zero_in_the_query_kernel
 mapal-backend-llvm::zero_fold	zero_fold_on_generated_programs
 mapal-backend-llvm::zero_fold	zero_hoist_waits_for_merged_launches

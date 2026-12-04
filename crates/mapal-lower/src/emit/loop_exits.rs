@@ -39,41 +39,18 @@ impl Emitter<'_> {
         fb: &mut FnBuilder,
         payload: &ArmPayload,
     ) -> ER<()> {
-        match payload {
-            ArmPayload::Chain(c) => self.emit_jump_chain(fb, c),
-            ArmPayload::Block(b) => {
-                for item in &b.items {
-                    if let BlockItem::Stmt(s) = item {
-                        if let StmtKind::Chain(c) = &s.kind {
-                            self.emit_jump_chain(fb, c)?;
-                        } else {
-                            self.emit_stmt(fb, s)?;
-                        }
-                    }
-                }
-                if let Some(t) = &b.tail {
-                    self.emit_jump_chain(fb, t)?;
-                }
-                Ok(())
-            }
-        }
+        // A trailing labeled block is entered, a trailing loop that exits to
+        // this one is called (ADR-0012, `emit_jump_steps`).
+        self.emit_jump_steps(fb, payload)
     }
 
     /// A jump-arm chain is the bare `-> loop` marker (after the state updates,
     /// which are separate statements). The chain itself is just `-> loop;`.
     pub(super) fn emit_jump_chain(&mut self, fb: &mut FnBuilder, chain: &Chain) -> ER<()> {
-        let _ = fb;
-        // The chain is the `-> loop` marker (headless, single LoopJump stage) —
-        // carries no value; nothing to emit (the back edge is wired by the
-        // routing-guard recipe).
-        if chain.head.is_none()
-            && chain.stages.len() == 1
-            && matches!(chain.stages[0].kind, StageKind::LoopJump)
-        {
-            return Ok(());
-        }
-        // Otherwise it is a normal statement chain (a state update written as the
-        // block tail). Emit it.
+        // The bare arrow back carries no value: the routing-guard recipe wires
+        // this loop's back edge; an arrow to a block lowered through its flag
+        // sets the flag (`emit_chain` → `note_arrow`). Any other chain is a
+        // normal statement (a state update written as the block tail).
         self.emit_chain(fb, chain, ChainCtx::Statement)?;
         Ok(())
     }
@@ -85,7 +62,7 @@ impl Emitter<'_> {
     pub(super) fn emit_exit_arm(
         &mut self,
         fb: &mut FnBuilder,
-        payload: &ArmPayload,
+        payload: Option<&ArmPayload>,
         cond_exit: ObjectId,
         scrutinee: ObjectId,
         lh: &mapal_ir::LoopHandle,
@@ -95,6 +72,40 @@ impl Emitter<'_> {
         // L1504: an inner-loop exit must terminate in `-> ret` (the only nested
         // shape Core admits). `loop_depth >= 2` means we are emitting a nested
         // loop's routing guard.
+        // ADR-0012: the exit of a loop outlined into its own function (its
+        // exit arm jumps to an enclosing label; the arm's steps were taken out
+        // to run after the call) returns the loop's state.
+        if self.at_outlined_exit() {
+            return self.emit_outlined_exit(fb, cond_exit, lh, token_carried, guard_sp);
+        }
+        // No leaving arm (the one-arm guard, the flag form; drift-map D8.4 /
+        // D8.5), or an empty one: the loop leaves with the names the code
+        // after it reads, and the token.
+        let empty = Block {
+            items: Vec::new(),
+            tail: None,
+            span: guard_sp,
+            compute: None,
+        };
+        let payload = match payload {
+            Some(ArmPayload::Block(b)) if b.items.is_empty() && b.tail.is_none() => None,
+            p => p,
+        };
+        let Some(payload) = payload else {
+            if self.loop_depth >= 2 {
+                return Err(internal(
+                    guard_sp,
+                    "a nested loop left in its loop's function",
+                ));
+            }
+            return self.exit_with_reads(fb, &empty, cond_exit, lh, token_carried, guard_sp);
+        };
+        if crate::labels::arm_target(self.source, payload).is_some() {
+            return Err(internal(
+                guard_sp,
+                "an exit to an enclosing label, not outlined",
+            ));
+        }
         if self.loop_depth >= 2 && !exit_payload_is_ret(payload) {
             return Err(diag(
                 LCode::NestedLoopShape,
@@ -368,6 +379,27 @@ impl Emitter<'_> {
                 _ => None,
             })
             .collect();
+        // A trailing loop (its own exit binds or returns: `-false-> { 0 -> j;
+        // :b { … -false-> s -> d; } }`) runs after this one, every statement
+        // with it — the arm's terminal is the loop's own exit. So does a
+        // trailing block run once (its steps, in place, after the loop).
+        let trailing_loop = block.tail.is_none()
+            && matches!(
+                stmts.last().map(|s| &s.kind),
+                Some(StmtKind::Loop(l))
+                    if crate::labels::shape(self.source, l) != crate::labels::Shape::Outlined
+            );
+        if trailing_loop {
+            return self.defer_after_loop(
+                fb,
+                &block,
+                &stmts,
+                cond_exit,
+                lh,
+                token_carried,
+                guard_sp,
+            );
+        }
         let (terminal, before): (&Chain, usize) = match &block.tail {
             Some(t) => (t, stmts.len()),
             None => match stmts.last().map(|s| &s.kind) {
@@ -375,7 +407,30 @@ impl Emitter<'_> {
                 _ => return Ok(false),
             },
         };
+        // ADR-0053 D4: a bare-value terminal ending in a guard gives a value
+        // nothing reads (the exit binds none) — a statement guard, its work
+        // the arm's, run once after the loop (its arms may act).
+        // So does one ending in a print or an effectful call (step 6: the
+        // value form of a guard of prints, `… } -> println;`; before, L1404
+        // whether the loop threads the token or not): it binds nothing, a
+        // statement run once after the loop.
+        let guard_tail = terminal.head.is_some()
+            && match terminal.stages.last().map(|s| &s.kind) {
+                Some(StageKind::Guard(_)) => true,
+                Some(StageKind::Expr(e)) => self.effect_stage(e),
+                _ => false,
+            };
+        // The code after the loop reads a name the loop assigns (drift-map
+        // D8.5): the arm runs after the loop, on an exit that carries it.
+        let keeps = !self.keep.is_empty()
+            && !slots
+            && terminal.head.is_some()
+            && !matches!(
+                terminal.stages.last().map(|s| &s.kind),
+                Some(StageKind::Ret { .. })
+            );
         let bind = match terminal.stages.last().map(|s| &s.kind) {
+            _ if guard_tail => None,
             Some(StageKind::Ret { proj: None }) => None,
             Some(StageKind::Ret { proj: Some(_) }) if slots => None,
             Some(StageKind::Bind { mut_span, name, .. }) => Some((
@@ -385,8 +440,10 @@ impl Emitter<'_> {
             // `… -> name` with a fresh name binds the exit value (LD1).
             Some(StageKind::Expr(e)) => match self.exit_bare_name_binding(e) {
                 Some(name) => Some((name, false)),
+                None if keeps => None,
                 None => return Ok(false),
             },
+            _ if keeps => None,
             _ => return Ok(false),
         };
         // The value-less `-> ret` marker after the arm's work (an effectful
@@ -394,8 +451,22 @@ impl Emitter<'_> {
         let marker = terminal.head.is_none()
             && terminal.stages.len() == 1
             && matches!(terminal.stages[0].kind, StageKind::Ret { proj: None });
-        if terminal.head.is_none() && !(marker && before > 0)
-            || !slots && before == 0 && terminal.stages.len() < 2
+        // A loop that threads no token returning a value from an effectful fn
+        // (effects before the loop, or a loop run after one that prints): the
+        // fn returns the token with the value, so the return runs after the
+        // loop, on the token there, as straight-line code does.
+        let ret_with_token = !slots
+            && !token_carried
+            && terminal.head.is_some()
+            && matches!(
+                terminal.stages.last().map(|s| &s.kind),
+                Some(StageKind::Ret { proj: None })
+            )
+            && self.in_effectful_fn();
+        if !ret_with_token
+            && !guard_tail
+            && (terminal.head.is_none() && !(marker && before > 0)
+                || !keeps && !slots && before == 0 && terminal.stages.len() < 2)
         {
             return Ok(false);
         }
@@ -416,13 +487,96 @@ impl Emitter<'_> {
         {
             return Ok(false);
         }
+        self.exit_with_reads(fb, &block, cond_exit, lh, token_carried, guard_sp)?;
+        // The arm's work, after the loop (outside it for the nesting rules).
+        self.loop_depth -= 1;
+        let emitted = if packs {
+            self.emit_packed_slot_exit(fb, &block, cond_exit, guard_sp)
+        } else {
+            let mut emitted = Ok(());
+            for s in &stmts[..before] {
+                emitted = self.emit_stmt(fb, s);
+                if emitted.is_err() {
+                    break;
+                }
+            }
+            if emitted.is_ok() {
+                emitted = if marker {
+                    self.emit_valueless_ret(fb, None, guard_sp)
+                } else {
+                    self.emit_chain(fb, terminal, ChainCtx::Statement)
+                        .map(|_| ())
+                };
+            }
+            emitted
+        };
+        self.loop_depth += 1;
+        emitted?;
+        if let Some((name, mutable)) = bind {
+            let (b, _) = self
+                .scope
+                .resolve(&name)
+                .ok_or_else(|| internal(guard_sp, "exit binding vanished"))?;
+            let (obj, ty) = (b.obj, b.ty.clone());
+            // The exit value binds in the loop's enclosing scope (§8.5).
+            self.bind_new_enclosing(&name, obj, ty, mutable);
+        }
+        Ok(true)
+    }
+
+    /// The loop exits with the loop-varying values `block` (a deferred exit
+    /// arm) reads, and the token: each rebound to its exit view, the token
+    /// register to the exit's, so the arm's work reads them after the loop.
+    fn exit_with_reads(
+        &mut self,
+        fb: &mut FnBuilder,
+        block: &Block,
+        cond_exit: ObjectId,
+        lh: &mapal_ir::LoopHandle,
+        token_carried: bool,
+        guard_sp: syn::SourceLoc,
+    ) -> ER<()> {
         // The loop-varying values the arm reads leave the loop as its exit.
         let mut names: Vec<(String, ObjectId, Ty, bool)> = Vec::new();
-        for name in crate::typing::block_reads(self.source, &block, self.fn_sigs) {
+        for name in crate::typing::block_reads(self.source, block, self.fn_sigs) {
             if let Some((b, _)) = self.scope.resolve(&name)
                 && self.derived.contains(&b.obj)
             {
                 names.push((name, b.obj, b.ty.clone(), b.mutable));
+            }
+        }
+        // … and the ones it writes: a write under a guard, or of one element,
+        // reads the value before it (drift-map D8.2: after the guard the name
+        // holds the merge of "written" and "kept").
+        let mut written = BTreeSet::new();
+        crate::live::block_writes(self.source, block, &mut written);
+        for name in written {
+            if names.iter().any(|n| n.0 == name) {
+                continue;
+            }
+            if let Some((b, false)) = self.scope.resolve(&name)
+                && self.derived.contains(&b.obj)
+            {
+                names.push((name, b.obj, b.ty.clone(), b.mutable));
+            }
+        }
+        // … and so do the assigned names the code after the loop reads
+        // (drift-map D8.5: a `mut` read after its loop holds its final
+        // value). One whose value here does not vary with the loop is
+        // readable as it stands.
+        for name in self.keep.clone() {
+            if names.iter().any(|n| n.0 == name) {
+                continue;
+            }
+            if let Some((b, false)) = self.scope.resolve(&name)
+                && self.derived.contains(&b.obj)
+            {
+                names.push((name, b.obj, b.ty.clone(), b.mutable));
+            }
+        }
+        for name in self.keep.clone() {
+            if matches!(self.scope.resolve(&name), Some((_, false))) {
+                self.kept.insert(name);
             }
         }
         let tok = if token_carried { self.token } else { None };
@@ -470,37 +624,62 @@ impl Emitter<'_> {
             self.record(nt, Ty::IoToken);
             self.token = Some(nt);
         }
-        // The arm's work, after the loop (outside it for the nesting rules).
+        // Which write each assigned name holds here: the leaving arm's steps
+        // run after this, and a name they write is readable after the loop.
+        for name in self.assigned.clone() {
+            if let Some((b, _)) = self.scope.resolve(&name) {
+                self.exit_writes.insert(name, b.write);
+            }
+        }
+        Ok(())
+    }
+
+    /// An exit arm ending in a loop of its own (its exit binds or returns),
+    /// deferred past this loop ([`Self::defer_exit_arm`]): this loop exits with
+    /// what the arm reads, then every statement runs after it, outside it for
+    /// the nesting rules — the trailing loop a loop in sequence, not nested
+    /// (the arm runs once). A name the trailing loop's exit binds lands in the
+    /// enclosing scope, as an exit arm's binding does (§8.5).
+    #[allow(clippy::too_many_arguments)]
+    fn defer_after_loop(
+        &mut self,
+        fb: &mut FnBuilder,
+        block: &Block,
+        stmts: &[&Stmt],
+        cond_exit: ObjectId,
+        lh: &mapal_ir::LoopHandle,
+        token_carried: bool,
+        guard_sp: syn::SourceLoc,
+    ) -> ER<bool> {
+        self.exit_with_reads(fb, block, cond_exit, lh, token_carried, guard_sp)?;
+        let (last, before) = stmts.split_last().expect("a trailing loop");
         self.loop_depth -= 1;
-        let emitted = if packs {
-            self.emit_packed_slot_exit(fb, &block, cond_exit, guard_sp)
-        } else {
-            let mut emitted = Ok(());
-            for s in &stmts[..before] {
-                emitted = self.emit_stmt(fb, s);
-                if emitted.is_err() {
-                    break;
-                }
+        let saved_token_loop = std::mem::take(&mut self.enclosing_token_loop);
+        let saved_outer = std::mem::take(&mut self.outer_carried);
+        let mut emitted = Ok(());
+        for s in before {
+            emitted = self.emit_stmt(fb, s);
+            if emitted.is_err() {
+                break;
             }
-            if emitted.is_ok() {
-                emitted = if marker {
-                    self.emit_valueless_ret(fb, None, guard_sp)
-                } else {
-                    self.emit_chain(fb, terminal, ChainCtx::Statement)
-                        .map(|_| ())
-                };
-            }
-            emitted
-        };
+        }
+        let known = self.scope.innermost_names();
+        if emitted.is_ok() {
+            emitted = self.emit_stmt(fb, last);
+        }
         self.loop_depth += 1;
+        self.enclosing_token_loop = saved_token_loop;
+        self.outer_carried = saved_outer;
         emitted?;
-        if let Some((name, mutable)) = bind {
+        for name in self.scope.innermost_names() {
+            if known.contains(&name) {
+                continue;
+            }
             let (b, _) = self
                 .scope
                 .resolve(&name)
                 .ok_or_else(|| internal(guard_sp, "exit binding vanished"))?;
-            let (obj, ty) = (b.obj, b.ty.clone());
-            // The exit value binds in the loop's enclosing scope (§8.5).
+            let (obj, ty, mutable) = (b.obj, b.ty.clone(), b.mutable);
             self.bind_new_enclosing(&name, obj, ty, mutable);
         }
         Ok(true)
@@ -632,6 +811,15 @@ impl Emitter<'_> {
     /// If `e` is a bare `Var` that resolves to no existing binding and is not a
     /// fn / `print`, return the fresh binding name (LD1). Such a final stage in
     /// an exit arm is a binding terminal, not a wire-discarding stage.
+    /// A stage that prints or calls an effectful function: a statement's end.
+    fn effect_stage(&self, e: &Expr) -> bool {
+        let ExprKind::Var(n) = &e.kind else {
+            return false;
+        };
+        let text = name_text(self.source, *n);
+        crate::is_print_builtin(text) || self.fn_sigs.get(text).is_some_and(|s| s.effectful)
+    }
+
     pub(super) fn exit_bare_name_binding(&self, e: &Expr) -> Option<String> {
         if let ExprKind::Var(n) = &e.kind {
             let text = name_text(self.source, *n);
@@ -699,10 +887,12 @@ impl Emitter<'_> {
         chain: &Chain,
         scrutinee: ObjectId,
     ) -> ER<Option<ObjectId>> {
-        if chain.head.is_none() {
-            self.emit_chain(fb, chain, ChainCtx::HeadlessSeed(scrutinee))
-        } else {
-            self.emit_chain(fb, chain, ChainCtx::Statement)
-        }
+        // A headed chain ignores the seed. Nothing reads a bare-value exit
+        // (the exit binds no name, and a loop is no function's return), so a
+        // guard ending it is a statement guard (ADR-0053 D2): a pure one
+        // lowers to the same value `Phi`; one that acts moves the token, which
+        // `emit_exit_arm` refuses with the exit-arm text where the arm could
+        // not run after its loop (a headed guard terminal defers, D4).
+        self.emit_chain(fb, chain, ChainCtx::HeadlessStmt(scrutinee))
     }
 }

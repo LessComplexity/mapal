@@ -129,14 +129,137 @@ fn rejects_invalid_input_and_depth_exhaustion() {
 }
 
 #[test]
-fn refuses_out_of_core_labels_without_rewriting_them() {
-    let source = "fn main(){:again{1->x;->:again;}}";
-    let diagnostics = format_source(source).unwrap_err();
-    assert_eq!(
-        diagnostics.iter().filter(|d| d.code.0 == "P0110").count(),
-        2,
-        "both the labelled block and jump retain the parser's rejection"
-    );
+fn formats_labeled_blocks_and_jumps() {
+    // ADR-0012: the sigil sits tight on its label, `:outer {` and `-> :outer;`,
+    // and a jump is a stage like any other.
+    let source = "fn main(){mut k:i32<-0;:outer{(k<3)->{-true->{:inner{k+1->k;->:outer;}}-false->k->println;}}}";
+    let expected = "fn main() {
+    mut k: i32 <- 0;
+    :outer {
+        (k < 3) -> {
+            -true-> {
+                :inner {
+                    k + 1 -> k;
+                    -> :outer;
+                }
+            }
+            -false-> k -> println;
+        }
+    }
+}
+";
+    assert_eq!(format_source(source).unwrap(), expected);
+    assert_eq!(format_source(expected).unwrap(), expected);
+}
+
+#[test]
+fn formats_a_labeled_blocks_compute_type() {
+    // ADR-0041 D2 on a labeled block: `:acc: bf16 | f32 {`, as `loop: c {`.
+    let source = "fn main(){mut k:i32<-0;:acc : bf16|f32{(k<3)->{-true->{k+1->k;->:acc;}-false->k->println;}}}";
+    let expected = "fn main() {
+    mut k: i32 <- 0;
+    :acc: bf16 | f32 {
+        (k < 3) -> {
+            -true-> {
+                k + 1 -> k;
+                -> :acc;
+            }
+            -false-> k -> println;
+        }
+    }
+}
+";
+    assert_eq!(format_source(source).unwrap(), expected);
+    assert_eq!(format_source(expected).unwrap(), expected);
+}
+
+#[test]
+fn a_statement_blocks_brace_ends_its_statement() {
+    // Only a guard's or a map/fold's `}` continues its chain: after a labeled
+    // block's or a keyword loop's `}`, a jump `-> :rows;` or `-1 -> x;` starts
+    // the next statement at the block's own depth (`-` unary there).
+    let source = "fn f(n:i32)->i32{mut i:i32<-0;mut s:i32<-0;:rows{(i<n)->{-true->{:b{i+1->i;s+1->s;}->:rows;}-false->s->ret;}}}
+fn main(){mut k:i32<-0;:b{k+1->k;}-1 ->x;loop{(k<3)->{-true->{k+1->k;->loop;}-false->k->d;}}-1 ->y;:acc: f32{(k<5)->{-true->{k+1->k;->:acc;}-false->k->e;}}-2 ->z;x+y+z+d+e->println;}";
+    let expected = "fn f(n: i32) -> i32 {
+    mut i: i32 <- 0;
+    mut s: i32 <- 0;
+    :rows {
+        (i < n) -> {
+            -true-> {
+                :b {
+                    i + 1 -> i;
+                    s + 1 -> s;
+                }
+                -> :rows;
+            }
+            -false-> s -> ret;
+        }
+    }
+}
+
+fn main() {
+    mut k: i32 <- 0;
+    :b {
+        k + 1 -> k;
+    }
+    -1 -> x;
+    loop {
+        (k < 3) -> {
+            -true-> {
+                k + 1 -> k;
+                -> loop;
+            }
+            -false-> k -> d;
+        }
+    }
+    -1 -> y;
+    :acc: f32 {
+        (k < 5) -> {
+            -true-> {
+                k + 1 -> k;
+                -> :acc;
+            }
+            -false-> k -> e;
+        }
+    }
+    -2 -> z;
+    x + y + z + d + e -> println;
+}
+";
+    assert_eq!(format_source(source).unwrap(), expected);
+    assert_eq!(format_source(expected).unwrap(), expected);
+    // A guard's and a map's `}` still continue their chains.
+    let chained = "fn main() {
+    [1, 2] -> map {
+        x -> x + 1
+    } -> ys;
+    (ys[0] < 3) -> {
+        -true-> 1;
+        -false-> 2;
+    } -> r;
+    r -> println;
+}
+";
+    assert_eq!(format_source(chained).unwrap(), chained);
+}
+
+#[test]
+fn formats_string_guard_arms() {
+    let source =
+        "fn main(){\"a\"->s;s->{-\"a\"->10;-\"x->y\\t\"->11;-\"\"->12;-_->20;}->r;r->println;}";
+    let expected = "fn main() {
+    \"a\" -> s;
+    s -> {
+        -\"a\"-> 10;
+        -\"x->y\\t\"-> 11;
+        -\"\"-> 12;
+        -_-> 20;
+    } -> r;
+    r -> println;
+}
+";
+    assert_eq!(format_source(source).unwrap(), expected);
+    assert_eq!(format_source(expected).unwrap(), expected);
 }
 
 #[test]

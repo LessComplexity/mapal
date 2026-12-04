@@ -10,7 +10,7 @@
 //! programs (`testgen::calls_prog_strategy`).
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -79,19 +79,13 @@ fn host_line(em: &Emission) -> String {
         .to_string()
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-3 * y.abs().max(1.0), past)
 }
 
 fn launches(err: &str) -> u64 {
@@ -355,7 +349,10 @@ fn every_part_prices_chains() {
     let parts = ["rtx-5080", "rtx-4090", "rtx-3090", "a100", "h100"];
     let want: [(&str, &[&str]); 5] = [
         ("pt_decode_1024_256", &["rtx-4090", "rtx-3090"]),
-        ("pt_causal_1024_256", &["rtx-4090", "rtx-3090", "a100"]),
+        // host-issue `unit-numbers`: the trip's `max → exp → Σ` is one unit
+        // (5 launches, not 7), so the A100's chain of them no longer pays
+        // (`--gpu-off=unit-numbers`: 6 units at 10.6 against 12.3 µs).
+        ("pt_causal_1024_256", &["rtx-4090", "rtx-3090"]),
         ("pt_smlp_4096_256_1024", &[]),
         ("pt_firew_rowsum_2048x2048_16", &[]),
         ("pt_rt_mlp2_1024", &[]),
@@ -457,7 +454,8 @@ fn decode_values_through_the_persistent_kernel() {
         last = d - 1
     );
     let ir = lower(&src);
-    let rr = run(&ir, 4_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let on = emulated(&ir, true);
     let off = emulated(&ir, false);
@@ -469,17 +467,17 @@ fn decode_values_through_the_persistent_kernel() {
     );
     for pick in ["0", "1", "3", "7"] {
         let (b, eb) = eoff.run(&[("MAPAL_GPU_PICK", pick)]);
-        assert!(within(&b, &rr.output), "pick {pick} OFF: {b:?}");
+        assert!(within(&b, &rr.output, &rr_past), "pick {pick} OFF: {b:?}");
         for grid in ["1", "2", "3"] {
             let env = [("MAPAL_GPU_PICK", pick), ("MAPAL_EMU_GRID", grid)];
             let (a, ea) = eon.run(&env);
             assert!(
-                within(&a, &rr.output),
+                within(&a, &rr.output, &rr_past),
                 "pick {pick} grid {grid} ON: {a:?} vs {:?}",
                 rr.output
             );
             assert!(
-                within(&a, &b),
+                within(&a, &b, &rr_past),
                 "pick {pick} grid {grid}: ON {a:?} OFF {b:?}"
             );
             // One cooperative launch for the three of every trip after the
@@ -496,12 +494,15 @@ fn decode_values_through_the_persistent_kernel() {
             for mode in ["1", "2"] {
                 let (s, _) = eon.run(&[env[0], env[1], ("MAPAL_EMU_SERIAL", mode)]);
                 assert!(
-                    within(&s, &rr.output),
+                    within(&s, &rr.output, &rr_past),
                     "pick {pick} grid {grid} serial {mode}"
                 );
             }
             let (r, _) = eon.run(&[env[0], env[1], ("MAPAL_EMU_REVERSE", "1")]);
-            assert!(within(&r, &rr.output), "pick {pick} grid {grid} reverse");
+            assert!(
+                within(&r, &rr.output, &rr_past),
+                "pick {pick} grid {grid} reverse"
+            );
         }
     }
 }
@@ -688,7 +689,8 @@ fn one_program(clang: &str, z: usize, p: &testgen::HzProg) -> Cover {
     let mut cv = Cover::default();
     let src = testgen::hz_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 4_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "#{z}\n{src}");
     let on = emulated(&ir, true);
     let off = emulated(&ir, false);
@@ -742,12 +744,12 @@ fn one_program(clang: &str, z: usize, p: &testgen::HzProg) -> Cover {
             let env = [("MAPAL_GPU_PICK", pick), ("MAPAL_EMU_GRID", grid)];
             let (a, ea) = eon.run(&env);
             assert!(
-                within(&a, &rr.output),
+                within(&a, &rr.output, &rr_past),
                 "#{z} pick {pick} grid {grid}: {a:?} vs {:?}\n{src}",
                 rr.output
             );
             assert!(
-                within(&a, &b),
+                within(&a, &b, &rr_past),
                 "#{z} pick {pick} grid {grid}: ON {a:?} OFF {b:?}\n{src}"
             );
             // Fewer launches, but for the retained pattern's first trip: its
@@ -769,7 +771,10 @@ fn one_program(clang: &str, z: usize, p: &testgen::HzProg) -> Cover {
             ("MAPAL_EMU_REVERSE", "1"),
         ] {
             let (s, _) = eon.run(&[env[0], env[1], (k, v)]);
-            assert!(within(&s, &rr.output), "#{z} pick {pick} {k}={v}\n{src}");
+            assert!(
+                within(&s, &rr.output, &rr_past),
+                "#{z} pick {pick} {k}={v}\n{src}"
+            );
             cv.runs += 1;
         }
     }

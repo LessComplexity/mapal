@@ -77,7 +77,9 @@ fn ret_slot_on_scalar_rejects() {
 }
 
 #[test]
-fn phi_with_token_branch_rejects() {
+fn phi_with_token_branch_is_a_meet() {
+    // ADR-0053 I1: the token may pass a `Phi` (was `TokenInPhi`); both slots
+    // are the input's walks, so they meet at the triple.
     let pair = Ty::Tuple(vec![Ty::IoToken, Ty::i32()]);
     let mut b = IrBuilder::new();
     let f = b
@@ -86,10 +88,11 @@ fn phi_with_token_branch_rejects() {
     let mut fb = b.build_fn(f).unwrap();
     let x = fb.input();
     let c = fb.constant(Value::Bool(true), L).unwrap();
-    assert_eq!(
-        fb.phi(x, x, c, Dest::Fresh(None), L),
-        Err(IrError::TokenInPhi)
-    );
+    let y = fb.phi(x, x, c, Dest::Fresh(None), L).unwrap();
+    fb.output(y, None, L).unwrap();
+    fb.finish().unwrap();
+    let ir = b.seal(f).unwrap();
+    assert!(mapal_ir::validate(&ir).is_empty());
 }
 
 #[test]

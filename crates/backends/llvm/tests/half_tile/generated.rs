@@ -83,7 +83,7 @@ pub(crate) fn check(clang: &str, p: &testgen::HalfProg) -> Cover {
             let (y, w, m) = (g[at + 2 * i], weak[at + 2 * i], weak[at + 2 * i + 1]);
             let tol = 2.0 * c(k) * m + 2f64.powi(-22) * w.abs();
             assert!(
-                (y - w).abs() <= tol,
+                mapal_ir::face_admits(y, w, tol, None),
                 "{what} pair {i}: {y} vs {w} (M {m}, tol {tol})\n{src}"
             );
         }
@@ -97,7 +97,7 @@ pub(crate) fn check(clang: &str, p: &testgen::HalfProg) -> Cover {
                 let rel = (2.0 * ds).exp_m1() + 2f64.powi(-18) + 2.0 * u;
                 let tol = 2.0 * c(k_out) * m + rel * m + 2f64.powi(-22) * w.abs();
                 assert!(
-                    (o - w).abs() <= tol,
+                    mapal_ir::face_admits(o, w, tol, None),
                     "{what} output {i}: {o} vs {w} (M {m}, tol {tol})\n{src}"
                 );
             }
@@ -254,7 +254,7 @@ pub(crate) fn check_store(clang: &str, p: &testgen::HalfProg, esc: bool) -> Stor
             let (y, w, m) = (g[2 * i], weak[2 * i], weak[2 * i + 1]);
             let tol = 2.0 * c * m + 2f64.powi(-22) * w.abs();
             assert!(
-                (y - w).abs() <= tol,
+                mapal_ir::face_admits(y, w, tol, None),
                 "{what} pair {i}: {y} vs {w} (M {m}, tol {tol})\n{src}"
             );
         }

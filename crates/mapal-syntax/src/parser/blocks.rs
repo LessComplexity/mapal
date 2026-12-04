@@ -68,6 +68,20 @@ impl<'a> Parser<'a> {
     /// guard arms are legitimate (§14.4). Elsewhere a leading guard token is a
     /// **stray** guard → P0004 (W1), recovered as a statement.
     pub(super) fn parse_block_body(&mut self, guard_ok: bool) -> (Vec<BlockItem>, Option<Chain>) {
+        // A block's statements are no arm's chain, and the stray-guard hint
+        // is this block's alone (ADR-0053 D10).
+        let arm_chain = std::mem::replace(&mut self.in_arm_chain, false);
+        let hint = self.stray_hint.take();
+        let body = self.parse_block_items(guard_ok, hint);
+        self.in_arm_chain = arm_chain;
+        body
+    }
+
+    fn parse_block_items(
+        &mut self,
+        guard_ok: bool,
+        hint: Option<&'static str>,
+    ) -> (Vec<BlockItem>, Option<Chain>) {
         let mut items: Vec<BlockItem> = Vec::new();
         let mut tail: Option<Chain> = None;
         while !self.at(TokenKind::RBrace) && !self.at_eof() {
@@ -82,7 +96,8 @@ impl<'a> Parser<'a> {
             // A clean `Guard` token in a non-guard block is a *stray* guard (W1)
             // → P0004, recovered as a statement so the chain still parses.
             if !guard_ok && matches!(self.kind(), TokenKind::Guard(_)) {
-                match self.parse_stray_guard_statement() {
+                let hint = hint.or_else(|| self.stray_after_brace_hint());
+                match self.parse_stray_guard_statement(hint) {
                     StmtOrTail::Stmt(stmt) => items.push(BlockItem::Stmt(stmt)),
                     StmtOrTail::Tail(chain) => {
                         tail = Some(chain);
@@ -136,7 +151,9 @@ impl<'a> Parser<'a> {
     /// literal). Recover: an Int discriminant becomes a chain head
     /// `Unary(Neg, Int)` followed by an implicit arrow stage; other discriminants
     /// become an `Expr::Error` head.
-    pub(super) fn parse_stray_guard_statement(&mut self) -> StmtOrTail {
+    ///
+    /// `hint` (ADR-0053 D10) names the one-line guard reading the arrow missed.
+    pub(super) fn parse_stray_guard_statement(&mut self, hint: Option<&str>) -> StmtOrTail {
         let start = self.cur_span().start;
         let TokenKind::Guard(gk) = self.kind() else {
             unreachable!("caller checked for a Guard token");
@@ -146,11 +163,18 @@ impl<'a> Parser<'a> {
         let lexeme = self.text(guard_span);
         let trimmed = lexeme.strip_suffix("->").unwrap_or(lexeme);
         let replacement = format!("{trimmed} ->");
+        let mut message =
+            "stray guard arrow outside a guard block; `-7-> x` reads as a guard arm. \
+             If you meant a negated value flowing to a target, add a space: `-7 -> x`"
+                .to_string();
+        if let Some(hint) = hint {
+            message.push_str("; ");
+            message.push_str(hint);
+        }
         self.diag_fix(
             "P0004",
             guard_span,
-            "stray guard arrow outside a guard block; `-7-> x` reads as a guard arm. \
-             If you meant a negated value flowing to a target, add a space: `-7 -> x`",
+            message,
             SuggestedFix {
                 span: guard_span,
                 replacement,
@@ -251,7 +275,7 @@ impl<'a> Parser<'a> {
             return BlockItemClass::Arm;
         }
         if self.at(TokenKind::Minus) {
-            // Rule 1: `Minus (true|false|Ident‹_›) Arrow` (any spacing) → P0005 arm.
+            // Rule 1: `Minus (true|false|Ident‹_›|Str) Arrow` (any spacing) → P0005 arm.
             if self.is_spaced_bool_or_default_arm() {
                 return BlockItemClass::Arm;
             }
@@ -265,12 +289,13 @@ impl<'a> Parser<'a> {
         BlockItemClass::Statement
     }
 
-    /// Rule 1 lookahead: `Minus (KwTrue|KwFalse|Ident‹_›) Arrow`, any spacing.
+    /// Rule 1 lookahead: `Minus (KwTrue|KwFalse|Ident‹_›|Str) Arrow`, any
+    /// spacing (a string is never negated, so `- "a" ->` is a spaced arm).
     pub(super) fn is_spaced_bool_or_default_arm(&self) -> bool {
         debug_assert!(self.at(TokenKind::Minus));
         let k1 = self.peek_kind(1);
         let is_disc = match k1 {
-            TokenKind::KwTrue | TokenKind::KwFalse => true,
+            TokenKind::KwTrue | TokenKind::KwFalse | TokenKind::Str => true,
             TokenKind::Ident => self.text(self.peek(1).span) == "_",
             _ => false,
         };
@@ -371,14 +396,57 @@ impl<'a> Parser<'a> {
         let start = self.cur_span().start;
         match self.kind() {
             TokenKind::KwLoop => StmtOrTail::Stmt(self.parse_loop_stmt()),
-            // ⟦P0110⟧ statement-initial labeled block `:label { … }` (ADR-0012).
-            // Recognized on the `Colon` with one token of lookahead; a second
-            // `Colon` (a `::` path) is NOT a label, so require `Colon Ident LBrace`.
+            // Statement-initial labeled block `:label { … }` (ADR-0012), or
+            // `:label: compute { … }` (ADR-0041 D2). Nothing else begins with
+            // `:` here; a `::` path after the name is not a compute type.
             TokenKind::Colon
                 if self.peek_kind(1) == TokenKind::Ident
-                    && self.peek_kind(2) == TokenKind::LBrace =>
+                    && (self.peek_kind(2) == TokenKind::LBrace
+                        || (self.peek_kind(2) == TokenKind::Colon
+                            && self.peek_kind(3) != TokenKind::Colon)) =>
             {
                 StmtOrTail::Stmt(self.parse_sigiled_labeled_block())
+            }
+            // `:outer loop { … }`: the label is the loop's introducer — one
+            // P0110, parsed as `:outer { … }`.
+            TokenKind::Colon
+                if self.peek_kind(1) == TokenKind::Ident
+                    && self.peek_kind(2) == TokenKind::KwLoop =>
+            {
+                StmtOrTail::Stmt(self.parse_sigiled_labeled_block())
+            }
+            // `:ret { … }`: a label is an identifier — one P0110, parsed as a
+            // labeled block of that name.
+            TokenKind::Colon
+                if super::is_keyword(self.peek_kind(1))
+                    && self.peek_kind(1) != TokenKind::KwLoop
+                    && self.peek_kind(2) == TokenKind::LBrace =>
+            {
+                let colon = self.cur_span();
+                let kw = self.peek(1).span;
+                let text = self.text(kw).to_string();
+                self.diag(
+                    "P0110",
+                    SourceLoc::new(colon.start, kw.end),
+                    format!(
+                        "a label is an identifier: `{text}` is a keyword — name the block \
+                         (`:outer {{ … }}`)"
+                    ),
+                );
+                StmtOrTail::Stmt(self.parse_sigiled_labeled_block())
+            }
+            // `:loop { … }`: the keyword loop is the block labeled `loop`
+            // (ADR-0012) — one P0110, parsed as `loop { … }`.
+            TokenKind::Colon if self.peek_kind(1) == TokenKind::KwLoop => {
+                let colon = self.bump().span;
+                let span = SourceLoc::new(colon.start, self.cur_span().end);
+                self.diag(
+                    "P0110",
+                    span,
+                    "`loop` is the keyword loop's own label: write `loop { … }` (jumped to \
+                     with `-> loop`), or name the block (`:outer { … }`)",
+                );
+                StmtOrTail::Stmt(self.parse_loop_stmt())
             }
             TokenKind::KwVoid => {
                 // ⟦P0113⟧ statement-initial `void` (with or without block).
@@ -452,26 +520,43 @@ impl<'a> Parser<'a> {
         false
     }
 
-    /// ⟦P0110⟧ statement-initial labeled block `:label { … }` (ADR-0012). The
-    /// `Custom` label `Name` span covers **just the identifier** (so its text is a
-    /// valid name); the `:` sigil is folded into the diagnostic span and the
-    /// `LoopStmt` span (which begins at the `Colon`). Parsed as a loop for
-    /// recovery; the body goes through `parse_block` (depth guard, J1/J2).
+    /// Statement-initial labeled block `:label { … }` (ADR-0012). The `Custom`
+    /// label `Name` span covers **just the identifier** (so its text is a valid
+    /// name); the `LoopStmt` span begins at the `Colon`. Whether it loops (a
+    /// `-> :label` inside jumps back to it) is lowering's to decide; the body
+    /// goes through `parse_block` (depth guard, J1/J2).
     pub(super) fn parse_sigiled_labeled_block(&mut self) -> Stmt {
         let start = self.cur_span().start; // the `:`
-        let colon = self.bump().span; // `:`
+        self.bump(); // `:`
         let name = Name {
             span: self.bump().span, // IDENT
         };
-        // Diagnostic span covers `:label` (sigil + ident).
-        let sigil_span = self.span(colon.start, name.span.end);
-        self.diag(
-            "P0110",
-            sigil_span,
-            "labeled blocks (`:label { … }`, ADR-0012) are out of Mapal-Core (HANDOFF §4); \
-             Mapal-Core's only loop introducer is `loop`. Planned for Core+1",
-        );
-        let body = self.parse_block();
+        // `:outer loop { … }`: the label already makes the block a loop.
+        if self.at(TokenKind::KwLoop) {
+            let kw = self.bump().span;
+            let ident = self.text(name.span).to_string();
+            self.diag(
+                "P0110",
+                kw,
+                format!(
+                    "a labeled block is its own loop: write `:{ident} {{ … }}` (jumped to with \
+                     `-> :{ident}`), without `loop`"
+                ),
+            );
+        }
+        // ADR-0041 D2: `:label: compute { … }` — its products admit `compute`.
+        let compute = self.parse_compute();
+        let mut body = if self.at(TokenKind::LBrace) {
+            self.parse_block()
+        } else {
+            self.diag(
+                "P0001",
+                self.cur_span(),
+                "expected `{` for the labeled block's body",
+            );
+            self.empty_block()
+        };
+        body.compute = compute;
         let span = self.node_span_covering(start, body.span);
         Stmt {
             kind: StmtKind::Loop(LoopStmt {
@@ -499,9 +584,8 @@ impl<'a> Parser<'a> {
             "P0110",
             name.span,
             format!(
-                "labeled blocks are written `:{ident} {{ … }}` (ADR-0012) and are out of \
-                 Mapal-Core (HANDOFF §4); Mapal-Core's only loop introducer is `loop`. \
-                 Planned for Core+1"
+                "a labeled block is written `:{ident} {{ … }}` (ADR-0012): an un-sigiled \
+                 `{ident} {{` is a struct literal"
             ),
         );
         let body = self.parse_block();

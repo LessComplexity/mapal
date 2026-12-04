@@ -1,0 +1,11 @@
+span_us=15505.0 busy_us=10769.8 idle_us=4735.2 records=7172
+  K mapal_tile_c9b60b07d85c6528 n=1024 total_us=3909.2 mean_us=3.82 grid=32,1,1 block=256,1,1 regs=40 smem=0
+  K mapal_tile_94d7a5d053023fc5 n=1024 total_us=1374.1 mean_us=1.34 grid=128,1,1 block=256,1,1 regs=38 smem=0
+  K mapal_tile_fb1a0c72b1966455 n=1024 total_us=1275.0 mean_us=1.25 grid=1,1,1 block=256,1,1 regs=16 smem=1024
+  K mapal_tile_66b8207e5ddc2aaf n=1024 total_us=1240.5 mean_us=1.21 grid=1,1,1 block=256,1,1 regs=16 smem=1024
+  K mapal_tile_64e2f0636bdd0857 n=1023 total_us=1218.8 mean_us=1.19 grid=65,1,1 block=256,1,1 regs=28 smem=1024
+  K mapal_tile_53eab70882a2b462 n=1024 total_us=865.6 mean_us=0.85 grid=1,1,1 block=256,1,1 regs=16 smem=0
+  K mapal_tile_931953755bfcd39d n=1024 total_us=862.3 mean_us=0.84 grid=4,1,1 block=256,1,1 regs=16 smem=0
+  K mapal_tile_3dcc5cd6588820ed n=2 total_us=21.9 mean_us=10.93 grid=8,32,1 block=128,1,1 regs=79 smem=6400
+  K mapal_rt_zero n=2 total_us=1.9 mean_us=0.96 grid=256,1,1 block=256,1,1 regs=16 smem=0
+  K mapal_tile_633e6b012a6028d4 n=1 total_us=0.7 mean_us=0.70 grid=1,1,1 block=256,1,1 regs=16 smem=0

@@ -794,24 +794,26 @@ impl CategoryIr {
     /// flash-attention F2: the most group rows — a power of two dividing
     /// `rows` — over which no tile member's column operand address moves
     /// (its mixed-radix row digits, at each member's own rows; a plain
-    /// column operand reads no row).
+    /// column operand moves with its row coefficient: endcheck-regressions,
+    /// a decode attention of one query a KV head — `kc[(r·kv + h)·d + i]`,
+    /// no radix digit — is one panel a row, not the whole group's).
     fn panel_rows(&self, rows: u64, members: &[UnitMember], order: Option<&RowMap>) -> u64 {
         let mut step = 0u64;
         for mb in members {
             let UnitKind::Tile(t) = &mb.kind else {
                 continue;
             };
-            let Some(b) = t.radix.as_ref().and_then(|r| r.b.as_ref()) else {
-                continue;
+            let digits = match t.radix.as_ref().and_then(|r| r.b.as_ref()) {
+                Some(b) if b.i.is_empty() => continue,
+                Some(b) => Some(&b.i),
+                None if t.b.ci == 0 => continue,
+                None => None,
             };
-            if b.i.is_empty() {
-                continue;
-            }
             // Walk position `p`'s group row, as the member numbers it.
             let at = |p: u64| {
                 let gr = order.map_or(p, |o| o.group_row(p));
                 let r = mb.row_of.as_ref().map_or(gr, |m| m.member_row(gr));
-                digit_sum(&b.i, r)
+                digits.map_or(r * t.b.ci, |d| digit_sum(d, r))
             };
             let mut prev = at(0);
             for gr in 1..rows.min(1 << 22) {

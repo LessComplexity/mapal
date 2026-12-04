@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>One program, CPU and GPU — the Mapal guide</title>
+<meta name="description" content="The same file run in the interpreter, compiled for the CPU, and compiled for a GPU.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="compile.html">
+<link rel="next" href="status.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>12 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html" aria-current="page">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 12 of 15">
+<a href="compile.html" rel="prev">← <span class="t">From code to a running program</span><span class="s">Previous</span></a>
+<span class="of">Chapter 12 of 15</span>
+<a href="status.html" rel="next"><span class="t">Backends and where things stand</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:80%"></i></div>
+<h1>One program, CPU and GPU</h1>
+<!-- guide:content begin -->
+<p class="lede">One file, three ways to run it, and nothing in the source changes but a size.</p>
+<p>Here is a small simulation, a <code>map</code> inside a <code>loop</code>:</p>
+<!-- mapal:hl begin id=src-heat src=docs/guide/programs/heat.mapal show=inline title="Heat along a rod" --><figure class="hl-demo" id="src-heat"><pre class="hl" id="src-heat-src"><code><span class="mp-comment">// Heat spreading along a metal rod. The middle starts hot; at every step,</span>
+<span class="mp-comment">// each point moves a little toward the average of its two neighbours.</span>
+
+<span class="mp-comment">// The rod's length in points, and how many steps to run.</span>
+<span class="mp-number">64</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">points</span><span class="mp-punctuation">;</span>
+<span class="mp-number">200</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">steps</span><span class="mp-punctuation">;</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// The starting rod: 100 at the middle point, 0 everywhere else.</span>
+    <span class="mp-global">points</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">iota</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">i</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">i</span> <span class="mp-operator">==</span> <span class="mp-global">points</span> <span class="mp-operator">/</span> <span class="mp-number">2</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-float">100.0</span><span class="mp-punctuation">;</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-float">0.0</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">start</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// The loop's state: the rod as it is now, and the step count.</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">rod</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-global">points</span><span class="mp-punctuation">]</span> <span class="mp-arrow">&lt;-</span> <span class="mp-variable">start</span><span class="mp-punctuation">;</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">step</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-keyword">loop</span> <span class="mp-punctuation">{</span>
+        <span class="mp-punctuation">(</span><span class="mp-variable">step</span> <span class="mp-operator">&lt;</span> <span class="mp-global">steps</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+                <span class="mp-comment">// One step: a new rod, each point computed on its own from the old one.</span>
+                <span class="mp-comment">// The two ends stay at 0.</span>
+                <span class="mp-global">points</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">iota</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+                    <span class="mp-parameter-declaration">i</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">i</span> <span class="mp-operator">&gt;</span> <span class="mp-number">0</span> <span class="mp-operator">&amp;&amp;</span> <span class="mp-parameter">i</span> <span class="mp-operator">&lt;</span> <span class="mp-global">points</span> <span class="mp-operator">-</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+                        <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-variable">rod</span><span class="mp-punctuation">[</span><span class="mp-parameter">i</span><span class="mp-punctuation">]</span> <span class="mp-operator">+</span> <span class="mp-float">0.25</span> <span class="mp-operator">*</span> <span class="mp-punctuation">(</span><span class="mp-variable">rod</span><span class="mp-punctuation">[</span><span class="mp-parameter">i</span> <span class="mp-operator">-</span> <span class="mp-number">1</span><span class="mp-punctuation">]</span> <span class="mp-operator">-</span> <span class="mp-float">2.0</span> <span class="mp-operator">*</span> <span class="mp-variable">rod</span><span class="mp-punctuation">[</span><span class="mp-parameter">i</span><span class="mp-punctuation">]</span> <span class="mp-operator">+</span> <span class="mp-variable">rod</span><span class="mp-punctuation">[</span><span class="mp-parameter">i</span> <span class="mp-operator">+</span> <span class="mp-number">1</span><span class="mp-punctuation">]</span><span class="mp-punctuation">)</span><span class="mp-punctuation">;</span>
+                        <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-float">0.0</span><span class="mp-punctuation">;</span>
+                    <span class="mp-punctuation">}</span>
+                <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">rod</span><span class="mp-punctuation">;</span>
+                <span class="mp-variable">step</span> <span class="mp-operator">+</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">step</span><span class="mp-punctuation">;</span>
+                <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">loop</span><span class="mp-punctuation">;</span>
+            <span class="mp-punctuation">}</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-variable">rod</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">final</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span>
+
+    <span class="mp-comment">// The middle point, and the point 8 places to its right.</span>
+    <span class="mp-variable">final</span><span class="mp-punctuation">[</span><span class="mp-global">points</span> <span class="mp-operator">/</span> <span class="mp-number">2</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">final</span><span class="mp-punctuation">[</span><span class="mp-global">points</span> <span class="mp-operator">/</span> <span class="mp-number">2</span> <span class="mp-operator">+</span> <span class="mp-number">8</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Heat along a rod — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/heat.mapal"><code>docs/guide/programs/heat.mapal</code></a>, 42 lines</span><button type="button" class="hl-copy" data-copy="src-heat-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<h2>The interpreter and the CPU</h2>
+<p>Run it in the interpreter, compile it for this computer's CPU, and let <code>mapal test</code> check that the two agree:</p>
+<!-- exposition:gen id=out-heat kind=cmd file=docs/guide/programs/heat.mapal cmds="run --interp|run|test" begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp heat.mapal</span>
+3.9869304
+2.897172
+<span class="prompt">$ </span><span class="cmd">mapal run heat.mapal</span>
+3.9869304
+2.897172
+<span class="prompt">$ </span><span class="cmd">mapal test heat.mapal</span>
+PASS heat.mapal [target=native, -O2]</code></pre></div>
+<!-- exposition:gen end -->
+<p>At 64 points there is so little work that the compiler finishes all of it while compiling: the program it builds just prints.</p>
+<h2>A GPU</h2>
+<p>Now make the rod four million points long and compile the very same file for a GPU. <code>--emit-only</code> writes the generated code without running it, so this works on any computer:</p>
+<!-- exposition:gen id=out-heat-gpu kind=gpu file=docs/guide/programs/heat.mapal target=rtx-5080 scale=points=4194304 begin -->
+<div class="io"><div class="io-h">Compile only, for a GPU <span>the same file with <code>4194304 -&gt; points;</code></span></div><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal build --emit-only --target=rtx-5080 heat.mapal</span>
+wrote heat.ll heat.dev.ll heat.ptx [target=rtx-5080+native]
+<span class="prompt">$ </span><span class="cmd">grep "; mapal.plan" heat.dev.ll</span>
+; mapal.plan kernel=mapal_gen_acc6d88df88d2fd3 kind=gen
+; mapal.plan kernel=mapal_tile_58aa10c91a1bc2b0 kind=cell uniform=0 nested=0 work=1</code></pre></div>
+<p class="kinds-h">2 GPU kernels, in plain words:</p><ul class="kinds"><li><code>kind=gen</code> builds an array right on the GPU from its formula: nothing is copied over</li><li><code>kind=cell</code> runs a map on the GPU: its cells side by side, each on its own thread</li></ul>
+<!-- exposition:gen end -->
+<p>The compiler decided that the starting rod is built on the GPU and that each step of the loop is a GPU kernel with one thread per point. <code>heat.ll</code> is the CPU side, <code>heat.ptx</code> the GPU side.</p>
+<p><code>--target=rtx-5080</code> names a stored description of one GPU model, which keeps this page the same wherever it is built. <code>--target=native-gpu</code> asks the GPU in your own machine instead, and <code>mapal run --target=native-gpu heat.mapal</code> runs the program there.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="compile.html"><span>Previous</span><b>From code to a running program</b></a>
+<a class="next" href="status.html"><span>Next</span><b>Backends and where things stand</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

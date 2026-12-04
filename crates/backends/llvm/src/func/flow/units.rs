@@ -21,12 +21,18 @@ impl<'a> FnEmit<'a> {
             for (m, r) in plan.rowfold.iter() {
                 cand.insert(m, Cand::Fold(r.clone()));
             }
-            // ponytail: a unit kernel takes no scalar argument; a cell that
-            // reads a uniform runs alone. Pass uniforms to units when one pays.
+            // host-issue `unit-numbers`: a cell that reads numbers joins a
+            // unit — a host number as a by-value launch argument, a device
+            // number as a member's value or its one-element buffer
+            // (`unit_of`); not a range cell (it writes its interval in place)
+            // or a trap-checking one. Off: such a cell runs alone.
+            let numbers = |c: &Cell| {
+                c.uniform.is_empty() || (rungs.unit_numbers && c.range.is_none() && !c.trap)
+            };
             for (m, c) in plan
                 .cells
                 .iter()
-                .filter(|(_, c)| c.uniform.is_empty() && c.nested.is_empty() && c.retain.is_none())
+                .filter(|(_, c)| numbers(c) && c.nested.is_empty() && c.retain.is_none())
             {
                 cand.insert(m, Cand::Cell(c.clone()));
             }
@@ -136,9 +142,13 @@ impl<'a> FnEmit<'a> {
                     let mut next: Vec<(MorphismId, MorphismId)> = g
                         .iter()
                         .flat_map(|&x| {
-                            self.cell_readers(target(x))
-                                .into_iter()
-                                .map(move |r| (x, r))
+                            let mut rs = self.cell_readers(target(x));
+                            // `unit-numbers`: a whole fold reading a member
+                            // grows the unit too (one row: the fold's walk).
+                            if rungs.unit_numbers {
+                                rs.extend(self.fold_readers(target(x)));
+                            }
+                            rs.into_iter().map(move |r| (x, r))
                         })
                         .filter(|&(_, r)| {
                             cand.contains_key(r) && !taken.contains_key(r) && !g.contains(&r)
@@ -283,6 +293,86 @@ impl<'a> FnEmit<'a> {
         }
     }
 
+    /// host-issue `unit-numbers`: where a member cell's number capture `arr`
+    /// (capture slot `slot` of cell `c`) comes from in a unit launching at
+    /// `launch` in region `rs` — a per-row member (a whole fold of the unit),
+    /// the one-element buffer a device fold made before the launch
+    /// (`Cell::dev`), or a host number made before it (in this region, its
+    /// loop's decide part or straight-line; a constant), one by-value
+    /// argument `args[j]`. `Err`: `footprint` (a member of several values a
+    /// row), `phase` (made after the launch), `numbers` (not one machine word).
+    #[allow(clippy::too_many_arguments)]
+    fn unit_number(
+        &self,
+        arr: ObjectId,
+        slot: u32,
+        c: &Cell,
+        members: &[UMember],
+        launch: MorphismId,
+        rs: (Option<ObjectId>, bool),
+        region: &SecondaryMap<MorphismId, (Option<ObjectId>, bool)>,
+        args: &mut Vec<ObjectId>,
+    ) -> Result<UNum, &'static str> {
+        if let Some(k) = members.iter().position(|mb| mb.out == arr) {
+            return match members[k].per_row() {
+                true => Ok(UNum::Member(k)),
+                false => Err("footprint"),
+            };
+        }
+        let pos = |m: MorphismId| self.lup.position(m).unwrap_or(u32::MAX);
+        let made = match self.ir.in_edges(arr) {
+            [] => true,
+            [p] => {
+                pos(*p) < pos(launch)
+                    && region
+                        .get(*p)
+                        .is_some_and(|&r| r == rs || r.0.is_none() || (r.0 == rs.0 && !r.1 && rs.1))
+            }
+            _ => false,
+        };
+        if !made {
+            return Err("phase");
+        }
+        if c.dev.contains(&slot) {
+            return Ok(UNum::Dev);
+        }
+        let word = lower_ty(&self.obj_ty(arr)).is_some_and(|t| {
+            matches!(
+                t.as_str(),
+                "i1" | "i8" | "i16" | "i32" | "i64" | "float" | "double"
+            )
+        });
+        if !word {
+            return Err("numbers");
+        }
+        Ok(UNum::Arg(match args.iter().position(|&a| a == arr) {
+            Some(j) => j,
+            None => {
+                args.push(arr);
+                args.len() - 1
+            }
+        }))
+    }
+
+    /// host-issue `unit-numbers`: the `Fold`s of this function that read `v`
+    /// — as their source or a component of it (a capture, through nested
+    /// products).
+    fn fold_readers(&self, v: ObjectId) -> Vec<MorphismId> {
+        let mut out = Vec::new();
+        let mut at = vec![v];
+        while let Some(o) = at.pop() {
+            for &m in self.ir.out_edges(o) {
+                let mo = self.ir.morphism(m).expect("morphism resolves");
+                match mo.op {
+                    Operation::Pair { .. } => at.push(mo.target),
+                    Operation::Fold { .. } if !out.contains(&m) => out.push(m),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
     /// The unit of the members `ms` (position order), or why not: `phase`
     /// (another region, or an operand not complete at the launch), `gated`,
     /// `footprint`, `pointers`, `budget`, `cost`.
@@ -303,6 +393,9 @@ impl<'a> FnEmit<'a> {
         }
         if ms.iter().any(|&m| self.gated.contains_key(m)) {
             return Err("gated");
+        }
+        if !self.one_epoch(ms) {
+            return Err("clock");
         }
         let target = |m: MorphismId| self.ir.morphism(m).expect("member").target;
         let extent = |m: MorphismId| array_len(&self.obj_ty(target(m)));
@@ -353,6 +446,7 @@ impl<'a> FnEmit<'a> {
         };
         let mut members: Vec<UMember> = Vec::new();
         let mut gmem: Vec<ObjectId> = Vec::new();
+        let mut args: Vec<ObjectId> = Vec::new();
         let mut gmove: Vec<Option<GMove>> = Vec::new();
         // An operand entry a pointer: one per array and move.
         let push_moved = |o: ObjectId,
@@ -390,9 +484,15 @@ impl<'a> FnEmit<'a> {
                 UKind::Cell { .. } => Err("footprint"),
             }
         };
+        // `unit-numbers`: a whole fold's number is its one row's value.
+        let numbers = gpu::host_rungs(self.profile, self.contract, self.gpu_arms).unit_numbers;
         for &m in ms {
             let morph = self.ir.morphism(m).expect("member");
-            let w = extent(m) / rows;
+            let w = match self.obj_ty(target(m)) {
+                Ty::Array { .. } => extent(m) / rows,
+                _ if numbers && rows == 1 => 1,
+                _ => extent(m) / rows,
+            };
             let member =
                 |o: ObjectId, members: &[UMember]| members.iter().position(|mb| mb.out == o);
             let mb = match &cand[m] {
@@ -547,6 +647,22 @@ impl<'a> FnEmit<'a> {
                             USrc::Index
                         } else if let Some(f) = law {
                             USrc::Law(f)
+                        } else if c.uniform.contains(&slot) {
+                            // `unit-numbers`: a number — a row-block unit's
+                            // kernels take none.
+                            if grp.is_some() {
+                                return Err("numbers");
+                            }
+                            self.unit_number(arr, slot, c, &members, launch, rs, region, &mut args)
+                                .map(|n| match n {
+                                    UNum::Member(k) => USrc::Member {
+                                        k,
+                                        reach: SAME,
+                                        row: true,
+                                    },
+                                    UNum::Dev => USrc::Gmem(push(arr, &mut gmem, &mut gmove)),
+                                    UNum::Arg(j) => USrc::Arg(j),
+                                })?
                         } else if let Some(k) = member(arr, &members) {
                             let reach = if slot == captures {
                                 SAME
@@ -583,7 +699,7 @@ impl<'a> FnEmit<'a> {
         // held in registers beside the address state.
         let gpu = self.profile.gpu().expect("a unit has a GPU profile");
         let stored = members.iter().filter(|mb| mb.store).count();
-        if gmem.len() + stored > gpu::LAUNCHV_MAX {
+        if gmem.len() + stored + args.len() > gpu::LAUNCHV_MAX {
             return Err("pointers");
         }
         if let Some(grp) = grp {
@@ -606,6 +722,7 @@ impl<'a> FnEmit<'a> {
                         members,
                         gmem,
                         gmove,
+                        args,
                         block: None,
                         slices: None,
                         stream: Some(st),
@@ -632,6 +749,7 @@ impl<'a> FnEmit<'a> {
                 members,
                 gmem,
                 gmove,
+                args,
                 block: Some(blk),
                 slices: None,
                 stream: None,
@@ -693,9 +811,20 @@ impl<'a> FnEmit<'a> {
             members,
             gmem,
             gmove,
+            args,
             block: None,
             slices,
             stream: None,
         })
     }
+}
+
+/// host-issue `unit-numbers`: a member cell's number capture in a unit.
+enum UNum {
+    /// Member `k`'s per-row value.
+    Member(usize),
+    /// A device-made number's one-element buffer, a `Gmem` operand.
+    Dev,
+    /// The unit's by-value argument `j`.
+    Arg(usize),
 }

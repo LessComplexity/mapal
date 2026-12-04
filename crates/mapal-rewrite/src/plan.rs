@@ -55,6 +55,12 @@ pub struct LiftSpec {
     /// The backward cone copied into the synthesized body. Membership only;
     /// replay walks the original deterministic object order.
     pub body_objects: Vec<ObjectId>,
+    /// Loop-invariant work the body holds that no reader outside the loop
+    /// keeps, dropped outside: what a gated arm of a body site owns
+    /// (ADR-0053 step 1 review: copied into the body with its site, never
+    /// captured — it runs on a trip only when its arm is taken), and cloned
+    /// invariant work only the loop read.
+    pub moved: Vec<ObjectId>,
     /// The cone root returned by the synthesized body.
     pub body_result: ObjectId,
 }

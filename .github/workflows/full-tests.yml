@@ -44,3 +44,38 @@ jobs:
         env:
           MAPAL_REQUIRE_CLANG: 1
           MAPAL_LD: ${{ runner.os == 'Linux' && 'lld' || '' }}
+
+  # The value-gate tests again with the emulator built as an FMA target builds (`MAPAL_EMU_FUSED=1`): arm64 fuses
+  # by default and x86 does not, so a fused realization's legal non-finite result (2026-11-28 / 12-01: narrow #61,
+  # -inf vs NaN) showed only on macOS. This leg makes Linux see it too.
+  fused:
+    name: fused emulator (ubuntu-latest, ${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: full-ubuntu-latest
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: Install clang + lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Value-gate tests, fused emulator (shard ${{ matrix.shard }} of 2)
+        run: >-
+          cargo nextest run --release --profile full -p mapal-backend-llvm --partition count:${{ matrix.shard }}/2
+          -E 'binary(narrow) | binary(composed_bound) | binary(exp) | binary(f8) | binary(math) | binary(fold_algebra)
+          | binary(calls) | binary(flash_attention) | binary(gemv_stream) | binary(generic_fusion) | binary(horizontal)
+          | binary(iota_law) | binary(long_rows) | binary(plan_cost) | binary(recurrence) | binary(row_block)
+          | binary(zero_fold)'
+        env:
+          MAPAL_EMU_FUSED: 1
+          MAPAL_REQUIRE_CLANG: 1
+          MAPAL_LD: lld

@@ -26,6 +26,7 @@ mod array_ops;
 mod core_ops;
 mod io_loops;
 mod seal_checks;
+mod token_forks;
 
 use self::seal_checks::*;
 
@@ -101,14 +102,23 @@ pub enum IrError {
     SingletonTuple,
     /// A `Constant` whose `value.ty()` disagrees with a requested ty.
     ValueTyMismatch,
-    /// I4: a token-bearing object gains a second token-bearing consumer outside
-    /// the sanctioned loop fork.
+    /// I4′ (ADR-0053 D6): a token-bearing object's token consumers do not
+    /// split — their token walks do not combine into one (at `Phi` triples,
+    /// slots 0 and 1, or as the loop fork's back and exit routes).
     TokenNotLinear,
     /// I4b: a token-bearing object with no token-bearing out-edge that is not
     /// the Return object.
     TokenDropped,
-    /// I4: a `Phi` whose selected ty contains `IoToken` (recursively).
-    TokenInPhi,
+    /// I1 / I4′ (ADR-0053 D6): a token-bearing `Phi` whose source is not the
+    /// builder's three-`Pair` triple, or whose two arm slots are not the meet
+    /// of one token fork (the renamed `TokenInPhi`).
+    TokenPhiNotJoin,
+    /// I3 (ADR-0053 D6): a non-token result of a token operation on a guard
+    /// arm's token walk (or a value computed from it) reaches the world after
+    /// the arms' meet other than through that arm's slot — or is computed
+    /// after the meet: from both arms' results, or with a value written
+    /// downstream of the meet's `Phi`.
+    EffectEscapesArm,
     /// I4: a token inside a Map/Fold body (bodies must be token-free).
     TokenInBody,
     /// ADR-0027: a capture whose ty has no runtime representation (`Unit`, an
@@ -120,7 +130,8 @@ pub enum IrError {
     /// §8: a loop whose carried `U` contains a token but a `LoopExit` payload
     /// does not (the token would die in the loop).
     TokenNotEscaping,
-    /// I9s: `Str` outside a Constant ty or the `print()`-internal pair.
+    /// I9s: `Str` outside a Constant ty, the `print()`-internal pair or the
+    /// `(Str, Str)` pair string equality (`Eq` / `Neq`) reads.
     StrOutsidePrint,
     /// Two `Struct` tys sharing a name but with different fields.
     StructNameConflict,
@@ -180,6 +191,15 @@ pub struct IrBuilder {
     /// Vec (no HashMap; I12) — function counts are tiny.
     named: Vec<(String, FuncId)>,
     precision: SecondaryMap<MorphismId, Precision>,
+    /// clock-order: the call sites stamped on each morphism minted now.
+    scope: InlineScope,
+    inlined_at: SecondaryMap<MorphismId, std::sync::Arc<[u32]>>,
+    /// ADR-0053 step 2b: the arm stamps minted so far, the next fresh site
+    /// and copy, and each copy's renamed sites (`(copy, old) → new`).
+    stamps: crate::stamp::ArmStamps,
+    next_site: u32,
+    next_copy: u32,
+    renamed: std::collections::BTreeMap<(u32, u32), u32>,
 }
 
 impl Default for IrBuilder {
@@ -200,6 +220,12 @@ impl IrBuilder {
             funcs: SlotMap::with_key(),
             named: Vec::new(),
             precision: SecondaryMap::new(),
+            scope: InlineScope::default(),
+            inlined_at: SecondaryMap::new(),
+            stamps: Default::default(),
+            next_site: 0,
+            next_copy: 0,
+            renamed: Default::default(),
         }
     }
 
@@ -258,6 +284,10 @@ impl IrBuilder {
             return Err(IrError::AlreadyBuilt);
         }
         fc.built = true;
+        self.scope = InlineScope::default();
+        // ADR-0053 step 2b: a function's body is one copy — the sites a
+        // replay copies into it are renamed afresh.
+        self.scope.arms.copy = self.fresh_copy();
         Ok(FnBuilder { b: self, f })
     }
 
@@ -294,6 +324,8 @@ impl IrBuilder {
             funcs,
             entry,
             precision: self.precision,
+            inlined_at: self.inlined_at,
+            stamps: self.stamps,
             data_dir: None,
         };
 
@@ -358,6 +390,17 @@ impl IrBuilder {
             op,
             loc,
         });
+        if let Some(at) = &self.scope.cur {
+            self.inlined_at.insert(m, at.clone());
+        }
+        if let Some(arms) = &self.scope.arms.cur {
+            self.stamps.arm_at.insert(m, arms.clone());
+        }
+        if self.morphisms[m].op == Operation::Phi
+            && let Some(site) = self.scope.arms.site.take()
+        {
+            self.stamps.site.insert(m, site);
+        }
         self.out_edges[source].push(m);
         self.in_edges[target].push(m);
         self.funcs[owner].def.morphisms.push(m);
@@ -455,8 +498,11 @@ enum DestPlan {
 
 /// Whether a `LoopExit` whose source is `route` belongs to the loop whose merge
 /// is `merge` — i.e. `route` is forward-reachable from `merge` (the exit reads
-/// merge-derived state). The exit route is a downward leaf outside the SCC, so
-/// SCC membership alone cannot attribute it; reachability from the merge can.
+/// merge-derived state) without leaving a loop: a `LoopExit` edge is not
+/// followed, so a loop run after this one on its exit value (a printing loop,
+/// then a pure loop over its result) keeps its own exits. The exit route is a
+/// downward leaf outside the SCC, so SCC membership alone cannot attribute
+/// it; reachability from the merge can.
 ///
 /// Iterative BFS (J1); stops as soon as `route` is found.
 fn exit_reachable_from_merge(ir: &CategoryIr, merge: ObjectId, route: ObjectId) -> bool {
@@ -468,6 +514,9 @@ fn exit_reachable_from_merge(ir: &CategoryIr, merge: ObjectId, route: ObjectId) 
             return true;
         }
         for &m in ir.out_edges(o) {
+            if ir.morphism(m).unwrap().op == Operation::LoopExit {
+                continue;
+            }
             let t = ir.morphism(m).unwrap().target;
             if !seen.get(t).copied().unwrap_or(false) {
                 seen.insert(t, true);
@@ -502,3 +551,7 @@ fn array_size_of(ty: &Ty) -> Option<u64> {
     }
     None
 }
+
+// clock-order: the call sites stamped on each minted morphism.
+mod scope;
+pub use self::scope::InlineScope;

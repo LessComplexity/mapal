@@ -479,6 +479,10 @@ impl Emitter<'_> {
         };
         let nt = res.map_err(|e| ir_err(e, sp))?;
         self.record(nt, Ty::IoToken);
+        // The token after an effect in a loop varies with the loop (§7.3):
+        // what a later effect of the trip gives — a call's result — does too,
+        // so a loop's exit carries it (never read from outside as it stands).
+        self.prop(nt, &[tok, value]);
         self.token = Some(nt);
         Ok(())
     }
@@ -502,12 +506,14 @@ impl Emitter<'_> {
             .proj(pair, 0, Dest::Fresh(None), ir_loc(sp))
             .map_err(|e| ir_err(e, sp))?;
         self.record(nt, Ty::IoToken);
+        self.prop(nt, &[tok]);
         self.token = Some(nt);
         let dest = self.lookahead_dest(next, ctx, next.is_none())?;
         let ms = fb
             .proj(pair, 1, dest, ir_loc(sp))
             .map_err(|e| ir_err(e, sp))?;
         self.record(ms, Ty::f64());
+        self.prop(ms, &[tok]);
         Ok(ms)
     }
 
@@ -565,12 +571,14 @@ impl Emitter<'_> {
             .proj(pair, 0, Dest::Fresh(None), ir_loc(sp))
             .map_err(|e| ir_err(e, sp))?;
         self.record(nt, Ty::IoToken);
+        self.prop(nt, &[tok]);
         self.token = Some(nt);
         let dest = self.lookahead_dest(next, ctx, next.is_none())?;
         let arr = fb
             .proj(pair, 1, dest, ir_loc(sp))
             .map_err(|e| ir_err(e, sp))?;
         self.record(arr, ty);
+        self.prop(arr, &[tok]);
         Ok(arr)
     }
 

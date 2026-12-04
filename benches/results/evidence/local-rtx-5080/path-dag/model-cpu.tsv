@@ -1,0 +1,5 @@
+# examples/llama.mapal (Llama-3.2-1B, real weights), variant prompt_length=8 generated_tokens=4 (benches/model/variant.py), CPU build (examples/emit --rewrite --target=x86-64-v3, clang -O2, release mapal-rt), cores 20-23,52-55, MAPAL_PAR=8. Not a timing.
+build	plan	stack	exit	tokens (id logit)
+base (step-2 tree)	cyclic: dropped, sequential host	8 MiB default	139 (SIGSEGV: the sequential mapal_main allocas 14.2 MiB of arrays on the stack)	-
+base (step-2 tree)	cyclic: dropped, sequential host	unlimited	0	18 22.915157 | 11 16.956804 | 220 15.250458 | 1682 21.23413
+new (path-dag)	853 tasks, 7 components cut (frame on the heap: 0 MiB of allocas in mapal_main)	8 MiB default	0	18 22.915157 | 11 16.956804 | 220 15.250458 | 1682 21.23413

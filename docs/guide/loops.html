@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Loops and labels — the Mapal guide</title>
+<meta name="description" content="State that changes from one trip to the next, and loops inside loops.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="guards.html">
+<link rel="next" href="types.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>8 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html" aria-current="page">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 8 of 15">
+<a href="guards.html" rel="prev">← <span class="t">Guards</span><span class="s">Previous</span></a>
+<span class="of">Chapter 8 of 15</span>
+<a href="types.html" rel="next"><span class="t">Top-level values, types and generic functions</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:53%"></i></div>
+<h1>Loops and labels</h1>
+<!-- guide:content begin -->
+<p class="lede">You may know several tools for doing something again: <code>for</code>, <code>while</code>, <code>do … while</code>, and <code>break</code>, <code>continue</code> and labelled jumps to steer them. Mapal keeps one idea: a block with a name, and an arrow that flows back to it.</p>
+<p><code>loop { … -> loop; }</code> is simply the block named <code>loop</code>, and <code>:rows { … -> :rows; }</code> is the same thing with a name of your own. Whether to go round again is not a new construct either: it is a <a href="guards.html#one-arm">one-arm guard</a> at the end of the block, which says “while this holds, go round again”; when it does not match, the flow simply leaves the block. A loop is a block, a name and a guard, three ideas you already have; the <code>mut</code> names are what one trip hands to the next.</p>
+<div class="compare">
+  <div><p class="cmp-h">A do … while, in C</p><!-- code:hl begin lang=c --><pre class="known" data-lang="c"><code><span class="mp-type">int</span> n <span class="mp-operator">=</span> <span class="mp-number">3</span><span class="mp-punctuation">;</span>
+<span class="mp-keyword">do</span> <span class="mp-punctuation">{</span>
+    <span class="mp-builtin">printf</span><span class="mp-punctuation">(</span><span class="mp-string">"%d<span class="mp-escape">\n</span>"</span><span class="mp-punctuation">,</span> n<span class="mp-punctuation">)</span><span class="mp-punctuation">;</span>
+    n <span class="mp-operator">=</span> n <span class="mp-operator">-</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span> <span class="mp-keyword">while</span> <span class="mp-punctuation">(</span>n <span class="mp-operator">&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span><span class="mp-punctuation">;</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal</p><!-- mapal:hl begin id=src-countdown src=docs/guide/programs/countdown.mapal show=inline title="Countdown" --><figure class="hl-demo" id="src-countdown"><pre class="hl" id="src-countdown-src"><code><span class="mp-comment">// Print 3, 2, 1.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">n</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">3</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A block named `loop`.</span>
+    <span class="mp-keyword">loop</span> <span class="mp-punctuation">{</span>
+        <span class="mp-variable">n</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+        <span class="mp-comment">// The guard at its end decides.</span>
+        <span class="mp-punctuation">(</span><span class="mp-variable">n</span> <span class="mp-operator">&gt;</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span> <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-variable">n</span> <span class="mp-operator">-</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">n</span><span class="mp-punctuation">;</span>
+            <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">loop</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Countdown — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/countdown.mapal"><code>docs/guide/programs/countdown.mapal</code></a>, 15 lines</span><button type="button" class="hl-copy" data-copy="src-countdown-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-countdown kind=cmd file=docs/guide/programs/countdown.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp countdown.mapal</span>
+3
+2
+1</code></pre></div>
+<!-- exposition:gen end -->
+  </div>
+</div>
+<p>A trip is a small <a href="dataflow.html#order">dataflow</a> of its own. What one trip hands to the next is what it carries, the <code>mut</code> names; everything else is ordered only by what depends on what. So the flow back to the next trip and other work in the same trip may happen at once unless the next trip needs that work's result, and code written after a loop may run alongside it unless it reads a value the loop makes.</p>
+<h2 id="arrow-back">The arrow back is a statement, not a jump</h2>
+<p>If you know <code>continue</code>, you may read <code>-&gt; loop</code> as "stop here and start the next trip". It is not that. <code>-&gt; loop</code> says one thing: <b>there is another trip</b>. Nothing in the trip is abandoned because of it.</p>
+<ul>
+  <li><b>Nothing is skipped.</b> Work that is not inside a guard runs on every trip, wherever the arrow back is written. To leave something out on a condition, put that something behind a guard: deciding what flows is always a guard's job.</li>
+  <li><b>Reaching it twice means the same as once.</b> If two guards in one trip both match and both flow back to the loop, the loop goes round again once.</li>
+  <li><b>The next trip gets the last values.</b> Each write to a <code>mut</code> name is read by what comes after it, so the trip's writes form a chain, and the next trip starts from the end of that chain however many arrows back were reached.</li>
+</ul>
+<p>After the loop, a <code>mut</code> name holds its final value: reading it there waits for the loop, because it depends on what the loop made.</p>
+<div class="try"><b>Try it.</b> Make the countdown start at 10 and go down in steps of 2.</div>
+<h2>Loops inside loops</h2>
+<p>In C you would nest two <code>for</code> loops. In Mapal you nest two named blocks, and the names say which loop each arrow back belongs to:</p>
+<div class="example">
+<!-- mapal:hl begin id=src-labels src=docs/guide/programs/labels.mapal show=inline title="Labeled blocks" --><figure class="hl-demo" id="src-labels"><pre class="hl" id="src-labels-src"><code><span class="mp-comment">// Count the pairs (row, column) with column &lt; row, for rows 0 to 4.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">row</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">column</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">pairs</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `:rows { ... }` is a named block; `-&gt; :rows` says it has another trip.</span>
+    <span class="mp-label">:</span><span class="mp-label">rows</span> <span class="mp-punctuation">{</span>
+        <span class="mp-punctuation">(</span><span class="mp-variable">row</span> <span class="mp-operator">&lt;</span> <span class="mp-number">5</span><span class="mp-punctuation">)</span> <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-comment">// Every row counts its columns from 0, in a loop of its own.</span>
+            <span class="mp-number">0</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">column</span><span class="mp-punctuation">;</span>
+            <span class="mp-label">:</span><span class="mp-label">columns</span> <span class="mp-punctuation">{</span>
+                <span class="mp-punctuation">(</span><span class="mp-variable">column</span> <span class="mp-operator">&lt;</span> <span class="mp-variable">row</span><span class="mp-punctuation">)</span> <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+                    <span class="mp-variable">pairs</span> <span class="mp-operator">+</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">pairs</span><span class="mp-punctuation">;</span>
+                    <span class="mp-variable">column</span> <span class="mp-operator">+</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">column</span><span class="mp-punctuation">;</span>
+                    <span class="mp-arrow">-&gt;</span> <span class="mp-label">:</span><span class="mp-label">columns</span><span class="mp-punctuation">;</span>
+                <span class="mp-punctuation">}</span>
+            <span class="mp-punctuation">}</span>
+
+            <span class="mp-comment">// Then the next row, and another trip of the outer loop.</span>
+            <span class="mp-variable">row</span> <span class="mp-operator">+</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">row</span><span class="mp-punctuation">;</span>
+            <span class="mp-arrow">-&gt;</span> <span class="mp-label">:</span><span class="mp-label">rows</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span>
+
+    <span class="mp-variable">pairs</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Labeled blocks — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/labels.mapal"><code>docs/guide/programs/labels.mapal</code></a>, 27 lines</span><button type="button" class="hl-copy" data-copy="src-labels-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-labels kind=cmd file=docs/guide/programs/labels.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp labels.mapal</span>
+10</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>The inner <code>:columns</code> block is simply a step of the outer trip. The next row, and the outer arrow back, come after it only through the values they need: the next trip starts from the last <code>pairs</code> and <code>column</code>, which the inner loop makes, not because those lines are written below it.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="guards.html"><span>Previous</span><b>Guards</b></a>
+<a class="next" href="types.html"><span>Next</span><b>Top-level values, types and generic functions</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

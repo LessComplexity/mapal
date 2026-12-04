@@ -412,15 +412,31 @@ fn default_face_flags_the_tiled_steps() {
 fn golden_tile_map_shape_1d() {
     let ir = mapal_rewrite::rewrite(lower_src(TILE_FIR_SRC)).ir;
     // ADR-0038 D4: the TJ=16 lane bounds below are `generic`'s geometry.
-    let tiled = emit_with_opts(
-        &ir,
-        &EmitOpts {
-            host: "generic",
-            target: "generic",
-            ..EmitOpts::exact()
-        },
-    )
-    .unwrap();
+    let generic = EmitOpts {
+        host: "generic",
+        target: "generic",
+        ..EmitOpts::exact()
+    };
+    // cpu-track `window-ssa`: the full block's accumulators are four
+    // `<16 x float>` phis — seeded by a splat, one vector `b` load and FMA a
+    // subrow a k step, four vector stores — and none of its lane loops remain.
+    let ssa = emit_with_opts(&ir, &generic).unwrap();
+    let ssa_fn = function_containing(&ssa, " = alloca [64 x float]");
+    assert_eq!(
+        ssa_fn.matches(" = phi <16 x float> ").count(),
+        4,
+        "{ssa_fn}"
+    );
+    assert_eq!(
+        ssa_fn.matches(" = load <16 x float>, ptr ").count(),
+        4,
+        "{ssa_fn}"
+    );
+    assert_eq!(ssa_fn.matches("store <16 x float> ").count(), 4, "{ssa_fn}");
+    // The pins below are the scratch form's (`--gpu-off=window-ssa`).
+    let mut scratch = generic;
+    mapal_backend_llvm::flags::apply(&mut scratch, "--gpu-off=window-ssa").unwrap();
+    let tiled = emit_with_opts(&ir, &scratch).unwrap();
     let tiled_fn = function_containing(&tiled, " = alloca [64 x float]");
     // The S28 window rung: TI=4 register blocks over the lane axis, so the
     // accumulator is one flat entry-block scratch of TI×TJ elems (subrow r at

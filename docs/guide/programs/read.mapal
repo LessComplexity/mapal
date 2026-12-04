@@ -1,0 +1,12 @@
+// Read seven f32 values from a file next to this program.
+fn main() {
+    // `read` loads a file's raw bytes, and the type after the name says what they are:
+    // seven f32 numbers, so the file must be exactly 7 × 4 bytes long.
+    "temps.bin" -> read -> temps: [f32; 7];
+
+    // From here on, temps is an ordinary array.
+    (0.0, temps) -> fold {
+        sum, t -> sum + t
+    } -> total;
+    total / 7.0 -> println;
+}

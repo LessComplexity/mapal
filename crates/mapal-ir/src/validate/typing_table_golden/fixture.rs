@@ -116,6 +116,8 @@ pub(super) fn fixture() -> Fx {
         funcs,
         entry: call_f,
         precision: SecondaryMap::new(),
+        inlined_at: SecondaryMap::new(),
+        stamps: Default::default(),
         data_dir: None,
     };
     Fx {

@@ -23,7 +23,8 @@ pub(crate) fn check_flash(
 ) -> Vec<(&'static str, u64)> {
     let src = testgen::flash_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     if !matches!(rr.outcome, Outcome::Done(_)) {
         return Vec::new();
     }
@@ -219,6 +220,10 @@ pub(crate) fn check_flash(
             .any(|l| field(l, "stream").ends_with(&format!(":s{sp}")));
         if split {
             out.push(("split-kv streamed", 1));
+            // mojo-gaps `split-skip`: a masked stream's slices each skip
+            // their own masked windows.
+            let masked = stream_lines(&em).iter().any(|l| field(l, "skip") == "on");
+            out.push(("split-skip streamed", u64::from(masked)));
             builds.push(("split", em));
         }
     }
@@ -292,7 +297,7 @@ pub(crate) fn check_flash(
         };
         for (mode, (got, _)) in modes.iter().zip(ex.run_each(modes)) {
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{arm} {mode:?}: {got:?} vs {:?}\n{src}",
                 rr.output
             );
@@ -318,7 +323,7 @@ pub(crate) fn check_finite(
     force: (u64, u64, u64, u64, u64),
     skipped: bool,
     tag: &'static str,
-    ok: &dyn Fn(&str, &str) -> bool,
+    ok: &dyn Fn(&str, &str, &[Vec<Option<mapal_ir::FaceValues>>]) -> bool,
 ) -> Vec<(&'static str, u64)> {
     let mut out = Vec::new();
     let plain = "        v / 4.0\n    } -> vv;";
@@ -338,7 +343,8 @@ pub(crate) fn check_finite(
     ] {
         let src2 = src.replace(plain, &arm(cond));
         let ir2 = lower(&src2);
-        let rr2 = run(&ir2, 2_000_000_000);
+        let (rr2, rr2_bounds) = run_bound(&ir2, 2_000_000_000);
+        let rr2_past = emu::past_lines(&rr2_bounds);
         if !matches!(rr2.outcome, Outcome::Done(_)) {
             continue;
         }
@@ -365,7 +371,7 @@ pub(crate) fn check_finite(
             let ex = emu::build_emulated(clang, &em.text, em.device.as_deref().unwrap_or(""));
             for (mode, (got, _)) in MODES.iter().zip(ex.run_each(&MODES)) {
                 assert!(
-                    ok(&got, &rr2.output),
+                    ok(&got, &rr2.output, &rr2_past),
                     "{arm} {mode:?}: {got:?} vs {:?}\n{src2}",
                     rr2.output
                 );
@@ -435,7 +441,20 @@ fn stream_on_generated_attention() {
     let Some(clang) = emu::clang() else {
         return;
     };
-    let mut runner = TestRunner::deterministic();
+    // `MAPAL_FLASH_SEED` (one byte) draws another set.
+    let mut runner = match std::env::var("MAPAL_FLASH_SEED")
+        .ok()
+        .and_then(|v| v.parse::<u8>().ok())
+    {
+        Some(b) => TestRunner::new_with_rng(
+            proptest::test_runner::Config::default(),
+            proptest::test_runner::TestRng::from_seed(
+                proptest::test_runner::RngAlgorithm::ChaCha,
+                &[b; 32],
+            ),
+        ),
+        None => TestRunner::deterministic(),
+    };
     let progs: Vec<testgen::FlashProg> = std::iter::repeat_with(|| {
         testgen::flash_strategy()
             .new_tree(&mut runner)
@@ -484,6 +503,7 @@ fn stream_on_generated_attention() {
         "boxes checked",
         "guard:skip",
         "split-kv streamed",
+        "split-skip streamed",
         "narrow groups streamed",
         "contig consumer",
         "chunks>1",
@@ -513,19 +533,29 @@ fn stream_on_generated_attention() {
 /// member's bound of the oracle's — `tol` an output cell's (the
 /// probabilities' rounding, `2⁻⁹` relative, over values of at most 1.5),
 /// `n` times it for the line that sums `n` cells (the last).
-pub(crate) fn within_member(got: &str, want: &str, tol: f64, n: f64) -> bool {
+/// A value past the range among the values its realizations may take
+/// (`past`, `emu::past_lines`; else a special value equals the oracle's:
+/// `mapal_ir::face_admits`).
+pub(crate) fn within_member(
+    got: &str,
+    want: &str,
+    tol: f64,
+    n: f64,
+    past: &[Vec<Option<mapal_ir::FaceValues>>],
+) -> bool {
     let (g, w): (Vec<&str>, Vec<&str>) = (
         got.split_whitespace().collect(),
         want.split_whitespace().collect(),
     );
     let last = w.len().saturating_sub(1);
+    let at = emu::flat_past(want, past);
     g.len() == w.len()
         && g.iter().zip(&w).enumerate().all(|(i, (a, b))| {
             a == b
                 || match (a.parse::<f64>(), b.parse::<f64>()) {
                     (Ok(x), Ok(y)) => {
                         let t = if i == last { tol * n } else { tol };
-                        (x - y).abs() <= t + 1e-4 * y.abs()
+                        mapal_ir::face_admits(x, y, t + 1e-4 * y.abs(), at[i].as_ref())
                     }
                     _ => false,
                 }

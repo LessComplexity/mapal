@@ -107,3 +107,11 @@ Resolution per FRAMEWORK §6.6 (the model is a specification, not a transcript).
   `Done(RValue) ⊕ Abort` with `Ok` carrying the `Done` payload; the split buys straight-line
   `?`-propagation (DESIGN §1). Bridged once by `Abort::into_outcome`. Justified, not a smell —
   see `suggestions.md` Detail.
+
+## Added 2026-12-05 — past-the-range bound (ADR-0040 amendment)
+
+| Morphism | Signature | Realizing code | State |
+| --- | --- | --- | --- |
+| `Bound::past` (`Vals`) | the values beyond the composed bound: realizations that left the range or met a singular step, tracked case by case from the one value they leave through (two reads of one value stay one value); clamped where no realization goes below zero | `crates/mapal-interp/src/bound/past.rs:Vals`, `crates/mapal-interp/src/bound/past.rs:derive`, `crates/mapal-interp/src/bound/past.rs:clamp`, `crates/mapal-interp/src/bound/past.rs:specials` | built |
+| unary bound steps | `neg`, `widen`, `narrow`, `math`, `printed` (a print widened by its own format) moved out of `bound.rs` | `crates/mapal-interp/src/bound/unary.rs:widen`, `crates/mapal-interp/src/bound/unary.rs:printed` | built |
+| decided guard over a past value | a comparison reading a past value decides from both operands' values (undecided only where they compare either way); the gated arm is run aside and the join of both arms selected | `crates/mapal-interp/src/bound/guard.rs:compared`, `crates/mapal-interp/src/bound/guard.rs:outcomes`, `crates/mapal-interp/src/eval.rs:run_arm`, `crates/mapal-interp/src/eval.rs:speculate` | built |

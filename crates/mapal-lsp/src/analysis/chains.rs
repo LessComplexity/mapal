@@ -44,9 +44,13 @@ impl<'a> Walker<'a> {
                     }
                     StmtKind::Loop(l) => {
                         self.compute(&l.body);
+                        let label = self.label(l);
                         self.push(FrameKind::Loop, l.body.span.end);
                         self.block_items(&l.body);
                         self.pop();
+                        if label {
+                            self.labels.pop();
+                        }
                     }
                     StmtKind::Error => {}
                 },
@@ -143,7 +147,14 @@ impl<'a> Walker<'a> {
                 }
                 t
             }
-            StageKind::Ret { .. } | StageKind::LoopJump | StageKind::Error(_) => Ty::Unknown,
+            StageKind::LoopJump { label: Some(n) } => {
+                let text = self.name(*n);
+                if let Some(&(_, id)) = self.labels.iter().rev().find(|(t, _)| t == text) {
+                    self.occ(n.span, id, Role::Read);
+                }
+                Ty::Unknown
+            }
+            StageKind::Ret { .. } | StageKind::LoopJump { .. } | StageKind::Error(_) => Ty::Unknown,
             StageKind::OpShorthand { expr } => {
                 let t = self.expr(expr);
                 if wire.ty.is_known() {
@@ -153,8 +164,11 @@ impl<'a> Walker<'a> {
                 }
             }
             StageKind::Guard(arms) => {
+                if st.is_one_line_guard() {
+                    self.one_line_hovers(arms, wire);
+                }
                 let routing = self.frames.iter().any(|f| f.kind == FrameKind::Loop)
-                    && arms.iter().any(|a| arm_routes(&a.payload));
+                    && arms.iter().any(|a| arm_routes(self.src, &a.payload));
                 let mut out = Ty::Unknown;
                 for a in arms {
                     let t = self.arm(a, wire.ty.clone(), routing);
@@ -263,8 +277,36 @@ impl<'a> Walker<'a> {
         Ty::Unknown
     }
 
+    /// ADR-0053 D3: what each arrow of a one-line guard says on hover.
+    fn one_line_hovers(&mut self, arms: &[GuardArm], wire: &Wire) {
+        let value = wire.head.map_or("the value before it".to_string(), |h| {
+            format!("`{}`", self.text(h.span))
+        });
+        for a in arms {
+            let case = match a.discr {
+                GuardDiscr::Int(n) => format!("is {n}"),
+                GuardDiscr::True => "is true".to_string(),
+                GuardDiscr::False => "is false".to_string(),
+                GuardDiscr::Str(lit) => format!("is {}", self.text(lit)),
+                GuardDiscr::Default => "matches no arrow before this one".to_string(),
+                GuardDiscr::OutOfCore => continue,
+            };
+            let text = if arms.len() == 1 {
+                format!(
+                    "one-line guard: runs the block only when {value} {case}; otherwise nothing happens"
+                )
+            } else {
+                format!(
+                    "one-line guard: runs this block only when {value} {case} — one statement guard \
+                     over its chained arrows: exactly one runs, a case no arrow names does nothing"
+                )
+            };
+            self.guards.push((a.discr_span, text));
+        }
+    }
+
     pub(super) fn arm(&mut self, arm: &GuardArm, _input: Ty, routing: bool) -> Ty {
-        let exit = routing && !arm_routes(&arm.payload);
+        let exit = routing && !arm_routes(self.src, &arm.payload);
         let saved = self.exit_chain;
         if exit {
             self.exit_chain = final_chain(&arm.payload).map(|c| c as *const Chain);

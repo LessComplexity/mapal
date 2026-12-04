@@ -20,6 +20,4 @@ P0116 1263..1264 45:20 destructuring op-block parameters (`(x, y)`) are out of M
 P0115 1356..1373 47:10 anonymous block stage (`-> { … }` with statements/tail) is out of Mapal-Core (HANDOFF §4); user-guide §8.3 full-language form. Planned for Core+1
 P0106 1450..1460 50:9 pattern guard arms (`-Some(x)->`, `-[h, ...t]->`) are out of Mapal-Core (HANDOFF §4); planned for Core+1 coproducts
 P0106 1472..1479 51:9 pattern guard arms (`-Some(x)->`, `-[h, ...t]->`) are out of Mapal-Core (HANDOFF §4); planned for Core+1 coproducts
-P0110 1663..1669 55:5 labeled blocks are written `:search { … }` (ADR-0012) and are out of Mapal-Core (HANDOFF §4); Mapal-Core's only loop introducer is `loop`. Planned for Core+1
-P0110 1781..1789 59:5 labeled blocks (`:label { … }`, ADR-0012) are out of Mapal-Core (HANDOFF §4); Mapal-Core's only loop introducer is `loop`. Planned for Core+1
-P0110 1808..1816 60:17 labeled jumps (`-> :label`, ADR-0012) are out of Mapal-Core (HANDOFF §4); Mapal-Core's only back-edge jump is `-> loop`. Planned for Core+1
+P0110 1663..1669 55:5 a labeled block is written `:search { … }` (ADR-0012): an un-sigiled `search {` is a struct literal

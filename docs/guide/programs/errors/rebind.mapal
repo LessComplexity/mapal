@@ -1,0 +1,8 @@
+// Giving a name a new value without `mut`.
+fn main() {
+    5 -> x;
+
+    // x was not declared `mut`, so it cannot change.
+    x + 1 -> x;
+    x -> println;
+}

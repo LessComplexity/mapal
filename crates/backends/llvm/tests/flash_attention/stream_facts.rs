@@ -89,7 +89,8 @@ fn stream_fact_on_attention() {
 fn streamed_attention_values() {
     let src = program("px_attn_64_16");
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     let Outcome::Done(_) = rr.outcome else {
         panic!("interp")
     };
@@ -108,7 +109,7 @@ fn streamed_attention_values() {
         let ex = emu::build_emulated(&clang, &em.text, em.device.as_deref().unwrap_or(""));
         for (mode, (got, _)) in MODES.iter().zip(ex.run_each(&MODES)) {
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{mode:?}: {got:?} vs {:?}",
                 rr.output
             );
@@ -153,7 +154,8 @@ fn stream_priced_on_every_part() {
         assert!(field(&l[0], "stream").contains(":rt4"), "{part}: {}", l[0]);
     }
     let small = lower(&program("px_attn_64_16"));
-    let rr = run(&small, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&small, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     let Outcome::Done(_) = rr.outcome else {
         panic!("interp")
     };
@@ -170,7 +172,7 @@ fn stream_priced_on_every_part() {
         let ex = emu::build_emulated(clang, &em.text, em.device.as_deref().unwrap_or(""));
         for (mode, (got, _)) in MODES.iter().zip(ex.run_each(&MODES)) {
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{part} {mode:?}: {got:?} vs {:?}",
                 rr.output
             );

@@ -13,18 +13,25 @@
 //! - no host wait comes before a pinned task it needs (`Checkpoint::at`): a
 //!   read's token, or an edge before a pinned host-read map, never hoists it.
 //!
+//! - every function's path plan is a DAG with nothing merged, by its own walk
+//!   (path-dag: the readable model's RMSNorm closed a cycle, and the backend
+//!   ran it single-threaded); generated normalizations whose first grouping
+//!   was cyclic (`testgen::glue_strategy`) run on the parallel host.
+//!
 //! Plus a property sweep over generated programs of the same shapes (sizes,
 //! field counts, layer counts and element ops drawn per seed), with coverage
 //! counters: the views, `ptr %out` calls and exit-arm work it exercised.
 #[path = "emu/mod.rs"]
 mod emu;
+#[path = "../../../mapal-rewrite/tests/testgen/mod.rs"]
+mod testgen;
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use emu::{clang, rt_lib, run_emulated};
 use mapal_backend_llvm::{EmitOpts, emit_detailed, emit_with_opts};
-use mapal_ir::{CategoryIr, TaskKind};
+use mapal_ir::CategoryIr;
 
 const BUDGET: u64 = 400_000_000;
 
@@ -82,13 +89,12 @@ fn oracle(ir: &CategoryIr, tag: &str) -> String {
 
 /// The parallel host's waits (`Checkpoint::at`, the entry's path plan) come
 /// after every pinned task they need — the task or one it depends on — runs
-/// on the host spine (its first member's topo position): else the host waits
-/// for itself.
+/// on the host spine (where it starts, `PathPlan::run_at`: its first member's
+/// topo position, a gated arm's work at its `Phi`): else the host waits for
+/// itself.
 fn waits_follow_pinned_runs(ir: &CategoryIr, tag: &str) {
     for f in [ir.entry()] {
         let plan = ir.path_plan(f);
-        let topo = ir.topo_order(f);
-        let pos = |m| topo.iter().position(|&x| x == m).unwrap() as u32;
         for c in plan.checkpoints.iter().filter(|c| c.topo != u32::MAX) {
             assert!(c.at <= c.topo, "{tag}: a wait after its checkpoint");
             let mut stack: Vec<usize> = c.wait.iter().map(|e| e.task).collect();
@@ -99,23 +105,58 @@ fn waits_follow_pinned_runs(ir: &CategoryIr, tag: &str) {
                 }
                 let task = &plan.tasks[t];
                 if task.pinned {
-                    let first = match &task.kind {
-                        TaskKind::Split { site, .. } => *site,
-                        TaskKind::Seq { morphisms } => morphisms[0],
-                    };
                     assert!(
-                        pos(first) <= c.at,
+                        plan.run_at[t] <= c.at,
                         "{tag}: the wait at topo {} (checkpoint {}, {:?}) precedes pinned task {t} (topo {})",
                         c.at,
                         c.topo,
                         c.wait,
-                        pos(first)
+                        plan.run_at[t]
                     );
                 }
                 stack.extend(task.deps.iter().copied());
             }
         }
     }
+}
+
+/// Every function's path plan is acyclic (Kahn over `deps`, not the fact's
+/// own assertion) and no task was merged by the backstop; the entry's count
+/// of components the stage split cut (each was a dependency cycle).
+fn plans_are_dags(ir: &CategoryIr, tag: &str) -> u32 {
+    for (f, def) in ir.funcs() {
+        let plan = ir.path_plan(f);
+        let mut remaining: Vec<usize> = plan.tasks.iter().map(|t| t.deps.len()).collect();
+        let mut order: Vec<usize> = (0..plan.tasks.len())
+            .filter(|&t| remaining[t] == 0)
+            .collect();
+        let mut i = 0;
+        while i < order.len() {
+            let done = order[i];
+            i += 1;
+            for (t, task) in plan.tasks.iter().enumerate() {
+                if task.deps.contains(&done) {
+                    remaining[t] -= 1;
+                    if remaining[t] == 0 {
+                        order.push(t);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            order.len(),
+            plan.tasks.len(),
+            "{tag}: {}'s path plan is cyclic",
+            def.name
+        );
+        assert!(
+            plan.repair.merged.is_empty(),
+            "{tag}: {}: {:?}",
+            def.name,
+            plan.repair
+        );
+    }
+    ir.path_plan(ir.entry()).repair.split
 }
 
 /// Compile `ll` with the runtime at `-O2` and run it (two pool lanes),
@@ -188,6 +229,7 @@ fn structure_programs_native_equal_oracle() {
             let ir = ir_of(&source(name), rewritten);
             let want = oracle(&ir, &tag);
             waits_follow_pinned_runs(&ir, &tag);
+            plans_are_dags(&ir, &tag);
             let ll = emit_with_opts(&ir, &exact("generic"))
                 .unwrap_or_else(|e| panic!("{tag}: emit {e:?}"));
             let agg = array_aggregates(&ll);
@@ -375,6 +417,7 @@ fn structure_generated_programs_equal_oracle() {
             let ir = ir_of(&src, rewritten);
             let want = oracle(&ir, &tag);
             waits_follow_pinned_runs(&ir, &tag);
+            plans_are_dags(&ir, &tag);
             let ll = emit_with_opts(&ir, &exact("generic")).expect("emits");
             assert!(
                 array_aggregates(&ll).is_empty(),
@@ -403,4 +446,71 @@ fn structure_generated_programs_equal_oracle() {
         out_ptr > 0 && views > 0 && exit_prints > 0 && effect_slots > 0,
         "coverage"
     );
+}
+
+/// path-dag: generated normalizations (`testgen::glue_strategy`: a fold over
+/// `x` and a map capturing `x` and the fold's result, `x` made by a scalar
+/// morphism or a map; a clock bracket around an inlined norm; an array of
+/// structs updated at a run-time index), raw and rewritten: interpreter =
+/// native on the parallel host (two pool lanes, exact face); every plan a DAG
+/// with nothing merged; no array rides an SSA aggregate. Coverage: entry
+/// plans the stage split cut (each a cycle the backend used to run
+/// sequentially), and of those, how many emitted the parallel host.
+#[test]
+fn structure_glue_programs_parallel_equal_oracle() {
+    use proptest::strategy::{Strategy, ValueTree};
+    let Some(clang) = clang() else {
+        eprintln!("skip: clang not found");
+        return;
+    };
+    let n: usize = std::env::var("MAPAL_STRUCTURE_GLUE_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24);
+    // `MAPAL_STRUCTURE_GLUE_SEED` (one byte) draws another program set.
+    let mut runner = match std::env::var("MAPAL_STRUCTURE_GLUE_SEED")
+        .ok()
+        .and_then(|v| v.parse::<u8>().ok())
+    {
+        Some(b) => proptest::test_runner::TestRunner::new_with_rng(
+            proptest::test_runner::Config::default(),
+            proptest::test_runner::TestRng::from_seed(
+                proptest::test_runner::RngAlgorithm::ChaCha,
+                &[b; 32],
+            ),
+        ),
+        None => proptest::test_runner::TestRunner::deterministic(),
+    };
+    let strat = testgen::glue_strategy();
+    let progs: Vec<testgen::GlueProg> = (0..n)
+        .map(|_| strat.new_tree(&mut runner).unwrap().current())
+        .collect();
+    let [cut, parallel, spine] = testgen::par_count(&progs, |i, p| {
+        let src = mapal_syntax::format_source(&p.src())
+            .unwrap_or_else(|d| panic!("glue{i}: format {d:?}"));
+        let (mut cut, mut parallel) = (0, 0);
+        for rewritten in [false, true] {
+            let tag = format!("glue{i}/{}", if rewritten { "rewritten" } else { "raw" });
+            let ir = ir_of(&src, rewritten);
+            let want = oracle(&ir, &tag);
+            waits_follow_pinned_runs(&ir, &tag);
+            let split = plans_are_dags(&ir, &tag);
+            let ll = emit_with_opts(&ir, &exact("generic"))
+                .unwrap_or_else(|e| panic!("{tag}: emit {e:?}"));
+            let agg = array_aggregates(&ll);
+            assert!(
+                agg.is_empty(),
+                "{tag}: array aggregates {:?}\n{src}",
+                &agg[..agg.len().min(3)]
+            );
+            assert_eq!(native(&clang, &ll, &tag), want, "{tag}\n{src}");
+            cut += usize::from(split > 0);
+            parallel += usize::from(split > 0 && ll.contains("call ptr @mapal_par_begin("));
+        }
+        [cut, parallel, usize::from(p.spine_after())]
+    });
+    eprintln!(
+        "structure glue: {n} programs, entry plans cut {cut}, on the parallel host {parallel}, spine clock + later inlined norm {spine}"
+    );
+    assert!(cut > 0 && parallel > 0, "coverage");
 }

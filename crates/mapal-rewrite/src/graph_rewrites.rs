@@ -11,13 +11,13 @@
 //! source ⇒ same morphism" (CSE, category-ir §9.4). Every key is a non-SCC
 //! `Temporary` (§1.2 P1/P2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slotmap::SecondaryMap;
 
 use mapal_ir::{
-    CategoryIr, FuncId, MorphismId, ObjectId, ObjectKind, Operation, Ty, ty_contains_token,
-    ty_label,
+    ArmKey, CategoryIr, FuncId, GuardSite, MorphismId, ObjectId, ObjectKind, Operation, Ty,
+    ty_contains_token, ty_label,
 };
 
 use crate::plan::RewritePlan;
@@ -339,10 +339,40 @@ fn backward_reachable(ir: &CategoryIr, roots: &[ObjectId]) -> SecondaryMap<Objec
 /// break R6), and internal packs (never materialized). Constant dedup is omitted
 /// (P1 forbids keying a `Constant`).
 pub fn analyze_cse(ir: &CategoryIr) -> RewritePlan {
+    analyze_cse_fenced(ir, true)
+}
+
+/// [`analyze_cse`] with the clock fence `fence` (window-tiles `clock-fence`,
+/// clock-order): a value merges only with one of its own clock epoch
+/// ([`CategoryIr::clock_epoch`]) — merged, the later bracket would time
+/// nothing for its work (a warm-up call then the timed call of one helper on
+/// the same arguments: two inlined copies of one body, one map). A pack
+/// too: kept from an earlier bracket, it would be the only earlier member
+/// of a later guard arm's own work (the call's arguments), and the arm's
+/// task would straddle the read. Views (an element view, a field) name
+/// bytes, no work: they merge across (one view, one device copy). `false`:
+/// the OFF arm, one value for every bracket.
+pub fn analyze_cse_fenced(ir: &CategoryIr, fence: bool) -> RewritePlan {
     let mut plan = RewritePlan::new();
     let scc = scc_membership(ir);
     let fseq = func_seq(ir);
     let seq = obj_seq(ir);
+    let mut epochs: SecondaryMap<FuncId, SecondaryMap<MorphismId, u32>> = SecondaryMap::new();
+    let mut epoch = |o: ObjectId| -> Option<u32> {
+        let ms: Vec<MorphismId> = match op_edge(ir, o) {
+            Some(m) if is_view(ir, o) || matches!(ir.morphism(m)?.op, Operation::Proj { .. }) => {
+                return None;
+            }
+            Some(m) => vec![m],
+            None if is_pack(ir, o) => ir.in_edges(o).to_vec(),
+            None => return None,
+        };
+        let f = ir.try_owner(o)?;
+        if !epochs.contains_key(f) {
+            epochs.insert(f, ir.clock_epoch(f));
+        }
+        ms.iter().filter_map(|&m| epochs[f].get(m).copied()).max()
+    };
 
     // Pass-local value numbering: `merged[o]` = the surviving representative of
     // `o`; feeders are keyed through it (one hop — the representative is never
@@ -350,6 +380,61 @@ pub fn analyze_cse(ir: &CategoryIr) -> RewritePlan {
     let mut merged: SecondaryMap<ObjectId, ObjectId> = SecondaryMap::new();
     let mut seen: BTreeMap<String, ObjectId> = BTreeMap::new();
     let (crep, arm) = value_scope(ir, &seq);
+    let guard = guard_scope(ir, &seq, &scc);
+    // An arm's unused lines (step 2b) stay its own: merged with a twin
+    // elsewhere, the line would gain readers outside its arm.
+    let lines: SecondaryMap<MorphismId, ()> = ir
+        .funcs()
+        .flat_map(|(f, _)| ir.arm_lines(f).into_iter().map(|(_, l)| l))
+        .flat_map(|l| l.dead.into_iter().flatten())
+        .map(|m| (m, ()))
+        .collect();
+    // So does an arm's work that may trap wherever it runs (`arm_traps`, the
+    // stamp's postcondition): merged with its twin in the site's other arm
+    // (the guard scope's shared key), it would run before the `Phi`. Asked
+    // only where such a merge would happen — it needs the alone proof of
+    // the function, and asking it of every function each round cost `llama`
+    // 4% of its compile time.
+    let mut traps: SecondaryMap<FuncId, SecondaryMap<MorphismId, ()>> = SecondaryMap::new();
+    let mut trap_stamps = |x: ObjectId| -> BTreeSet<&[ArmKey]> {
+        let ins = ir.in_edges(x);
+        let Some(f) = ir
+            .try_owner(x)
+            .filter(|_| ins.iter().any(|&m| !ir.arm_at(m).is_empty()))
+        else {
+            return BTreeSet::new();
+        };
+        let kept = traps
+            .entry(f)
+            .expect("a live function")
+            .or_insert_with(|| ir.arm_traps(f));
+        ins.iter()
+            .filter(|&&m| kept.contains_key(m))
+            .map(|&m| ir.arm_at(m))
+            .collect()
+    };
+    // Replay walks each function's `topo_order` (source position first), not
+    // insertion order: a representative must be complete before every
+    // consumer of the object it replaces. After `Inline` the two can
+    // disagree (two identical callees inlined in the other order than their
+    // source), so such a pair is not merged (a generated program: `h0`'s and
+    // `h1`'s `x + y` in two ungated arms panicked replay).
+    let mut tpos: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
+    let mut done: SecondaryMap<ObjectId, u32> = SecondaryMap::new();
+    for (f, _) in ir.funcs() {
+        for (i, m) in ir.topo_order(f).into_iter().enumerate() {
+            tpos.insert(m, i as u32);
+            let t = ir.morphism(m).expect("topo morphism").target;
+            let d = done.get(t).copied().unwrap_or(0).max(i as u32);
+            done.insert(t, d);
+        }
+    }
+    let before_consumers = |rep: ObjectId, o: ObjectId| {
+        let at = done.get(rep).copied().unwrap_or(0);
+        ir.out_edges(o)
+            .iter()
+            .all(|&c| tpos.get(c).is_some_and(|&p| p > at))
+    };
 
     for (o, obj) in ir.objects() {
         if obj.kind != ObjectKind::Temporary || scc.contains_key(o) {
@@ -366,17 +451,91 @@ pub fn analyze_cse(ir: &CategoryIr) -> RewritePlan {
             Some(k) => k,
             None => continue,
         };
+        let key = match epoch(o).filter(|&e| fence && e > 0) {
+            Some(e) => format!("{key}|clock{e}"),
+            None => key,
+        };
+        let key = match guard.get(o) {
+            Some(&(g, arm)) => format!("{key}|arm{g}.{arm}"),
+            None => key,
+        };
+        // ADR-0053 step 2b: an arm's unused line merges only within the arm
+        // it is written in (its stamp). Merged with a twin in the other arm,
+        // one arm's line would read a value only the other fires. Every
+        // writer counts, a pack's `Pair`s included: the guard scope gives
+        // both arms of a site outside a loop one key, and two arms' `(e, e)`
+        // packs (a helper call's arguments after `Inline`) merged there (the
+        // second review of step 2b, `s3` / `s2b`).
+        let stamps: BTreeSet<&[ArmKey]> = ir
+            .in_edges(o)
+            .iter()
+            .filter(|&&m| lines.contains_key(m))
+            .map(|&m| ir.arm_at(m))
+            .collect();
+        let key = match stamps.is_empty() {
+            true => key,
+            false => format!("{key}|in{stamps:?}"),
+        };
+        // Work that may trap merges with a twin only within its arm too: in
+        // the shared guard scope, a pair whose trap stamps differ (one arm's
+        // and the other's) keys apart; equal work in one arm still merges.
+        let key = match seen.get(&key) {
+            Some(&first) if matches!(guard.get(o), Some(&(_, 2))) => {
+                let (mine, theirs) = (trap_stamps(o), trap_stamps(first));
+                match mine == theirs {
+                    true => key,
+                    false => format!("{key}|trap{mine:?}"),
+                }
+            }
+            _ => key,
+        };
         match seen.get(&key) {
-            Some(&first) => {
+            Some(&first) if before_consumers(first, o) => {
                 plan.alias.insert(o, first);
                 merged.insert(o, first);
             }
+            Some(_) => {}
             None => {
                 seen.insert(key, o);
             }
         }
     }
     plan
+}
+
+/// ADR-0053 step 1 — each object's **guard scope**: the gated site whose
+/// arm's own work writes it (`guard_plan`: the innermost owner, by its `Phi`'s
+/// target), none for work every walk runs. A value merges only within its
+/// scope: merged across, work every walk runs becomes an arm's (a dead
+/// division the raw walk fires, merged with the same division a gated arm
+/// computes, then fires only with the arm), or an arm's runs where its site's
+/// condition picks another — the rewrite would change whether a trap fires.
+/// Equal work in the two arms of one site merges where the site runs once
+/// per walk of its scope (exactly one arm runs it either way); a site in a
+/// loop body keys each arm apart (the scope is `(site, arm)`): merged, the
+/// two arms' value is the body's no longer and runs once before the loop —
+/// on a loop of no trips too (review of step 1, `cseloop2`). Equal work
+/// outside every gated arm merges as before.
+fn guard_scope(
+    ir: &CategoryIr,
+    seq: &SecondaryMap<ObjectId, u32>,
+    scc: &SecondaryMap<ObjectId, ()>,
+) -> SecondaryMap<ObjectId, (u32, u8)> {
+    let mut out: SecondaryMap<ObjectId, (u32, u8)> = SecondaryMap::new();
+    for (f, _) in ir.funcs() {
+        for site in ir.guard_plan(f).into_iter().filter(GuardSite::gated) {
+            let target = ir.morphism(site.phi).expect("phi").target;
+            let phi = seq[target];
+            let looped = scc.contains_key(target);
+            for (k, arm) in [&site.on_true, &site.on_false].into_iter().enumerate() {
+                let arm_key = if looped { k as u8 } else { 2 };
+                for &m in &arm.own {
+                    out.insert(ir.morphism(m).expect("own").target, (phi, arm_key));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// prefill-residency **value scope**: each `Constant` object's value class —

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Top-level values, types and generic functions — the Mapal guide</title>
+<meta name="description" content="Program-wide values, a type&#x27;s default meaning, and functions for any size.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="loops.html">
+<link rel="next" href="math-files.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>9 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html" aria-current="page">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 9 of 15">
+<a href="loops.html" rel="prev">← <span class="t">Loops and labels</span><span class="s">Previous</span></a>
+<span class="of">Chapter 9 of 15</span>
+<a href="math-files.html" rel="next"><span class="t">Math, files and number formats</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:60%"></i></div>
+<h1>Top-level values, types and generic functions</h1>
+<!-- guide:content begin -->
+<p class="lede">Values that belong to the whole program, types that mean something by default, and functions that work for any size.</p>
+<p>Top-level values play the part of global constants (<code>const</code>, or <code>constexpr</code> in C++): they never change, and the numbers among them are worked out before the program runs. A size-generic function is what generics or templates are, with a number as the parameter; Rust's const generics are the closest cousin, and as there, each call works the size out from its argument:</p>
+<div class="compare">
+  <div><p class="cmp-h">In Rust</p><!-- code:hl begin lang=rust --><pre class="known" data-lang="rust"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">average</span><span class="mp-operator">&lt;</span><span class="mp-keyword">const</span> N<span class="mp-operator">:</span> <span class="mp-type">usize</span><span class="mp-operator">&gt;</span><span class="mp-punctuation">(</span>
+    xs<span class="mp-operator">:</span> <span class="mp-punctuation">[</span><span class="mp-type">f32</span><span class="mp-punctuation">;</span> N<span class="mp-punctuation">]</span><span class="mp-punctuation">)</span> <span class="mp-operator">-&gt;</span> <span class="mp-type">f32</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from generic.mapal</span></p><!-- mapal:hl begin id=cmp-generic excerpt=docs/guide/programs/generic.mapal:3-3 --><pre class="hl"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">average</span><span class="mp-size-bracket">&lt;</span><span class="mp-size-declaration">n</span><span class="mp-size-bracket">&gt;</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">xs</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-size">n</span><span class="mp-punctuation">]</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">f32</span> <span class="mp-punctuation">{</span></code></pre><!-- mapal:hl end --></div>
+</div>
+<h2>Top-level values and types</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-toplevel src=docs/guide/programs/toplevel.mapal show=inline title="Top-level values" --><figure class="hl-demo" id="src-toplevel"><pre class="hl" id="src-toplevel-src"><code><span class="mp-comment">// Values outside any function belong to the whole program. They never change,</span>
+<span class="mp-comment">// and numbers among them are worked out before the program starts,</span>
+<span class="mp-comment">// so `days` can even set an array's length.</span>
+<span class="mp-number">7</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">days</span><span class="mp-punctuation">;</span>
+<span class="mp-global">days</span> <span class="mp-operator">*</span> <span class="mp-number">24</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">hours</span><span class="mp-punctuation">;</span>
+
+<span class="mp-comment">// `_` is what a type means by default: a Week is its array, wherever an array fits.</span>
+<span class="mp-keyword">type</span> <span class="mp-type-declaration">Week</span> <span class="mp-punctuation">{</span>
+    <span class="mp-default-field">_</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-global">days</span><span class="mp-punctuation">]</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-comment">// The warmest day, found with a fold as in the week program.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">warmest</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">week</span><span class="mp-punctuation">:</span> <span class="mp-type">Week</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">f32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">(</span><span class="mp-parameter">week</span><span class="mp-punctuation">[</span><span class="mp-number">0</span><span class="mp-punctuation">]</span><span class="mp-punctuation">,</span> <span class="mp-parameter">week</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">best</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">t</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">t</span> <span class="mp-operator">&gt;</span> <span class="mp-parameter">best</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-parameter">t</span><span class="mp-punctuation">;</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-parameter">best</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-global">hours</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// The type after the name says these seven numbers are a Week.</span>
+    <span class="mp-punctuation">[</span><span class="mp-float">20.0</span><span class="mp-punctuation">,</span> <span class="mp-float">22.0</span><span class="mp-punctuation">,</span> <span class="mp-float">19.0</span><span class="mp-punctuation">,</span> <span class="mp-float">25.0</span><span class="mp-punctuation">,</span> <span class="mp-float">24.0</span><span class="mp-punctuation">,</span> <span class="mp-float">18.0</span><span class="mp-punctuation">,</span> <span class="mp-float">21.0</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">temps</span><span class="mp-punctuation">:</span> <span class="mp-type">Week</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">temps</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">warmest</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A Week reads like its array: this is the first day.</span>
+    <span class="mp-variable">temps</span><span class="mp-punctuation">[</span><span class="mp-number">0</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Top-level values — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/toplevel.mapal"><code>docs/guide/programs/toplevel.mapal</code></a>, 31 lines</span><button type="button" class="hl-copy" data-copy="src-toplevel-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-toplevel kind=cmd file=docs/guide/programs/toplevel.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp toplevel.mapal</span>
+168
+25
+20</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>Top-level values are how a program names its sizes and constants once, for every function to share. A type with <code>_</code> names a shape without hiding it: <code>Week</code> says what the seven numbers mean, and it still works everywhere its array does.</p>
+<h2 id="generic">Functions for any size</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-generic src=docs/guide/programs/generic.mapal show=inline title="A size-generic function" --><figure class="hl-demo" id="src-generic"><pre class="hl" id="src-generic-src"><code><span class="mp-comment">// One function for any length `n`. You never pass `n`: each call works it out from</span>
+<span class="mp-comment">// the array it gets, and inside the body `n` is an ordinary number.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">average</span><span class="mp-size-bracket">&lt;</span><span class="mp-size-declaration">n</span><span class="mp-size-bracket">&gt;</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">xs</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-size">n</span><span class="mp-punctuation">]</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">f32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">(</span><span class="mp-float">0.0</span><span class="mp-punctuation">,</span> <span class="mp-parameter">xs</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">x</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">x</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">total</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `widen&lt;f32&gt;` turns the whole number n into an f32, exactly, so it can divide.</span>
+    <span class="mp-size">n</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">widen</span><span class="mp-size-bracket">&lt;</span><span class="mp-primitive">f32</span><span class="mp-size-bracket">&gt;</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">count</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">total</span> <span class="mp-operator">/</span> <span class="mp-variable">count</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">[</span><span class="mp-float">1.0</span><span class="mp-punctuation">,</span> <span class="mp-float">2.0</span><span class="mp-punctuation">,</span> <span class="mp-float">3.0</span><span class="mp-punctuation">,</span> <span class="mp-float">4.0</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">four</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-number">4</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">[</span><span class="mp-float">5.0</span><span class="mp-punctuation">,</span> <span class="mp-float">10.0</span><span class="mp-punctuation">]</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">two</span><span class="mp-punctuation">:</span> <span class="mp-punctuation">[</span><span class="mp-primitive">f32</span><span class="mp-punctuation">;</span> <span class="mp-number">2</span><span class="mp-punctuation">]</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// n is 4 in the first call and 2 in the second.</span>
+    <span class="mp-variable">four</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">average</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">two</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">average</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>A size-generic function — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/generic.mapal"><code>docs/guide/programs/generic.mapal</code></a>, 20 lines</span><button type="button" class="hl-copy" data-copy="src-generic-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-generic kind=cmd file=docs/guide/programs/generic.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp generic.mapal</span>
+2.5
+7.5</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>Size-generic functions are how one piece of code serves every length while each array keeps its length in its type: the compiler makes one fixed-size version of <code>average</code> for each size it is called with.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="loops.html"><span>Previous</span><b>Loops and labels</b></a>
+<a class="next" href="math-files.html"><span>Next</span><b>Math, files and number formats</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

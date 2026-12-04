@@ -362,14 +362,15 @@ fn floats(out: &str) -> Vec<f64> {
 /// The printed cells of `got` against their exact sums `want` (`(exact,
 /// M)`): each within `c·M + 2⁻²²·|w|` — the set's a-priori coefficient `c`
 /// of the exact sum (ADR-0049: correct is the flow and the bound, not
-/// bit-identity).
+/// bit-identity) — through `mapal_ir::face_admits` with no value past the
+/// range (bounded GEMM data: a non-finite cell equals its exact sum's).
 fn within(got: &str, want: &[(f64, f64)], c: f64, what: &str) {
     let g = floats(got);
     assert_eq!(g.len(), want.len(), "{what}");
     for (i, (&y, &(w, m))) in g.iter().zip(want).enumerate() {
         let tol = c * m + 2f64.powi(-22) * w.abs();
         assert!(
-            (y - w).abs() <= tol,
+            mapal_ir::face_admits(y, w, tol, None),
             "{what} cell {i}: {y} vs {w} (M {m}, tol {tol})"
         );
     }

@@ -7,11 +7,11 @@ RewriteReport {
     applied: [
         (
             LiftLoops,
-            2,
+            4,
         ),
         (
             Dce,
-            6,
+            4,
         ),
         (
             Inline,

@@ -1,0 +1,32 @@
+skip jit typing/const_types.goose: JIT unsupported
+skip syntax/extern_block_dump.goose: marker: // parse-only: an extern block's members dump back inside th
+FAIL jit syntax/lexer_tokens.goose: exit 1: ['                ^']
+FAIL build syntax/lexer_tokens.goose: build failed: .claude/sprints/goose-compare/goose-src/test/syntax/lexer_tokens.goose:3: error: top-level declaration expected, found 'foo' | foo _bar baz123 _ import namespace struct enum type fn thread_fn recursive simd let var const extern pad reusable
+skip jit syntax/namespace_aliases.goose: JIT unsupported
+skip jit syntax/namespaces.goose: JIT unsupported
+skip jit syntax/parser_all.goose: JIT unsupported
+skip syntax/util.goose: marker: // parse-only standalone (no main); imported and typechecked
+FAIL jit optimizer/optimize.goose: stderr marker missing: goose runtime error: division by zero
+FAIL build optimizer/optimize.goose: build failed: 
+FAIL errors_tc/rebuild_alias_through_ref_field.goose: missing diagnostic ['holder.r']
+
+summary (group: ok / FAIL / skip)
+  build lifetimes          133 /   0 /   0
+  build optimizer           92 /   1 /   0
+  build runtime             68 /   0 /   0
+  build stdlib              75 /   0 /   0
+  build storage             64 /   0 /   0
+  build syntax              25 /   1 /   0
+  build threads             38 /   0 /   0
+  build typing             120 /   0 /   0
+  errors                    91 /   0 /   0
+  errors_tc               2018 /   1 /   0
+  jit lifetimes            133 /   0 /   0
+  jit optimizer             92 /   1 /   0
+  jit runtime               68 /   0 /   0
+  jit stdlib                75 /   0 /   0
+  jit storage               64 /   0 /   0
+  jit syntax                22 /   1 /   3
+  jit typing               119 /   0 /   1
+  syntax                     0 /   0 /   2
+total: {'ok': 3297, 'FAIL': 5, 'skip': 6}

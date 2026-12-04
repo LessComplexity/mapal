@@ -56,8 +56,38 @@ fn l1303_ret_mid_chain() {
 
 #[test]
 fn l1304_jump_misplaced() {
-    // `-> loop` outside a loop (Unit-output fn, so L1306 does not fire first).
-    assert_rejects("fn f(x: i32) { x -> loop; }\nfn main() {}\n", "L1304");
+    // `x -> loop`: the arrow back chained onto a value.
+    assert_rejects(
+        "fn f(x: i32) { mut i: i32 <- x; loop { (i < 3) -true-> { i + 1 -> i -> loop; } } }\nfn main() {}\n",
+        "L1304",
+    );
+}
+
+#[test]
+fn l1505_arrow_back_outside_a_loop() {
+    // `-> loop` no `loop { … }` encloses — at the top of a function, in a
+    // guard arm, in an arm of a two-arm guard, in a block run once, in a
+    // helper: L1505 like its labeled twin (before the guide's forms the arm
+    // cases were L1409; in between they were accepted and did nothing).
+    assert_rejects("fn f(x: i32) { x -> loop; }\nfn main() {}\n", "L1505");
+    let main = |body: &str| format!("fn main() {{\nmut i: i32 <- 0;\n{body}\ni -> println;\n}}\n");
+    assert_rejects(
+        &main("(i < 3) -true-> {\ni + 1 -> i;\n-> loop;\n}"),
+        "L1505",
+    );
+    assert_rejects(
+        &main("(i < 3) -> {\n-true-> {\ni + 1 -> i;\n-> loop;\n}\n-false-> {\ni + 2 -> i;\n}\n}"),
+        "L1505",
+    );
+    assert_rejects(
+        &main(":once {\n(i < 3) -true-> {\ni + 1 -> i;\n-> loop;\n}\n}"),
+        "L1505",
+    );
+    assert_rejects(
+        "fn f(x: i32) -> i32 {\nmut i: i32 <- x;\n(i < 3) -true-> {\ni + 1 -> i;\n-> loop;\n}\ni\n}\nfn main() {\n1 -> f -> println;\n}\n",
+        "L1505",
+    );
+    assert_rejects(&main("(i < 3) -true-> {\ni + 1 -> i;\n-> :b;\n}"), "L1505");
 }
 
 #[test]
@@ -240,8 +270,10 @@ fn l1000_mixed_guard_block_is_loud_not_filtered() {
 }
 
 #[test]
-fn l1407_routing_guard_shape() {
-    // a routing guard that is not the loop body's final item.
+fn a_guard_before_the_last_step_cannot_return() {
+    // A guard holding the arrow back that is not the loop body's last step
+    // is no routing guard (drift-map D8.4: the flag form), so its other arm
+    // is no leaving arm: it cannot return (L1405; before, L1407).
     let src = r#"fn f(n: i32) -> i32 {
     mut i: i32 <- 0;
     loop {
@@ -254,24 +286,27 @@ fn l1407_routing_guard_shape() {
 }
 fn main() {}
 "#;
-    assert_rejects(src, "L1407");
+    assert_rejects(src, "L1405");
 }
 
 #[test]
-fn l1408_assign_in_phi_arm() {
-    // assignment to an enclosing mut inside a Phi-position arm.
+fn an_arm_may_assign_an_enclosing_mut() {
+    // Drift-map D8.2 (before: L1408): after the guard `x` holds the merge of
+    // "written" and "kept", beside the guard's value.
     let src = r#"fn f(b: bool) -> i32 {
     mut x: i32 <- 0;
     b -> { -true-> { 5 -> x; x } -false-> x; } -> ret;
 }
 fn main() {}
 "#;
-    assert_rejects(src, "L1408");
+    lower_ok(src);
 }
 
 #[test]
-fn l1409_routing_guard_arms() {
-    // a three-arm routing guard (integer discriminants in a routing guard).
+fn an_integer_guard_routes_no_loop() {
+    // A three-arm guard on integers holding the arrow back is no routing
+    // guard (a loop's routing guard routes on a bool), so its other arm
+    // cannot return (L1405; before, L1409).
     let src = r#"fn f(n: i32) -> i32 {
     mut i: i32 <- 0;
     loop {
@@ -284,5 +319,5 @@ fn l1409_routing_guard_arms() {
 }
 fn main() {}
 "#;
-    assert_rejects(src, "L1409");
+    assert_rejects(src, "L1405");
 }

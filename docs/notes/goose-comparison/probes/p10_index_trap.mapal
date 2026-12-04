@@ -1,0 +1,8 @@
+fn pick(a: [i32; 3], i: i32) -> i32 {
+    a[i] -> ret;
+}
+
+fn main() {
+    [1, 2, 3] -> a;
+    (a, 5) -> pick -> println;
+}

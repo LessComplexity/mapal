@@ -116,6 +116,8 @@ impl<'a> FnEmit<'a> {
             rank: 0,
             trap_min: None,
             pinned: false,
+            fence: None,
+            release: None,
         };
         if self.under_dispatch_cost(&task) || self.task_width(&task) == Some(1) {
             return false;
@@ -164,8 +166,11 @@ impl<'a> FnEmit<'a> {
         }
         let h = self.tmp();
         self.line(format!("{h} = call ptr @mapal_par_begin(i32 1)"));
+        // cpu-track `move-nest`: a move panel's slices start on whole panels.
+        let quantum = self.move_quantum(m, n).unwrap_or(0);
         self.line(format!(
-            "call void @mapal_par_task(ptr {h}, i32 0, i32 1, ptr @{fname}, i64 {n}, i32 0, i64 0, i32 0, i32 {width})"
+            "call void @mapal_par_task(ptr {h}, i32 0, i32 1, ptr @{fname}, i64 {n}, i32 0, i64 {quantum}, i32 {}, i32 {width})",
+            if quantum > 0 { 4 } else { 0 }
         ));
         self.line(format!("call void @mapal_par_launch(ptr {h}, ptr {env})"));
         self.line(format!("call void @mapal_par_finish(ptr {h})"));

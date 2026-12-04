@@ -81,35 +81,108 @@ impl<'a> FnEmit<'a> {
     /// width rule tolerates ([`crate::profile::DispatchCost::lanes`]).
     fn serial_ns(&self, task: &mapal_ir::Task) -> Option<u64> {
         let cost = self.profile.dispatch?;
-        let TaskKind::Split { site, n } = &task.kind else {
-            return None;
-        };
-        let (flops, bytes) =
-            if let Some(record) = self.tile_plan.as_ref().and_then(|p| p.sites.get(*site)) {
-                (
-                    2u64.saturating_mul(*n).saturating_mul(record.k),
-                    crate::profile::tile_bytes(record.rows, record.c, record.k, &record.elem),
-                )
-            } else {
-                let cells = self.ir.cell_plan(self.f);
-                let cell = cells.get(*site)?;
-                let m = self.ir.morphism(*site)?;
-                let elem = match self.ir.object(m.target).map(|o| &o.ty) {
-                    Some(mapal_ir::Ty::Array { elem, .. }) => crate::profile::elem_bytes(elem),
-                    _ => 4,
-                };
-                (
-                    2u64.saturating_mul(*n).saturating_mul(cell.work.max(1)),
-                    n.saturating_mul(cell.reads.len() as u64 + 1)
-                        .saturating_mul(elem),
-                )
-            };
+        let (flops, bytes) = self.task_work(task)?;
         Some(crate::profile::roofline_ns(
             flops,
             bytes,
             cost.flops_per_ns,
             cost.bytes_per_ns,
         ))
+    }
+
+    /// ADR-0054: a split task's placement descriptor — its serial ns at one
+    /// lane ([`Self::serial_ns`]), the working set it runs in (its distinct
+    /// bytes, [`Self::task_bytes`], or the `residence_plan` working set of its
+    /// output, whichever is larger) and whether it is compute-bound at one
+    /// lane (its flops at the lane's FMA rate past its distinct bytes at the
+    /// lane's stream rate — the bytes it streams once its windows' re-reads
+    /// hit in cache: a FIR's 64 taps compute-bound, a 3×3 convolution's 9
+    /// not): the roofline's own inputs, no new estimate. `None` where the
+    /// width rule has none either (no per-lane dispatch fact).
+    pub(super) fn task_desc(&self, task: &mapal_ir::Task) -> Option<(u64, u64, bool)> {
+        // With the width rule's own fact only (a pool measured per lane): a
+        // hand-measured profile's emission is byte-identical to before.
+        let cost = self.profile.dispatch.filter(|c| c.lanes >= 2)?;
+        let (flops, bytes) = self.task_work(task)?;
+        let ns = crate::profile::roofline_ns(flops, bytes, cost.flops_per_ns, cost.bytes_per_ns);
+        let distinct = self.task_bytes(task).unwrap_or(bytes);
+        let compute = flops / cost.flops_per_ns.max(1) >= distinct / cost.bytes_per_ns.max(1);
+        // The working set it runs in: its own distinct bytes, or — larger —
+        // the peak bytes live while its output waits for its last reader
+        // (`residence_plan`: its producers' and siblings' arrays too).
+        let live = match &task.kind {
+            TaskKind::Split { site, .. } => self
+                .ir
+                .morphism(*site)
+                .map_or(0, |m| self.ir.residence_plan(self.f).working_set(m.target)),
+            TaskKind::Seq { .. } => 0,
+        };
+        Some((ns, distinct.max(live), compute))
+    }
+
+    /// ADR-0054: the distinct bytes a split task touches — its working set,
+    /// set against an L3 domain: a tile site's operands' distinct elements
+    /// and output ([`crate::profile::site_bytes`]); a cell site's output and,
+    /// for each read edge of [`mapal_ir::CategoryIr::footprint_plan`], the
+    /// producer elements its cells reach (`Edge::distinct`: a window's run
+    /// once, not its taps — FIR's 64 taps over `x` are `n + 63` elements; a
+    /// strided read its points; an unproven read the producer whole; a law
+    /// none). `None` without a split site.
+    fn task_bytes(&self, task: &mapal_ir::Task) -> Option<u64> {
+        let TaskKind::Split { site, n } = &task.kind else {
+            return None;
+        };
+        if let Some(r) = self.tile_plan.as_ref().and_then(|p| p.sites.get(*site)) {
+            // Each operand's distinct elements (a window's run, not its taps).
+            return Some(crate::profile::site_bytes(r, true));
+        }
+        // An array's leaf elements and their bytes (a pair's fields summed).
+        fn flat(ty: &mapal_ir::Ty) -> (u64, u64) {
+            match ty {
+                mapal_ir::Ty::Array { elem, size } => {
+                    let (n, b) = flat(elem);
+                    (size.saturating_mul(n), b)
+                }
+                mapal_ir::Ty::Tuple(fields) => (1, fields.iter().map(|f| flat(f).1).sum()),
+                leaf => (1, crate::profile::elem_bytes(leaf)),
+            }
+        }
+        let m = self.ir.morphism(*site)?;
+        let (_, out_b) = flat(&self.ir.object(m.target)?.ty);
+        let mut bytes = n.saturating_mul(out_b);
+        for edge in self.ir.footprint_plan(self.f).of(*site) {
+            let b = self.ir.object(edge.producer).map_or(4, |o| flat(&o.ty).1);
+            bytes = bytes.saturating_add(edge.distinct.saturating_mul(b));
+        }
+        Some(bytes)
+    }
+
+    /// A split task's `(flops, bytes)`: a tile site's record or a cell
+    /// site's (`cell_plan`), as [`Self::serial_ns`] prices them.
+    fn task_work(&self, task: &mapal_ir::Task) -> Option<(u64, u64)> {
+        let TaskKind::Split { site, n } = &task.kind else {
+            return None;
+        };
+        let work = if let Some(record) = self.tile_plan.as_ref().and_then(|p| p.sites.get(*site)) {
+            (
+                2u64.saturating_mul(*n).saturating_mul(record.k),
+                crate::profile::tile_bytes(record.rows, record.c, record.k, &record.elem),
+            )
+        } else {
+            let cells = self.ir.cell_plan(self.f);
+            let cell = cells.get(*site)?;
+            let m = self.ir.morphism(*site)?;
+            let elem = match self.ir.object(m.target).map(|o| &o.ty) {
+                Some(mapal_ir::Ty::Array { elem, .. }) => crate::profile::elem_bytes(elem),
+                _ => 4,
+            };
+            (
+                2u64.saturating_mul(*n).saturating_mul(cell.work.max(1)),
+                n.saturating_mul(cell.reads.len() as u64 + 1)
+                    .saturating_mul(elem),
+            )
+        };
+        Some(work)
     }
 
     /// The `width` a split task registers (mapal-rt `TaskDef::width`): the

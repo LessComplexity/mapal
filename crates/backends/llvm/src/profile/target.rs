@@ -44,6 +44,12 @@ pub struct TargetProfile {
     /// that this walk's pressure does not dilute with thread count, so at full
     /// occupancy every core really does get its share and no more.
     pub l2_cores: u64,
+    /// cpu-track: **logical CPUs per physical core** (SMT width; sysfs
+    /// `topology/thread_siblings_list`). A lane on an SMT sibling shares the
+    /// core's FMA pipes and L2 with the other: a tile site that one lane
+    /// already runs at the FMA peak gains nothing from it and loses half its
+    /// L2. `DispatchCost::lanes / smt` is the physical cores (`cores()`).
+    pub smt: u64,
     /// Stack ceiling policy: an entry-block block at least this large is placed
     /// in the `mapal_rt_alloc` arena instead of the stack.
     pub heap_min_bytes: u64,
@@ -128,6 +134,23 @@ impl TargetProfile {
     /// verdict, deduced).
     pub fn tile_kc(&self, elem: &Ty) -> u64 {
         ((self.l2_bytes / 2) / (self.nc(elem) * elem_bytes(elem))).max(1)
+    }
+
+    /// cpu-track `panel-kc`: the k depth of one `TJ`-wide packed panel that
+    /// fits half of one core's L2 — the k-block a panel-split slice sweeps its
+    /// rows over before the next (`site.k` above it: the panel's slab is
+    /// re-read from L2 by every row block, not streamed from L3; 9970X: 1 MiB
+    /// L2 → 2048 f32). `TargetProfile::tile_kc` sizes the (kc × NC) window of
+    /// the KC nest, a different panel.
+    pub fn panel_kc(&self, elem: &Ty) -> u64 {
+        ((self.l2_per_core() / 2) / (self.tile_j(elem) * elem_bytes(elem))).max(1)
+    }
+
+    /// The physical cores the measured pool spans (`DispatchCost::lanes / smt`),
+    /// `None` without a per-lane dispatch fact.
+    pub fn cores(&self) -> Option<u64> {
+        let lanes = self.dispatch?.lanes;
+        (lanes >= 2).then(|| (lanes / self.smt.max(1)).max(1))
     }
 
     /// The L2 budget **one core** actually gets. See [`Self::l2_cores`].
@@ -483,7 +506,10 @@ impl TargetProfile {
                 true => busy * 2.0 * tile * kb / (peak * eff),
                 false => bw * 2.0 * tile * kb / (used * peak * eff),
             };
-            let lf = bw * (f(p.bm) * f(p.ea) + f(p.bn) * f(p.eb)) * kb / l2;
+            let lf = match p.l2 {
+                0 => bw * (f(p.bm) * f(p.ea) + f(p.bn) * f(p.eb)) * kb / l2,
+                b => bw * f(b) * x / l2,
+            };
             // tile-efficiency T4: the busiest SM issues `warps · trips · lsu`
             // LSU warp-instructions at `lsu_ipc` a clock; the FFMA pipe waits
             // on them when the tile's FFMA per LSU is below `4 / lsu_ipc`.
@@ -510,6 +536,24 @@ impl TargetProfile {
             }
             false => 0.0,
         };
+        // fill-along-k: a one-cell kernel's block (`sm` > 0) streams its
+        // distinct bytes; its wave's busiest SM pulls its blocks' bytes at
+        // the rate one SM streams alone, after the loaded latency — the K / V
+        // retained row's one 256-thread block over 256 KiB: 3.4 µs against
+        // the 18.3 µs of one 8-step trip in flight a warp (4.29 µs measured,
+        // mojo-gaps "GPU step loops"). A `k-groups` block then combines its
+        // groups' partials through `log₂ kg` barriers.
+        let tree = match p.kg {
+            0 | 1 => 0.0,
+            n => f(u64::from(n.ilog2())) * f(g.bar_ns()),
+        };
+        let chain_at = |bw: f64| match (terms, p.sm, d.sm_bytes_per_ns) {
+            (true, b, r) if b > 0 && r > 0 => {
+                f(d.lat_ns) + (bw / f(g.sms)).ceil() * f(b) * x / f(r) + tree
+            }
+            _ => chain + tree,
+        };
+        let (chain_full, chain_tail) = (chain_at(w.min(blocks)), chain_at(tail));
         let (ff, lf, wps_full, uf) = wave(w.min(blocks));
         let (ft, lt, wps_tail, ut) = wave(tail);
         let full = waves - 1.0;
@@ -519,8 +563,28 @@ impl TargetProfile {
         } else {
             1.0
         };
-        let d_ns = (rows * k * f(p.ea) + k * c * f(p.eb) + out * ws) / dram;
-        let kernel_ns = (full * ff.max(lf).max(chain) + ft.max(lt).max(chain)).max(d_ns);
+        // window-tiles: each operand's distinct elements (a window's run, a
+        // batched operand's every panel); 0 = its dense view.
+        let (da, db) = (
+            match p.da {
+                0 => rows * k,
+                n => f(n) * x * x,
+            },
+            match p.db {
+                0 => k * c,
+                n => f(n) * x * x,
+            },
+        );
+        // fill-along-k: a one-cell stream whose operands the L2 keeps (`sm`
+        // set: `residence_plan` warm) is floored by the L2's rate, not the
+        // DRAM's — else every candidate of a warm one-row site ties at the
+        // DRAM floor and the unsplit pass (16 SMs) ranks with the split.
+        let floor = match (p.sm, d.sm_bytes_per_ns) {
+            (b, r) if b > 0 && r > 0 => l2,
+            _ => dram,
+        };
+        let d_ns = (da * f(p.ea) + db * f(p.eb) + out * ws) / floor;
+        let kernel_ns = (full * ff.max(lf).max(chain_full) + ft.max(lt).max(chain_tail)).max(d_ns);
         let atomics = match p.comb {
             PlanComb::Atomic => f(p.s) * rows * c,
             PlanComb::StreamK => (tiles + blocks) * tile,
@@ -545,7 +609,7 @@ impl TargetProfile {
             f_ns: full * ff + ft,
             l_ns: full * lf + lt,
             d_ns,
-            c_ns: waves * chain,
+            c_ns: full * chain_full + chain_tail,
             u_ns: full * uf + ut,
             kernel_ns,
             combine_ns,

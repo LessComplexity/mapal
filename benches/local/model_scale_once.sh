@@ -35,7 +35,11 @@ for s in "$@"; do
     flock -u 9
     vals=${got%%iter ms=*}; twin=${s}_pv; g=none
     if [ -s "tiles/${twin}_x.expect" ] && [ -s "tiles/$s.kmax" ]; then
-        g=$(python3 value_gate.py "tiles/${twin}_x.expect" "$vals" "$(cat "tiles/$s.kmax")") && g="pass ($g)" || g="FAIL ($g)"
+        # The twin's composed bound where the bundle made one (`_xbound.expect`, as box_run.sh): it decides a value
+        # past the range the K form leaves unchecked.
+        xb=(); [ -s "tiles/${twin}_xbound.expect" ] && xb=(--bound "tiles/${twin}_xbound.expect")
+        g=$(python3 value_gate.py "tiles/${twin}_x.expect" "$vals" "$(cat "tiles/$s.kmax")" ${xb[@]+"${xb[@]}"}) \
+            && g="pass ($g)" || g="FAIL ($g)"
     fi
     echo "once prog=$s rc=$rc out=[$got] gate=$g K=$(cat "tiles/$s.kmax" 2>/dev/null) $c0" | tee -a "$LOG"
 done

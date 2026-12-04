@@ -33,6 +33,14 @@ sibling-merge cycle class but not the general one, and a cyclic plan is still si
 demoted to sequential emission — the failure mode that hid every chained matmul for
 nine sessions. Either enforce the contract or make the demotion loud.
 
+**Applied (path-dag, 2026-11-29).** The contract is enforced in the fact:
+`mapal-ir/src/algo/path_dag.rs` cuts a scalar component that sits before and after a bulk
+task into pieces of one stage, merges any cycle left into one sequential task, and
+records both in `PathPlan::repair`. `path_plan` checks that the plan is acyclic on every
+build, not only in debug builds. The backend fallback (`catch_unwind` +
+`path_plan_is_acyclic`) is deleted. The general class this note predicted did occur: the
+readable Llama's RMSNorm.
+
 ## 5. The dispatch verdict is compile-time; the cost that decides it is not — §4.2
 
 `DispatchCost::dispatch_ns` is a property of the *runtime*, measured on a program, and

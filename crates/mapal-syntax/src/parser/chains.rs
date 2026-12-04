@@ -75,9 +75,19 @@ impl<'a> Parser<'a> {
             Some(self.parse_expr())
         };
         let mut stages = Vec::new();
-        while self.at(TokenKind::Arrow) {
+        loop {
             let before = self.pos;
-            stages.push(self.parse_stage());
+            if self.at(TokenKind::Arrow) {
+                if self.arrow_back_after_guard(&stages) {
+                    break;
+                }
+                stages.push(self.parse_stage());
+            } else if self.at_one_line_guard() {
+                // ADR-0053 D3: `s -3-> { … }`, a statement guard's stage.
+                stages.push(self.parse_one_line_guard());
+            } else {
+                break;
+            }
             if self.pos == before {
                 break;
             }
@@ -101,6 +111,22 @@ impl<'a> Parser<'a> {
             span = SourceLoc::new(span.start.min(s.span.start), span.end.max(s.span.end));
         }
         Chain { head, stages, span }
+    }
+
+    /// At a `->`: the arrow back (`-> loop`, `-> :name`) straight after a
+    /// guard's closing `}`. It carries no value, so it is never a stage
+    /// chained onto the guard: it is the next step (drift-map D8.4), as any
+    /// other statement after a guard's `}` is without a `;` between them.
+    fn arrow_back_after_guard(&self, stages: &[Stage]) -> bool {
+        let after_guard = matches!(stages.last().map(|s| &s.kind), Some(StageKind::Guard(_)))
+            && self.pos > 0
+            && self.tokens[self.pos - 1].kind == TokenKind::RBrace;
+        after_guard
+            && match self.peek_kind(1) {
+                TokenKind::KwLoop => true,
+                TokenKind::Colon => self.peek_kind(2) == TokenKind::Ident,
+                _ => false,
+            }
     }
 
     /// `stage := '->' stage-body` — caller has checked the `->`.
@@ -137,7 +163,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::KwLoop => {
                 self.bump();
-                StageKind::LoopJump
+                StageKind::LoopJump { label: None }
             }
             TokenKind::KwSeq => {
                 // ADR-0019: `seq { … }` is a statement block in stage position —
@@ -201,20 +227,43 @@ impl<'a> Parser<'a> {
             // `-> IDENT : T` typed binding stage, OR a general expression stage,
             // OR an out-of-Core `Ident {` collection operator.
             TokenKind::Ident => self.parse_ident_stage(),
-            // ⟦P0110⟧ labeled jump `-> :label` (ADR-0012). Recognized on the
-            // `Colon` followed by an `Ident`; a `::` path (`Colon Colon`) is NOT a
-            // label and falls through to the general expression stage below.
+            // Labeled jump `-> :label` (ADR-0012). Recognized on the `Colon`
+            // followed by an `Ident`; a `::` path (`Colon Colon`) is NOT a label
+            // and falls through to the general expression stage below.
             TokenKind::Colon if self.peek_kind(1) == TokenKind::Ident => {
-                let colon = self.bump().span; // `:`
-                let name_span = self.bump().span; // IDENT
-                let span = self.span(colon.start, name_span.end);
+                self.bump(); // `:`
+                let name = Name {
+                    span: self.bump().span, // IDENT
+                };
+                StageKind::LoopJump { label: Some(name) }
+            }
+            // `-> :loop`: the keyword loop is jumped to with `-> loop` — one
+            // P0110, parsed as that jump.
+            TokenKind::Colon if self.peek_kind(1) == TokenKind::KwLoop => {
+                let colon = self.bump().span;
+                let kw = self.bump().span;
                 self.diag(
                     "P0110",
-                    span,
-                    "labeled jumps (`-> :label`, ADR-0012) are out of Mapal-Core (HANDOFF §4); \
-                     Mapal-Core's only back-edge jump is `-> loop`. Planned for Core+1",
+                    SourceLoc::new(colon.start, kw.end),
+                    "the keyword loop is jumped to with `-> loop` (no `:`); a labeled block \
+                     names an identifier (`:outer { … }`, `-> :outer`)",
                 );
-                StageKind::Error(span)
+                StageKind::LoopJump { label: None }
+            }
+            // `-> :ret`: a label is an identifier — one P0110, parsed as the
+            // jump (its block got the same hint).
+            TokenKind::Colon if super::is_keyword(self.peek_kind(1)) => {
+                let colon = self.bump().span;
+                let kw = self.bump().span;
+                let text = self.text(kw).to_string();
+                self.diag(
+                    "P0110",
+                    SourceLoc::new(colon.start, kw.end),
+                    format!("a label is an identifier: `{text}` is a keyword (`-> :outer`)"),
+                );
+                StageKind::LoopJump {
+                    label: Some(Name { span: kw }),
+                }
             }
             _ => {
                 // General expression stage (ADR-0005: a -> b + c -> d).
@@ -528,6 +577,7 @@ impl<'a> Parser<'a> {
             self.leave();
             return StageKind::Error(self.node_span(start));
         }
+        let first = self.pos;
         self.bump(); // `{`
         // Stage-position block (`-> { … }`): guard arms ARE legitimate here.
         let (items, tail) = self.parse_block_body(true);
@@ -602,13 +652,18 @@ impl<'a> Parser<'a> {
                 branches,
             }
         } else {
-            // ⟦P0115⟧ anonymous block stage.
-            self.diag(
-                "P0115",
-                span,
-                "anonymous block stage (`-> { … }` with statements/tail) is out of Mapal-Core \
-                 (HANDOFF §4); user-guide §8.3 full-language form. Planned for Core+1",
-            );
+            // ⟦P0115⟧ anonymous block stage — unless a string arm's literal
+            // did not close (its L0002 names the cause), or the block is the
+            // stage a stray guard arrow's recovery reads (its P0004 does).
+            if !self.broken_string_arm(first, self.pos) && !self.after_stray_arrow(first) {
+                self.diag(
+                    "P0115",
+                    span,
+                    "anonymous block stage (`-> { … }` with statements/tail) is out of \
+                     Mapal-Core (HANDOFF §4); user-guide §8.3 full-language form. Planned for \
+                     Core+1",
+                );
+            }
             StageKind::StmtBlock(Block {
                 items,
                 tail,

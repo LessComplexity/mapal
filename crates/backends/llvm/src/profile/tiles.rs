@@ -557,17 +557,27 @@ pub(crate) fn tile_bytes(rows: u64, c: u64, k: u64, elem: &Ty) -> u64 {
         .saturating_mul(elem_bytes(elem))
 }
 
-/// [`tile_bytes`] at each operand's storage width (ADR-0043: a narrow
-/// operand moves 2 bytes an element, the output the product's width).
-pub(crate) fn site_bytes(site: &mapal_ir::TileSite) -> u64 {
+/// A tile site's bytes at each operand's storage width (ADR-0043: a narrow
+/// operand moves 2 bytes an element, the output the product's width), each
+/// operand its distinct elements over the site (window-tiles,
+/// [`mapal_ir::TileSite::distinct_whole`]: a window's run, a batched
+/// operand's every panel — a matmul's `rows · k` and `k · c`). `distinct`
+/// off (`--gpu-off=distinct-price`): each operand its dense view.
+pub(crate) fn site_bytes(site: &mapal_ir::TileSite, distinct: bool) -> u64 {
+    use mapal_ir::TileOperand::{A, B};
     let (ea, eb, e) = (
         site.a.elem_bytes(&site.elem),
         site.b.elem_bytes(&site.elem),
         elem_bytes(&site.elem),
     );
-    site.rows
-        .saturating_mul(site.k)
-        .saturating_mul(ea)
-        .saturating_add(site.k.saturating_mul(site.c).saturating_mul(eb))
+    let (da, db) = match distinct {
+        true => (site.distinct_whole(A).elems, site.distinct_whole(B).elems),
+        false => (
+            site.rows.saturating_mul(site.k),
+            site.k.saturating_mul(site.c),
+        ),
+    };
+    da.saturating_mul(ea)
+        .saturating_add(db.saturating_mul(eb))
         .saturating_add(site.rows.saturating_mul(site.c).saturating_mul(e))
 }

@@ -29,6 +29,7 @@ pub const GENERIC: TargetProfile = TargetProfile {
     nc_tiles: 32,
     l2_bytes: 512 * 1024,
     l2_cores: 1,
+    smt: 1,
     heap_min_bytes: 256 * 1024,
     sme: None,
     // No L1D geometry ⇒ the S45 move rung cannot fire under the DEFAULT

@@ -1,0 +1,8 @@
+== Mapal vs multi-threaded NumPy and Mojo ==
+blas:    openblas-0.3.34.237.2
+machine: AMD Ryzen Threadripper 9970X 32-Cores · 64 logical
+numpy:   2.5.5 / scipy-openblas
+mojo:    Mojo 1.2.0 (2016d0cd)
+clang:   clang version 23.1.5
+git:     d671a479 · CYCLES=21 · threads 32 64
+mojo:    pinned pool (MODULAR_ENABLE_AFFINITY=1) 32 workers: leg mojo-32p

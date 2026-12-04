@@ -73,7 +73,7 @@ pub(crate) fn check_shared_store(clang: &str, p: &testgen::SharedStoreProg) -> S
             let (y, w, m) = (g[2 * i], weak[2 * i], weak[2 * i + 1]);
             let tol = 2.0 * c * m + 2f64.powi(-22) * w.abs();
             assert!(
-                (y - w).abs() <= tol,
+                mapal_ir::face_admits(y, w, tol, None),
                 "{mode:?} pair {i}: {y} vs {w} (M {m}, tol {tol})\n{src}"
             );
         }
@@ -231,7 +231,10 @@ fn round_post_on_generated_chains() {
             assert_eq!(got.len(), want.len(), "{what}\n{src}");
             for (x, w) in got.iter().zip(&want) {
                 let tol = 2f64.powi(-6) * w.abs().max(1.0);
-                assert!((x - w).abs() <= tol, "{what}: {x} vs {w}\n{src}");
+                assert!(
+                    mapal_ir::face_admits(*x, *w, tol, None),
+                    "{what}: {x} vs {w}\n{src}"
+                );
             }
         };
         for off in [&[][..], &["round-store"][..]] {
@@ -378,7 +381,7 @@ fn round_post_under_the_walk() {
             for (x, w) in got.iter().zip(&want) {
                 let tol = 2f64.powi(-6) * w.abs().max(1.0);
                 assert!(
-                    (x - w).abs() <= tol,
+                    mapal_ir::face_admits(*x, *w, tol, None),
                     "epi {epi} {mode:?}: {x} vs {w}\n{src}"
                 );
             }

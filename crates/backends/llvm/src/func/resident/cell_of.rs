@@ -94,6 +94,20 @@ impl<'a> FnEmit<'a> {
         // array is the output, materialized — never evaluated in the cell
         // (`once-range`: a closed-form start a prompt writes over).
         laws.retain(|&(s, _)| range.is_none_or(|ou| ou.slot != s));
+        // window-tiles `clock-fence`: a closed form made before a clock read
+        // the cell comes after is the bytes its producer made there — read,
+        // never evaluated in the cell (its work would move into the timed
+        // region; `mapal_ir::CategoryIr::clock_epoch`).
+        if rungs.clock_fence {
+            let epoch = self.ir.clock_epoch(self.f);
+            let at = epoch.get(m).copied();
+            laws.retain(|&(s, _)| {
+                let p = caps
+                    .get(s as usize)
+                    .and_then(|&c| self.ir.in_edges(c).first().copied());
+                p.is_none_or(|p| epoch.get(p).copied() == at)
+            });
+        }
         let lanes = self.cell_lanes(site);
         let tag = match (range.is_some(), lanes) {
             (false, 1) => self.fnames[body].clone(),

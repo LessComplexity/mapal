@@ -191,3 +191,49 @@ fn trip_edges_are_the_conflicts_on_generated_loops() {
     );
     assert!(trips > 0 && raw > 0 && war > 0 && flow > 0);
 }
+
+/// cpu-track `pack-deps`: the bytes one operand of a tile site reads are its
+/// slot's byte sources — the layer-2 matmul of a 2-layer network reads its
+/// weights `w2` through `b` and the layer-1 output `h1` through `a`, though
+/// its source is a capture product holding both (and the index domain).
+#[test]
+fn tile_operand_bytes_are_their_slot_sources() {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../benches/nn/nn2_1024.mapal"
+    ))
+    .unwrap();
+    let ir = lower(&src);
+    let f = ir.entry();
+    let tiles = ir.tile_plan(f);
+    let name = |o: ObjectId| ir.object(o).unwrap().name.clone().unwrap_or_default();
+    let mut seen = Vec::new();
+    for (m, site) in tiles.sites.iter() {
+        let mo = ir.morphism(m).unwrap();
+        let a = ir.slot_byte_sources(mo.source, site.a.slot);
+        let b = ir.slot_byte_sources(mo.source, site.b.slot);
+        let names = |os: &[ObjectId]| os.iter().map(|&o| name(o)).collect::<Vec<_>>();
+        seen.push((name(mo.target), names(&a), names(&b)));
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec![
+            (
+                "h1".to_string(),
+                vec!["x".to_string()],
+                vec!["w1".to_string()]
+            ),
+            (
+                "h2".to_string(),
+                vec!["h1".to_string()],
+                vec!["w2".to_string()]
+            ),
+        ],
+        "{seen:?}"
+    );
+    // A slot no `Pair` assembles is the product itself.
+    let (m, _) = tiles.sites.iter().next().unwrap();
+    let target = ir.morphism(m).unwrap().target;
+    assert_eq!(ir.slot_byte_sources(target, 0), vec![target]);
+}

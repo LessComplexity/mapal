@@ -5,11 +5,15 @@
 //! (`tile_plan_narrow`) whose kernel loads the 2-byte format and widens it;
 //! generated programs print the interpreter's bytes on the exact face (host,
 //! emulated device in every emulator mode) and stay within ADR-0040 D2 /
-//! ADR-0043 D3 on the default face.
+//! ADR-0043 D3 on the default face — built as the base host compiles it and
+//! as a target with an FMA unit does (`emu::fused_flags`: the device's
+//! `fma.rn`, AArch64's `fmadd`), where a product that overflows when rounded
+//! alone stays exact in its fused step; a non-finite value by its composed
+//! bound's `past` (`run_bound`).
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
-use mapal_ir::{CategoryIr, NarrowFloat, Operation};
+use mapal_interp::{Outcome, run, run_bound};
+use mapal_ir::{CategoryIr, FaceValues, NarrowFloat, Operation, face_admits};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 
@@ -71,22 +75,25 @@ fn emission_on(
     emit_detailed(ir, &opts).expect("emits")
 }
 
-/// Every printed value within `tol` relative (or the same text).
-fn within(got: &str, want: &str, tol: f64) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| close(a, b, tol))
-}
-
-fn close(a: &str, b: &str, tol: f64) -> bool {
+/// [`mapal_ir::face_admits`] on printed text: a printed value `a` of the
+/// default face against the exact face's `b`, the bound a relative `tol` of
+/// the exact value (the gate's proxy of D2's `γ·M`), `past` the value's
+/// composed bound's (`run_bound`): where a deviation reaching it may decide
+/// an overflow (a fused step, a free order, a deviating operand at the
+/// range's end), the values its realizations may take — else a non-finite
+/// exact value is the same special value on every face (an operand read as
+/// is, an overflow no deviation reaches).
+fn admits(a: &str, b: &str, tol: f64, past: Option<&FaceValues>) -> bool {
     a == b
         || match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) => (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-30),
+            (Ok(x), Ok(y)) => face_admits(x, y, tol * y.abs().max(1e-30), past),
             _ => false,
         }
 }
+
+/// Threads one at a time in thread order, one block at a time: the same
+/// order every run (a base and a fused build compared value by value).
+const SERIAL: [(&str, &str); 2] = [("MAPAL_EMU_SERIAL", "1"), ("MAPAL_EMU_GRID", "1")];
 
 const MODES: [[(&str, &str); 2]; 4] = [
     [("MAPAL_EMU_SERIAL", "0"), ("MAPAL_EMU_GRID", "3")],
@@ -259,6 +266,18 @@ struct Cover {
     subnormal: u64,
     guard: u64,
     looped: u64,
+    /// A non-finite exact value the fused build prints otherwise than the
+    /// base build (a product past the range kept exact by its fused step).
+    fused_overflow: u64,
+    /// A non-finite exact value some default-face build prints finite (a
+    /// fused step keeping every partial inside the range): admitted by its
+    /// values past the range, not by the exact face's special value.
+    finite_past: u64,
+    /// A non-finite exact value no deviation decides (not `past`): the gate
+    /// demands that special value itself.
+    special_fixed: u64,
+    /// A non-finite exact value past the range: any non-finite value.
+    special_past: u64,
 }
 
 impl std::ops::AddAssign for Cover {
@@ -279,15 +298,20 @@ impl std::ops::AddAssign for Cover {
         self.subnormal += o.subnormal;
         self.guard += o.guard;
         self.looped += o.looped;
+        self.fused_overflow += o.fused_overflow;
+        self.finite_past += o.finite_past;
+        self.special_fixed += o.special_fixed;
+        self.special_past += o.special_past;
     }
 }
 
 fn check_narrow(clang: &str, p: &testgen::NarrowProg) -> Cover {
     let (src, tight) = testgen::narrow_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let want = rr.output.clone();
+    assert_eq!(bounds.len(), want.lines().count(), "a bound a line\n{src}");
     // Exact face: the interpreter's bytes on the host and the emulated device
     // in every emulator mode.
     let host = emission(&ir, "generic", EmitOpts::exact(), &[]);
@@ -317,16 +341,58 @@ fn check_narrow(clang: &str, p: &testgen::NarrowProg) -> Cover {
     }
     // Default face: the f32 sums within D2 (a relative 1e-4 at these k), the
     // values through a rounding within D3's flips (4 ulps of the format
-    // after the loop's three roundings and the update's).
+    // after the loop's three roundings and the update's); a non-finite exact
+    // value by its composed bound's `past` (`face_admits`: past the range any
+    // non-finite value — the realization's overflow —, else itself).
     let ulp = if p.f16 { 2f64.powi(-10) } else { 2f64.powi(-7) };
+    let finite_past = std::cell::Cell::new(0u64);
     let check_default = |got: &str, what: &str| {
         let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
         assert_eq!(g.len(), w.len(), "{what}\n{src}");
         for (i, (a, b)) in g.iter().zip(&w).enumerate() {
+            let finite = |t: &str| t.parse::<f64>().is_ok_and(f64::is_finite);
+            if finite(a) && !finite(b) {
+                finite_past.set(1);
+            }
             let tol = if i < tight { 1e-4 } else { 5.0 * ulp };
-            assert!(close(a, b, tol), "{what} line {i}: {a} vs {b}\n{src}");
+            assert!(
+                admits(a, b, tol, bounds[i].past.as_ref()),
+                "{what} line {i}: {a} vs {b} (composed {:e}, past {:?})\n{src}",
+                bounds[i].total,
+                bounds[i].past.map(|v| v.token())
+            );
         }
     };
+    // A special value no deviation decides is the gate's to demand: `NaN`
+    // or the other infinity in its place fails (a default-face path that
+    // turns an overflow's infinity into `NaN`, or flips its sign, is caught);
+    // past the range, a value its realizations may not take fails too.
+    let special: Vec<(usize, f64)> = want
+        .lines()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            w.parse::<f64>()
+                .ok()
+                .filter(|x| !x.is_finite())
+                .map(|x| (i, x))
+        })
+        .collect();
+    for &(i, x) in &special {
+        for m in [f64::NAN, -x, f64::INFINITY, f64::NEG_INFINITY] {
+            let fixed = !m.is_nan() && m == x || m.is_nan() && x.is_nan();
+            let reached = bounds[i].past.is_some_and(|v| v.has(m));
+            assert_eq!(
+                fixed || reached,
+                admits(
+                    &format!("{m}"),
+                    &format!("{x}"),
+                    1e-4,
+                    bounds[i].past.as_ref()
+                ),
+                "line {i}: {m} for {x}"
+            );
+        }
+    }
     let on = emission(&ir, "rtx-5080", EmitOpts::default(), &[]);
     let dev_on = on.device.as_deref().unwrap_or("").to_string();
     let built = emu::build_emulated(clang, &on.text, &dev_on);
@@ -335,9 +401,35 @@ fn check_narrow(clang: &str, p: &testgen::NarrowProg) -> Cover {
         check_default(&got, &format!("default device {mode:?}"));
     }
     let off = emission(&ir, "rtx-5080", EmitOpts::default(), &["narrow-tile"]);
-    let got = emu::run_emulated(clang, &off.text, off.device.as_deref().unwrap_or(""));
+    let built_off = emu::build_emulated(clang, &off.text, off.device.as_deref().unwrap_or(""));
+    let (got, _) = built_off.run(&[]);
     check_default(&got, "default device narrow-tile OFF");
-    assert!(within(&got, &want, 1.0), "{src}");
+    // Both arms built as a target with an FMA unit compiles them, where that
+    // differs from the base build (`emu::fused_rebuild`, probed: x86-64
+    // `-mfma`; AArch64's base build already fuses — its arms above are the
+    // fused ones —, and so does `MAPAL_EMU_FUSED=1`'s). The nightly macOS
+    // arm64 failure, reproduced on x86-64: a column over a `−inf` weight
+    // whose finite products overflow to `+inf` when rounded alone — the
+    // exact face's `NaN` — and stay exact fused: `−inf`. Covered where a
+    // non-finite exact value prints otherwise fused than in the base build,
+    // both run in one fixed order (not explicit `llvm.fma` calls or a split
+    // order the base build has too).
+    let mut fused_overflow = 0;
+    if let Some(flags) = emu::fused_rebuild(clang) {
+        for (e, base, what) in [
+            (&on, &built, "fused default device"),
+            (&off, &built_off, "fused narrow-tile OFF"),
+        ] {
+            let fused =
+                emu::build_emulated_with(clang, &e.text, e.device.as_deref().unwrap_or(""), flags);
+            let (got, _) = fused.run(&MODES[0]);
+            check_default(&got, what);
+            let (f, b) = (fused.run(&SERIAL).0, base.run(&SERIAL).0);
+            check_default(&f, what);
+            let (f, b): (Vec<&str>, Vec<&str>) = (f.lines().collect(), b.lines().collect());
+            fused_overflow |= u64::from(special.iter().any(|&(i, _)| f[i] != b[i]));
+        }
+    }
     let sites = ir.tile_plan_narrow(ir.entry());
     let tile_kernels = dev_on
         .split("define ptx_kernel void @mapal_tile_")
@@ -383,12 +475,20 @@ fn check_narrow(clang: &str, p: &testgen::NarrowProg) -> Cover {
         subnormal: u64::from(p.scale == 3),
         guard: u64::from(p.guard),
         looped: u64::from(p.looped),
+        fused_overflow,
+        finite_past: finite_past.get(),
+        special_fixed: u64::from(special.iter().any(|(i, _)| bounds[*i].past.is_none())),
+        special_past: u64::from(special.iter().any(|(i, _)| bounds[*i].past.is_some())),
     }
 }
 
 /// 64 generated programs: exact face bytes (host; emulated device under
 /// every emulator mode), default face within the bounds (every mode), the
-/// OFF arm too; every coverage counter non-zero.
+/// OFF arm too, both built fused where that differs from the base build;
+/// every coverage counter non-zero (non-finite exact values both past the
+/// range and fixed). How many print a non-finite value otherwise fused than
+/// in the base build is reported, not required (one program in 64 at this
+/// seed: [`generated_overflow_under_contraction`] covers it).
 #[test]
 fn generated_programs_exact_bytes_and_default_bounds() {
     let Some(clang) = emu::clang() else {
@@ -426,8 +526,100 @@ fn generated_programs_exact_bytes_and_default_bounds() {
         c.subnormal,
         c.guard,
         c.looped,
+        c.special_fixed,
+        c.special_past,
     ];
+    eprintln!(
+        "narrow: {} of 64 print a non-finite value otherwise fused (fused rebuild {:?})",
+        c.fused_overflow,
+        emu::fused_rebuild(&clang)
+    );
     assert!(all.iter().all(|&x| x > 0), "{c:?}");
+}
+
+/// Overflow under contraction on generated programs (x86-64 too): the
+/// generator's shapes and laws with the `bf16` weights past `f32`'s largest
+/// value (`scale` 2: columns mixing infinite weights with finite products
+/// past the range), every check of [`check_narrow`] — both default-face arms
+/// built fused where that differs from the base build, gated by
+/// `face_admits` and the composed bound's `past` — and in some program a
+/// non-finite exact value the fused build prints otherwise than the base.
+#[test]
+fn generated_overflow_under_contraction() {
+    let Some(clang) = emu::clang() else {
+        return;
+    };
+    let mut runner = TestRunner::deterministic();
+    let progs: Vec<testgen::NarrowProg> = (0..16)
+        .map(|_| {
+            testgen::narrow_prog_strategy()
+                .new_tree(&mut runner)
+                .unwrap()
+                .current()
+        })
+        .map(|p| testgen::NarrowProg {
+            f16: false,
+            scale: 2,
+            ..p
+        })
+        .collect();
+    let covers = testgen::par_check(&progs, |_, p| check_narrow(&clang, p));
+    let (fused, nonfinite) = covers.iter().fold((0, 0), |(f, n), c| {
+        (f + c.fused_overflow, n + u64::from(c.inf + c.nan > 0))
+    });
+    let (fixed, past) = covers.iter().fold((0, 0), |(f, p), c| {
+        (f + c.special_fixed, p + c.special_past)
+    });
+    eprintln!(
+        "overflow under contraction: {fused} fused otherwise than base, {nonfinite} non-finite \
+         ({past} past the range, {fixed} fixed), of 16"
+    );
+    assert!(nonfinite > 0);
+    assert!(fused > 0 || emu::fused_rebuild(&clang).is_none());
+}
+
+/// A fused step that avoids the exact face's overflow, on generated
+/// programs (x86-64 too, the review's shape): every `bf16` weight finite
+/// near the format's end (`scale` 4), the largest products past `f32`'s
+/// range, of both signs — rounded alone an infinity (the exact face:
+/// `±inf`, `NaN`), kept by a fused step whose partials stay inside the
+/// range a finite value near the extended-range reference. Eight-term
+/// columns (more terms carry the partials past the range on every face): a
+/// program in seven has a printed column of that shape, so 48. Every check
+/// of [`check_narrow`] (both arms fused where that differs from the base
+/// build); where any build fuses, some program prints a finite value
+/// against a non-finite exact one — admitted by its values past the range
+/// (`Bound::past`), not refused.
+#[test]
+fn generated_fused_steps_avoid_the_overflow() {
+    let Some(clang) = emu::clang() else {
+        return;
+    };
+    let mut runner = TestRunner::deterministic();
+    let progs: Vec<testgen::NarrowProg> = (0..48)
+        .map(|_| {
+            testgen::narrow_prog_strategy()
+                .new_tree(&mut runner)
+                .unwrap()
+                .current()
+        })
+        .map(|p| testgen::NarrowProg {
+            f16: false,
+            scale: 4,
+            k: 8,
+            ..p
+        })
+        .collect();
+    let covers = testgen::par_check(&progs, |_, p| check_narrow(&clang, p));
+    let finite: u64 = covers.iter().map(|c| c.finite_past).sum();
+    let past: u64 = covers.iter().map(|c| c.special_past).sum();
+    let fuses = emu::fused_rebuild(&clang).is_some() || emu::base_fuses(&clang);
+    eprintln!(
+        "fused steps avoiding the overflow: {finite} of 48 print a finite value against a \
+         non-finite exact one ({past} with values past the range; a build fuses: {fuses})"
+    );
+    assert!(past > 0);
+    assert!(finite > 0 || !fuses);
 }
 
 /// tensor-cores `narrow-radix`: a decode step over a `bf16` KV cache

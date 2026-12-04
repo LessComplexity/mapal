@@ -19,7 +19,9 @@ impl<'a> FnEmit<'a> {
             vals: vec![None; u.members.len()],
             calls: Vec::new(),
             ys: Vec::new(),
-            gmem_ty: u.gmem.iter().map(|&o| lt(o)).collect(),
+            // `unit-numbers`: a device number's one-element buffer loads
+            // its own type.
+            gmem_ty: u.gmem.iter().map(|&o| self.elem_or_number(o)).collect(),
             lanes: geo.lanes,
             tree: geo.tree.clone(),
             kept: geo.kept.clone(),
@@ -97,6 +99,7 @@ impl<'a> FnEmit<'a> {
                     captures,
                     slots,
                     laws: Vec::new(),
+                    nums: Vec::new(),
                 }));
                 continue;
             }
@@ -105,8 +108,20 @@ impl<'a> FnEmit<'a> {
                 continue;
             };
             let morph = self.ir.morphism(mb.m).expect("member");
+            let slot_obj = |s: u32| match captures {
+                0 => morph.source,
+                _ => self.pair_source(morph.source, s).expect("slot"),
+            };
+            // `unit-numbers`: the number captures, by value in the body's
+            // input (never a one-cell buffer).
+            let nums: Vec<u32> = (0..captures)
+                .filter(|&s| !matches!(self.obj_ty(slot_obj(s)), Ty::Array { .. }))
+                .collect();
             let slots: Vec<u32> = (0..captures)
-                .filter(|&s| matches!(mb.srcs[s as usize], USrc::Member { .. } | USrc::Law(_)))
+                .filter(|&s| {
+                    !nums.contains(&s)
+                        && matches!(mb.srcs[s as usize], USrc::Member { .. } | USrc::Law(_))
+                })
                 .collect();
             let (callee, text) = self.unit_body(body, &slots);
             if !fns.iter().any(|(n, _)| *n == callee) {
@@ -132,14 +147,7 @@ impl<'a> FnEmit<'a> {
             let in_ty = self.obj_ty(self.ir.func(body).expect("body").input);
             let arg = lower_body_input_ty(&in_ty, captures).expect("a member's input lowers");
             let field_ty: Vec<String> = (0..=captures)
-                .map(|s| {
-                    let arr = if captures == 0 {
-                        morph.source
-                    } else {
-                        self.pair_source(morph.source, s).expect("slot")
-                    };
-                    lt(arr)
-                })
+                .map(|s| self.elem_or_number(slot_obj(s)))
                 .collect();
             let laws: Vec<(u32, String)> = mb
                 .srcs
@@ -158,6 +166,7 @@ impl<'a> FnEmit<'a> {
                 captures,
                 slots,
                 laws,
+                nums,
             }));
         }
         // Parameters: the stored values, then the operands.
@@ -193,6 +202,16 @@ impl<'a> FnEmit<'a> {
             g.entry.push_str(&gpu::uniform_from_i64(
                 &format!("%uv{k}_{s}"),
                 &format!("%u{k}_{s}"),
+                &ty,
+            ));
+        }
+        // host-issue `unit-numbers`: each host number, by value.
+        for (j, &o) in u.args.iter().enumerate() {
+            params.push(format!("i64 %a{j}"));
+            let ty = lower_ty(&self.obj_ty(o)).expect("a number argument lowers");
+            g.entry.push_str(&gpu::uniform_from_i64(
+                &format!("%av{j}"),
+                &format!("%a{j}"),
                 &ty,
             ));
         }
@@ -302,7 +321,7 @@ impl<'a> FnEmit<'a> {
             None if u.stream.is_some() => {
                 let st = u.stream.as_ref().expect("streamed");
                 format!(
-                    " stream={} axis={} windows={} skip={} dissolved={} state={} ns_stream={} ns_split={}",
+                    " stream={} axis={} windows={} skip={} dissolved={} state={} ns_stream={} ns_split={} sregs={} unroll={}x{} smtail={}",
                     st.label(),
                     st.group.axis,
                     st.nb(),
@@ -319,7 +338,11 @@ impl<'a> FnEmit<'a> {
                         .join(","),
                     st.group.state_bytes,
                     st.ns.0,
-                    st.ns.1
+                    st.ns.1,
+                    st.regs(&u.members),
+                    st.unroll.0,
+                    st.unroll.1,
+                    st.tail
                 )
             }
             None => match &u.slices {
@@ -397,13 +420,22 @@ impl<'a> FnEmit<'a> {
         if !moved.is_empty() {
             text.insert_str(text.len() - 1, &format!(" moved={}", moved.join(";")));
         }
+        // host-issue `unit-numbers`: the host numbers the launch passes by
+        // value (intent.py `unit-numbers`); absent where none is.
+        if !u.args.is_empty() {
+            let args: Vec<String> = u.args.iter().map(|&o| label(o)).collect();
+            text.insert_str(text.len() - 1, &format!(" args={}", args.join(";")));
+        }
         text += &format!(
-            "; mapal.plan kernel={name} kind=flow rows={} gx={blocks} block={threads} members={} rungs_on=flow{}{}\n",
+            "; mapal.plan kernel={name} kind=flow rows={} gx={blocks} block={threads} members={} rungs_on=flow{}{}{}{}\n",
             u.rows,
             u.members.len(),
             // sweep-attention-2: a stream on the warp matrix product.
             if u.stream.as_ref().is_some_and(|st| st.mma.is_some()) {
                 ",row-block,stream,stream-mma"
+            } else if u.stream.as_ref().is_some_and(|st| st.unroll.1 > 0) {
+                // mojo-gaps `stream-regs`: its unroll planned.
+                ",row-block,stream,stream-regs"
             } else if u.stream.is_some() {
                 ",row-block,stream"
             } else if u.block.is_some() {
@@ -418,6 +450,29 @@ impl<'a> FnEmit<'a> {
                 ",unit-uniform"
             } else {
                 ""
+            },
+            // mojo-gaps `lane-stream` (a key's lanes, the row groups'
+            // copies) and `split-skip` (a masked stream's windows split).
+            match u.stream.as_ref() {
+                Some(st) => format!(
+                    "{}{}{}",
+                    if st.lanes > 0 { ",lane-stream" } else { "" },
+                    if st.s > 1 && st.skip().is_some() {
+                        ",split-skip"
+                    } else {
+                        ""
+                    },
+                    // endcheck-regressions: a pick whose price carries the
+                    // busiest SMs' tail.
+                    if st.tail > 0 { ",sm-share" } else { "" }
+                ),
+                None => String::new(),
+            },
+            // host-issue: a unit that takes host numbers by value.
+            if u.args.is_empty() {
+                ""
+            } else {
+                ",unit-numbers"
             }
         );
         // flash-attention `split-kv`: each fold's and consumer's slice
@@ -490,6 +545,14 @@ impl<'a> FnEmit<'a> {
                 format!("  %i = mul i64 %b64, {}\n  %l = add i64 %t64, 0\n", blk.b)
             } else if let Some(st) = &u.stream {
                 match st.skip() {
+                    // `split-skip`: slice `%bz` of row block `%bq`, the row
+                    // blocks reversed (R5).
+                    Some(_) if st.s > 1 => format!(
+                        "  %bq = udiv i64 %b64, {s}\n  %bz = urem i64 %b64, {s}\n  %bre = sub i64 {}, %bq\n  %i = mul i64 %bre, {}\n  %l = add i64 %t64, 0\n",
+                        u.rows / st.b - 1,
+                        st.b,
+                        s = st.s
+                    ),
                     // R5: a masked unit's blocks in reverse row order — a
                     // causal mask's heaviest row blocks (the last rows of
                     // each batch) launch first, the lightest fill the tail.
@@ -522,5 +585,14 @@ impl<'a> FnEmit<'a> {
             super::super::zero::zero_tail(zero, threads),
         );
         (fns, text)
+    }
+
+    /// An operand's element type (an array), or a number's own
+    /// (`unit-numbers`).
+    pub(super) fn elem_or_number(&self, o: ObjectId) -> String {
+        match self.obj_ty(o) {
+            t @ Ty::Array { .. } => array_parts(&t).0,
+            t => lower_ty(&t).expect("a unit's number lowers"),
+        }
     }
 }

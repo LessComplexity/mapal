@@ -183,6 +183,8 @@ fn arm_launch(site: &TileSite, p: &'static TargetProfile, plan: &str) -> Option<
         rungs: table_rungs(site, p, arms, arithmetic),
         combine,
         cells: 1,
+        win: None,
+        kg: 1,
     })
 }
 

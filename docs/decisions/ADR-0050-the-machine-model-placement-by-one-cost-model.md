@@ -1,6 +1,6 @@
 # ADR-0050: The machine model — hardware as abstract compute and placement facts; the dataflow placed on it by one cost model
 
-Date: 2026-11-26 · Status: **accepted** (decided by the user). Builds on: the facts catalog (CLAUDE.md), "hardware is
+Date: 2026-11-26 · Status: **accepted** (decided by the user); **amended by [ADR-0055](ADR-0055-compilation-is-the-map-onto-the-machine-graph.md)** (2026-12-05: one machine graph with no kinds, the map's laws, the map bound in stages, a new order of steps). Builds on: the facts catalog (CLAUDE.md), "hardware is
 physical properties" (2026-11-20), "a mixed result is a missing fact" (2026-10-26), ADR-0040 / 0041 / 0043 (numerics
 admission), ADR-0049 (correct = flow + bound). Supersedes: ADR-0034's search by measurement as the source of placement
 constants (measurement stays, as the model's check). Replaces, once step 1 is confirmed: the per-decision placement

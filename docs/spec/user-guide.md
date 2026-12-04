@@ -346,7 +346,7 @@ Internally, guards lower to coproduct injection and copairing; see §2.3 of `cat
 
 ### 3.5 Loops
 
-> **Core+1 — does not compile today.** Only the while-style `loop { … -> loop; }` form is Mapal-Core. The for-style example is not: `[i32]` is rejected with P0104 and the destructuring guards (`-[]->`, `-[head, ...tail]->`) with P0106. The `:outer` / `:inner` labeled blocks and `-> :label;` jumps are rejected with P0110 (ADR-0012; "Mapal-Core's only loop introducer is `loop`"). Horizon per the compiler: Core+1.
+> **Partly Core+1.** The while-style `loop { … -> loop; }` form and labeled blocks (`:outer { … -> :outer; }`, an inner loop's exit jumping to an outer label — ADR-0012) are Mapal-Core. Since 2026-12-05 the arrow back is a statement (ADR-0053 "The guide's forms"; `docs/syntax.md`): a block has another trip iff an arrow back to it was reached in the trip, so a one-arm guard is enough (`(i < n) -true-> { …; -> loop; }`) and the arrow may stand in a nested guard or in an inner block; the sketch of nested blocks below (an unconditional `-> :outer;` after the inner block) is still shape only — an arrow no guard arm stands before would be reached on every trip (L1304). The for-style example is not Core: `[i32]` is rejected with P0104 and the destructuring guards (`-[]->`, `-[head, ...tail]->`) with P0106. Horizon per the compiler: Core+1.
 
 Loops are named blocks that create feedback edges in the graph.
 
@@ -935,7 +935,7 @@ fn matmul(a: [[f32]], b: [[f32]]) -> [[f32]] {
 
 ### 8.5 Binary search
 
-> **Core+1 — does not compile today.** `[i32]` is rejected with P0104, `Option<usize>` with P0103, the `arr.len()` and `Some(mid)` calls with P0108, and the `:search` block / `-> :search;` jumps with P0110 ("Mapal-Core's only loop introducer is `loop`"). Horizon per the compiler: Core+1.
+> **Core+1 — does not compile today.** `[i32]` is rejected with P0104, `Option<usize>` with P0103, the `arr.len()` and `Some(mid)` calls with P0108. The `:search` block and `-> :search;` jumps are Mapal-Core (ADR-0012), but a Core loop routes through one guard with one jump arm and one exit arm, which the nested arms here do not. Horizon per the compiler: Core+1.
 
 ```flow
 fn binary_search(arr: [i32], target: i32) -> Option<usize> {

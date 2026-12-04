@@ -47,7 +47,8 @@ On a function the compute type follows the output (Sapir, 2026-10-25): `fn f(a) 
 output, `f(a): X` would read as a return type to most programmers. The compute type covers every product node lowered from the body it opens, nested steps and blocks included, unless
 a nested one carries its own. `: f32` restores the default inside a relaxed body. A called function's own compute
 type governs its body (a call does not inherit the caller's). The type is part of the function (ADR-0032 semantics
-note), so the oracle and gates are per body. Labeled blocks take it once they leave Core+1 (P0110).
+note), so the oracle and gates are per body. Labeled blocks take it once they leave Core+1 (P0110) — they did
+(ADR-0052): `:acc: bf16 | f32 { … }`.
 
 **D3 — Semantics = the weakest member's bound; the realization is free.** A product node with set `P` admits every
 realization whose error stays within the bound of the weakest member of `P`. For a tile site of length `K` whose

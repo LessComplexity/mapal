@@ -103,3 +103,13 @@ Per FRAMEWORK §6.6 — code and model differences and their resolution.
   describes the payload as `Binding { obj, ty, mutable, kind }`; the real `Binding`
   (`emit.rs:29`) has `decl_seq`, not `kind`. Cosmetic — the scope stack is generic
   (`ScopeStack<T>`), so the comment is illustrative, not a type contract.
+
+## Added 2026-12-05 — guard arms, exit arms, normalized routing guards
+
+| Morphism | Signature | Realizing code | State |
+| --- | --- | --- | --- |
+| `Emitter::defer_after_loop` / `exit_with_reads` | an exit arm ending in a loop (or a block run once) runs after its loop, in sequence; the loop exits with the loop-varying values the arm reads and the token, rebound | `crates/mapal-lower/src/emit/loop_exits.rs:defer_after_loop`, `crates/mapal-lower/src/emit/loop_exits.rs:exit_with_reads`, `crates/mapal-lower/src/emit/loop_exits.rs:defer_exit_arm` | built |
+| `ScopeStack::innermost_names` / `poisoned_since` / `poison_at` | names bound in the innermost frame; poisoning what an arm's loop carried after the guard | `crates/mapal-lower/src/scope.rs:innermost_names`, `crates/mapal-lower/src/scope.rs:poisoned_since`, `crates/mapal-lower/src/scope.rs:poison_at` | built |
+| `normal_program` / `normal_loop` | steps after a one-arm deciding guard moved into its arms before typing; refusals: leaving arm present, a block / loop / return / arrow among the steps, an arm-declared name mentioned, a last step that binds a name | `crates/mapal-lower/src/normal.rs:normal_program`, `crates/mapal-lower/src/normal.rs:normal_loop`, `crates/mapal-lower/src/labels.rs:deciding_arm` | built |
+| routing-guard checks | L1409 names the loop's own last step; L1505 for every `-> loop` outside a keyword loop | `crates/mapal-lower/src/labels.rs:check_routing` | built |
+| one-line guard pre-pass | L1412, L1409 for one-liners, L1411 | `crates/mapal-lower/src/one_line.rs` | built |

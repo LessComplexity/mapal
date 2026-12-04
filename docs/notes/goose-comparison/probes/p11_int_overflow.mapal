@@ -1,0 +1,4 @@
+fn main() {
+    2147483647 -> big;
+    big + 1 -> println;
+}

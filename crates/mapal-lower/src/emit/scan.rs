@@ -2,12 +2,19 @@
 
 use super::*;
 
-/// What a Phi-arm scan found (for the L1404/L1405/L1408 checks).
+/// What a Phi-arm scan found (for the L1404 / L1405 checks). ADR-0053
+/// step 3: whether an arm acts is decided by its token, not by this scan;
+/// `effect_span` (loops in the arm included) only places L1404's message.
+/// What an arm writes to the `mut`s around it is read off its scope
+/// (`effect_guards.rs`, drift-map D8.2), and the arrow back in it is a
+/// statement (D8.4): neither is scanned for.
+#[derive(Default)]
 pub(super) struct PhiArmScan {
     pub(super) ret_span: Option<syn::SourceLoc>,
     pub(super) effect_span: Option<syn::SourceLoc>,
-    pub(super) loopjump_span: Option<syn::SourceLoc>,
-    pub(super) assigns: Vec<(String, syn::SourceLoc)>,
+    /// An effect in a parallel fanout branch inside the arm (ADR-0003:
+    /// effects never fan out; L1404 at lowering, T0201 at check).
+    pub(super) fanout_effect_span: Option<syn::SourceLoc>,
 }
 
 pub(super) fn scan_phi_arm(
@@ -15,12 +22,7 @@ pub(super) fn scan_phi_arm(
     fn_sigs: &BTreeMap<String, FnSig>,
     payload: &ArmPayload,
 ) -> PhiArmScan {
-    let mut scan = PhiArmScan {
-        ret_span: None,
-        effect_span: None,
-        loopjump_span: None,
-        assigns: Vec::new(),
-    };
+    let mut scan = PhiArmScan::default();
     match payload {
         ArmPayload::Chain(c) => scan_chain(source, fn_sigs, c, &mut scan),
         ArmPayload::Block(b) => scan_block(source, fn_sigs, b, &mut scan),
@@ -52,15 +54,12 @@ pub(super) fn scan_stmt(
 ) {
     match &stmt.kind {
         StmtKind::Chain(c) => scan_chain(source, fn_sigs, c, scan),
-        // An *indexed* bind `c[i] <- v` (ADR-0021 §2 wiring c) rebinds `c`
-        // unconditionally; inside a Phi-position arm that is an enclosing-mut
-        // assignment → L1408 (the check_phi_arm loop filters to enclosing muts).
-        StmtKind::Bind(b) if b.index.is_some() => {
-            scan.assigns
-                .push((name_text(source, b.name).to_string(), stmt.span));
-        }
         StmtKind::Bind(_) => {}
-        StmtKind::Loop(_) => {}
+        // A labeled block no arrow names runs once, in place (ADR-0012): its
+        // steps are the arm's own. ADR-0053 step 3: a loop in the arm is the
+        // arm's too — a `-> ret` in its exit arm returns from the arm
+        // (L1405), and its effects are the arm's (L1404's span).
+        StmtKind::Loop(l) => scan_block(source, fn_sigs, &l.body, scan),
         StmtKind::Error => {}
     }
 }
@@ -76,9 +75,6 @@ pub(super) fn scan_chain(
             StageKind::Ret { .. } if scan.ret_span.is_none() => {
                 scan.ret_span = Some(stage.span);
             }
-            StageKind::LoopJump if scan.loopjump_span.is_none() => {
-                scan.loopjump_span = Some(stage.span);
-            }
             StageKind::Expr(e) => {
                 if let ExprKind::Var(n) = &e.kind {
                     let text = name_text(source, *n);
@@ -90,13 +86,8 @@ pub(super) fn scan_chain(
                         || crate::is_time_builtin(text)
                         || crate::is_read_builtin(text)
                         || fn_sigs.get(text).map(|s| s.effectful).unwrap_or(false);
-                    if effectful {
-                        if scan.effect_span.is_none() {
-                            scan.effect_span = Some(stage.span);
-                        }
-                    } else {
-                        // a bare-name stage may be an enclosing-mut rebind.
-                        scan.assigns.push((text.to_string(), stage.span));
+                    if effectful && scan.effect_span.is_none() {
+                        scan.effect_span = Some(stage.span);
                     }
                 }
             }
@@ -109,13 +100,19 @@ pub(super) fn scan_chain(
                 }
             }
             // Fanout branches and seq bodies lower in the enclosing scope (pin b /
-            // LD8), so an effect / `-> ret` / enclosing-mut rebind inside one is
-            // still an effect / ret / rebind in the Phi arm — it would be emitted
-            // unconditionally, exactly the hazard L1404/L1405/L1408 exist to catch.
+            // LD8), so an effect / `-> ret` inside one is still an effect / ret
+            // in the Phi arm — exactly the hazard L1404 / L1405 exist to catch.
             // Descend into both, matching `effect_chain` (ADR-0019 §8.10).
             StageKind::Fanout { branches, .. } => {
                 for b in branches {
-                    scan_chain(source, fn_sigs, b, scan);
+                    let mut inner = PhiArmScan::default();
+                    scan_chain(source, fn_sigs, b, &mut inner);
+                    scan.fanout_effect_span = scan
+                        .fanout_effect_span
+                        .or(inner.fanout_effect_span)
+                        .or(inner.effect_span);
+                    scan.ret_span = scan.ret_span.or(inner.ret_span);
+                    scan.effect_span = scan.effect_span.or(inner.effect_span);
                 }
             }
             StageKind::SeqBlock(body) => scan_block(source, fn_sigs, body, scan),
@@ -131,73 +128,140 @@ pub(super) enum ExitTerminal {
     BareValue,
 }
 
-/// Collect the names assigned (rebound in stage position) anywhere in a loop
-/// body, in source order. An assignment is a stage that is a bare `Var` name
-/// resolving to an existing mut (we collect all bare-name stages; the caller
-/// filters to enclosing-scope muts).
-pub(super) fn collect_loop_assigns(source: &str, block: &Block, out: &mut Vec<String>) {
-    for item in &block.items {
-        match item {
-            BlockItem::Stmt(s) => collect_assigns_stmt(source, s, out),
-            BlockItem::Arm(a) => collect_assigns_payload(source, &a.payload, out),
-        }
-    }
-    if let Some(t) = &block.tail {
-        collect_assigns_chain(source, t, out);
-    }
+/// Whether block `l`, nested in a loop, stays in that loop's function: the
+/// one nested shape of before — a loop whose leaving arm returns (`-> ret`).
+/// Every other nested loop stands as a function of its own, called where it
+/// is written (one canonical loop a function; `labeled.rs`).
+pub(super) fn nested_inline(source: &str, l: &syn::LoopStmt) -> bool {
+    let (Some(r), Some(arms)) = (
+        crate::labels::routing(source, l),
+        crate::labels::routing_arms(&l.body),
+    ) else {
+        return false;
+    };
+    r.exit
+        .is_some_and(|k| exit_payload_is_ret(&arms[k].payload))
 }
 
-pub(super) fn collect_assigns_stmt(source: &str, stmt: &Stmt, out: &mut Vec<String>) {
-    match &stmt.kind {
-        StmtKind::Chain(c) => collect_assigns_chain(source, c, out),
-        // An *indexed* bind `c[i] <- v` (ADR-0021 §2 wiring b) rebinds `c` — a
-        // mut array written in a loop body joins the carried set (else it is
-        // dropped from the merge and the loop miscompiles). A plain bind is a
-        // fresh local, not an assignment to an enclosing name.
-        StmtKind::Bind(b) if b.index.is_some() => {
-            out.push(name_text(source, b.name).to_string());
-        }
-        StmtKind::Bind(_) => {}
-        StmtKind::Loop(_) => {
-            // Nested-loop interiors cannot assign outer-carried muts (L1504); we
-            // do NOT descend (their assignments belong to the inner loop).
-        }
-        StmtKind::Error => {}
-    }
+/// **The names loop `l` assigns**, in source order (the caller keeps the
+/// ones that resolve to a `mut` around the loop): every bare-name stage and
+/// indexed bind in its body — through blocks run once and through the nested
+/// loops that stand as their own functions (their calls hand the names they
+/// assign back to this loop) — and the flag of each enclosing block an arrow
+/// back in it names ([`crate::labels::flag_name`]; an arrow to `l` itself, or
+/// to a block nested in it, is that block's own). A loop in `l`'s leaving arm
+/// runs after `l`, in sequence: what it assigns is its own.
+pub(super) fn loop_assigns(source: &str, l: &syn::LoopStmt, out: &mut Vec<String>) {
+    let leave = crate::labels::routing(source, l)
+        .and_then(|r| r.exit)
+        .and_then(|k| crate::labels::routing_arms(&l.body).map(|arms| &arms[k] as *const GuardArm));
+    let mut c = Assigns {
+        source,
+        own: vec![crate::labels::label_text(source, l)],
+        leave,
+        after: false,
+        out,
+    };
+    c.block(&l.body);
 }
 
-pub(super) fn collect_assigns_payload(source: &str, p: &ArmPayload, out: &mut Vec<String>) {
-    match p {
-        ArmPayload::Chain(c) => collect_assigns_chain(source, c, out),
-        ArmPayload::Block(b) => collect_loop_assigns(source, b, out),
-    }
+struct Assigns<'a, 'o> {
+    source: &'a str,
+    /// The labels of `l` and of the nested blocks open at the walk's point.
+    own: Vec<&'a str>,
+    /// `l`'s leaving arm.
+    leave: Option<*const GuardArm>,
+    /// Inside the leaving arm: nested loops are not entered.
+    after: bool,
+    out: &'o mut Vec<String>,
 }
 
-pub(super) fn collect_assigns_chain(source: &str, chain: &Chain, out: &mut Vec<String>) {
-    for stage in &chain.stages {
-        match &stage.kind {
-            StageKind::Expr(e) => {
-                if let ExprKind::Var(n) = &e.kind {
-                    out.push(name_text(source, *n).to_string());
+impl<'a> Assigns<'a, '_> {
+    fn block(&mut self, block: &'a Block) {
+        for item in &block.items {
+            match item {
+                BlockItem::Stmt(s) => self.stmt(s),
+                BlockItem::Arm(a) => self.payload(&a.payload),
+            }
+        }
+        if let Some(t) = &block.tail {
+            self.chain(t);
+        }
+    }
+
+    fn stmt(&mut self, stmt: &'a Stmt) {
+        match &stmt.kind {
+            StmtKind::Chain(c) => self.chain(c),
+            // An *indexed* bind `c[i] <- v` (ADR-0021 §2 wiring b) rebinds `c`
+            // — a mut array written in a loop body joins the carried set (else
+            // it is dropped from the merge and the loop miscompiles). A plain
+            // bind is a fresh local, not an assignment to an enclosing name.
+            StmtKind::Bind(b) if b.index.is_some() => {
+                self.out.push(name_text(self.source, b.name).to_string());
+            }
+            StmtKind::Bind(_) => {}
+            StmtKind::Loop(l) => {
+                let enter = match crate::labels::shape(self.source, l) {
+                    crate::labels::Shape::Once | crate::labels::Shape::Outlined => true,
+                    // A loop that keeps its own function's place (its exit
+                    // returns), or one run after this loop: its own.
+                    crate::labels::Shape::Loop => !self.after && !nested_inline(self.source, l),
+                };
+                if enter {
+                    self.own.push(crate::labels::label_text(self.source, l));
+                    self.block(&l.body);
+                    self.own.pop();
                 }
             }
-            StageKind::Guard(arms) => {
-                for arm in arms {
-                    collect_assigns_payload(source, &arm.payload, out);
+            StmtKind::Error => {}
+        }
+    }
+
+    fn payload(&mut self, p: &'a ArmPayload) {
+        match p {
+            ArmPayload::Chain(c) => self.chain(c),
+            ArmPayload::Block(b) => self.block(b),
+        }
+    }
+
+    fn chain(&mut self, chain: &'a Chain) {
+        for stage in &chain.stages {
+            match &stage.kind {
+                StageKind::Expr(e) => {
+                    if let ExprKind::Var(n) = &e.kind {
+                        self.out.push(name_text(self.source, *n).to_string());
+                    }
                 }
-            }
-            // Fanout branches and seq bodies lower in the enclosing scope (pin b /
-            // LD8), so a rebind of an enclosing loop `mut` inside one is a
-            // loop-carried assignment — it MUST reach the carried-set discovery,
-            // else the state is dropped and the loop miscompiles. Descend into
-            // both, matching `effect_chain` (ADR-0019 §8.10).
-            StageKind::Fanout { branches, .. } => {
-                for b in branches {
-                    collect_assigns_chain(source, b, out);
+                // The arrow back to a block around `l` writes that block's
+                // "another trip" flag (drift-map D8.4).
+                StageKind::LoopJump { label } => {
+                    let t = crate::labels::jump_text(self.source, label);
+                    if !self.own.contains(&t) {
+                        self.out.push(crate::labels::flag_name(t));
+                    }
                 }
+                StageKind::Guard(arms) => {
+                    for arm in arms {
+                        let was = self.after;
+                        self.after |= self.leave == Some(arm as *const GuardArm);
+                        self.payload(&arm.payload);
+                        self.after = was;
+                    }
+                }
+                // Fanout branches and seq bodies lower in the enclosing scope
+                // (pin b / LD8), so a rebind of an enclosing loop `mut` inside
+                // one is a loop-carried assignment — it MUST reach the
+                // carried-set discovery, else the state is dropped and the
+                // loop miscompiles. Descend into both, matching
+                // `effect_chain` (ADR-0019 §8.10).
+                StageKind::Fanout { branches, .. } => {
+                    for b in branches {
+                        self.chain(b);
+                    }
+                }
+                StageKind::SeqBlock(body) => self.block(body),
+                _ => {}
             }
-            StageKind::SeqBlock(body) => collect_loop_assigns(source, body, out),
-            _ => {}
         }
     }
 }
@@ -297,100 +361,31 @@ pub(super) fn effect_chain(
     }
 }
 
-/// If a chain's final stage is a Guard with a routing arm, return its arms.
-pub(super) fn chain_routing_guard(chain: &Chain) -> Option<&[GuardArm]> {
-    if let Some(stage) = chain.stages.last()
-        && let StageKind::Guard(arms) = &stage.kind
-        && arms
-            .iter()
-            .any(|a| crate::typing::arm_is_routing(&a.payload))
-    {
-        return Some(arms);
-    }
-    None
-}
-
-/// Classify a routing guard's arms into (jump_arm, jump_pole, exit_arm,
-/// exit_pole). Exactly one jump pole + one exit pole over {true,false} (L1409);
-/// `-_->` may stand for one pole.
+/// A routing guard's arms by [`crate::labels::routing`]: the arm that
+/// continues the loop and the pole it stands for, and the arm that leaves
+/// (none in the one-arm form: the loop leaves when the arm is not taken).
 pub(super) fn classify_routing(
     arms: &[GuardArm],
+    r: crate::labels::Routing,
     sp: syn::SourceLoc,
-) -> ER<(&GuardArm, bool, &GuardArm, bool)> {
-    // Routing arm = the one whose final chain ends in LoopJump.
-    let mut jump: Option<(&GuardArm, Option<bool>)> = None;
-    let mut exit: Option<(&GuardArm, Option<bool>)> = None;
-    for a in arms {
-        let pole = match a.discr {
-            GuardDiscr::True => Some(true),
-            GuardDiscr::False => Some(false),
-            GuardDiscr::Default => None,
-            GuardDiscr::Int(_) => {
-                return Err(diag(
-                    LCode::RoutingGuardArms,
-                    a.discr_span,
-                    "integer-discriminant routing arm is out of Core",
-                ));
-            }
-            GuardDiscr::OutOfCore => {
-                return Err(diag(LCode::UncleanTree, a.discr_span, "out-of-core arm"));
-            }
-        };
-        if crate::typing::arm_is_routing(&a.payload) {
-            if jump.is_some() {
-                return Err(diag(
-                    LCode::RoutingGuardArms,
-                    a.discr_span,
-                    "two jump arms in one routing guard",
-                ));
-            }
-            jump = Some((a, pole));
-        } else {
-            if exit.is_some() {
-                return Err(diag(
-                    LCode::RoutingGuardArms,
-                    a.discr_span,
-                    "two exit arms in one routing guard",
-                ));
-            }
-            exit = Some((a, pole));
-        }
-    }
-    let (jump_arm, jpole) =
-        jump.ok_or_else(|| diag(LCode::LoopNoExit, sp, "routing guard has no jump arm"))?;
-    let (exit_arm, epole) =
-        exit.ok_or_else(|| diag(LCode::LoopNoExit, sp, "routing guard has no exit arm"))?;
-    if arms.len() != 2 {
-        return Err(diag(
-            LCode::RoutingGuardArms,
-            sp,
-            "routing guard must have exactly two arms",
-        ));
-    }
-    // Resolve poles: each must be a distinct member of {true,false}; a Default
-    // stands for whichever pole the other arm does not occupy.
-    let (jp, ep) = match (jpole, epole) {
-        (Some(j), Some(e)) => {
-            if j == e {
-                return Err(diag(
-                    LCode::RoutingGuardArms,
-                    sp,
-                    "both routing arms share a pole",
-                ));
-            }
-            (j, e)
-        }
-        (Some(j), None) => (j, !j),
-        (None, Some(e)) => (!e, e),
-        (None, None) => {
-            return Err(diag(
+) -> ER<(&GuardArm, bool, Option<&GuardArm>)> {
+    let pole = |a: &GuardArm| match a.discr {
+        GuardDiscr::True => Some(true),
+        GuardDiscr::False => Some(false),
+        _ => None,
+    };
+    let jump = &arms[r.jump];
+    let exit = r.exit.map(|k| &arms[k]);
+    let jp = pole(jump)
+        .or_else(|| exit.and_then(pole).map(|e| !e))
+        .ok_or_else(|| {
+            diag(
                 LCode::RoutingGuardArms,
                 sp,
                 "routing guard with no concrete poles",
-            ));
-        }
-    };
-    Ok((jump_arm, jp, exit_arm, ep))
+            )
+        })?;
+    Ok((jump, jp, exit))
 }
 
 /// Whether an expression produces a fresh value via a primitive that can take a

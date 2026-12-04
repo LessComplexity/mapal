@@ -14,7 +14,8 @@ pub(crate) fn check_flash_mma(
 ) -> Vec<(&'static str, u64)> {
     let src = testgen::flash_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     if !matches!(rr.outcome, Outcome::Done(_)) {
         return Vec::new();
     }
@@ -95,7 +96,8 @@ pub(crate) fn check_flash_mma(
     // stream.
     if mma && let Some(src16) = bf16_cache_src(&src) {
         let ir16 = lower(&src16);
-        let rr16 = run(&ir16, 2_000_000_000);
+        let (rr16, rr16_bounds) = run_bound(&ir16, 2_000_000_000);
+        let rr16_past = emu::past_lines(&rr16_bounds);
         if matches!(rr16.outcome, Outcome::Done(_)) {
             let em = emission(&ir16, Some((16, kb, 2, 0, 0)), &[]);
             let ls = stream_lines(&em);
@@ -119,7 +121,7 @@ pub(crate) fn check_flash_mma(
                 };
                 for (mode, (got, _)) in modes.iter().zip(ex.run_each(modes)) {
                     assert!(
-                        within_member(&got, &rr16.output, tol, cells),
+                        within_member(&got, &rr16.output, tol, cells, &rr16_past),
                         "{arm} {mode:?}: {got:?} vs {:?}\n{src16}",
                         rr16.output
                     );
@@ -138,7 +140,9 @@ pub(crate) fn check_flash_mma(
             (16, kb, 2, 0, 0),
             skipped,
             "mma ",
-            &|got: &str, want: &str| within_member(got, want, tol, cells),
+            &|got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]| {
+                within_member(got, want, tol, cells, past)
+            },
         ));
     }
     for (arm, em) in &builds {
@@ -149,7 +153,7 @@ pub(crate) fn check_flash_mma(
         };
         for (mode, (got, _)) in modes.iter().zip(ex.run_each(modes)) {
             assert!(
-                within_member(&got, &rr.output, tol, cells),
+                within_member(&got, &rr.output, tol, cells, &rr_past),
                 "{arm} {mode:?}: {got:?} vs {:?}\n{src}",
                 rr.output
             );
@@ -257,7 +261,8 @@ fn stream_mma_on_generated_attention() {
 pub(crate) fn check_kdec(clang: &str, p: &testgen::KdecProg) -> Vec<(&'static str, u64)> {
     let src = testgen::kdec_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     if !matches!(rr.outcome, Outcome::Done(_)) {
         return Vec::new();
     }
@@ -300,7 +305,7 @@ pub(crate) fn check_kdec(clang: &str, p: &testgen::KdecProg) -> Vec<(&'static st
         };
         for (mode, (got, _)) in modes.iter().zip(ex.run_each(modes)) {
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{arm} {mode:?}: {got:?} vs {:?}\n{src}",
                 rr.output
             );

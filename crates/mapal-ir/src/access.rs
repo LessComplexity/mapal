@@ -159,6 +159,19 @@ impl CategoryIr {
         }
     }
 
+    /// The objects whose bytes a read of slot `k` of the product `p` loads
+    /// (its `Pair` edge's source, through further `Pair`s and `Proj`s; `p`
+    /// itself when no `Pair` assembles it) — the bytes one operand of a map
+    /// over a capture product reads (cpu-track `pack-deps`: a packed `b`'s).
+    pub fn slot_byte_sources(&self, p: ObjectId, k: u32) -> Vec<ObjectId> {
+        let mut out = Vec::new();
+        match self.pair_slot(p, k) {
+            Some(s) => self.byte_sources(s, &mut out, &mut Vec::new()),
+            None => out.push(p),
+        }
+        out
+    }
+
     /// ADR-0045: the array objects a `Read`'s `(token, array)` target `p`
     /// yields — its token-free `Proj`s.
     pub fn read_values(&self, p: ObjectId) -> Vec<ObjectId> {

@@ -1,5 +1,5 @@
 ---
-source: crates/backends/llvm/tests/golden_ll.rs
+source: crates/backends/llvm/tests/golden_ll/basics.rs
 expression: ll
 ---
 ; mapal-backend-llvm emitted module
@@ -260,7 +260,7 @@ entry:
   call void @mapal_par_pin(ptr %h, i32 0)
   call void @mapal_par_launch(ptr %h, ptr %frame)
   call void @mapal_par_wait(ptr %h, ptr @pin0_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 1)
+  call void @mapal_par_check(ptr %h, i64 17)
   call void @mapal_par_run_pinned(ptr %h, i32 0)
   call void @mapal_par_wait(ptr %h, ptr @ckpt0_entries, i32 1)
   call void @mapal_par_check(ptr %h, i64 46)
@@ -497,7 +497,7 @@ entry:
   %t22 = load i32, ptr %t21
   %t23 = getelementptr { i32, i32 }, ptr %o7, i32 0, i32 1
   %t24 = load i32, ptr %t23
-  %t25 = sdiv i32 %t22, %t24
+  %t25 = udiv i32 %t22, %t24
   store i32 %t25, ptr %o8
   %t26 = load i32, ptr %o8
   %t27 = getelementptr { ptr, i32, ptr, i32, float, ptr }, ptr %o15, i32 0, i32 1
@@ -511,7 +511,7 @@ entry:
   %t32 = load i32, ptr %t31
   %t33 = getelementptr { i32, i32 }, ptr %o10, i32 0, i32 1
   %t34 = load i32, ptr %t33
-  %t35 = srem i32 %t32, %t34
+  %t35 = urem i32 %t32, %t34
   store i32 %t35, ptr %o11
   %t36 = load i32, ptr %o11
   %t37 = getelementptr { ptr, i32, ptr, i32, float, ptr }, ptr %o15, i32 0, i32 3

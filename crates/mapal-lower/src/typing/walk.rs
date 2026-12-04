@@ -284,7 +284,7 @@ impl Walk<'_> {
                 }
                 WTy::Unknown
             }
-            StageKind::LoopJump => WTy::Unknown,
+            StageKind::LoopJump { .. } => WTy::Unknown,
             StageKind::Guard(arms) => self.guard(arms, &cur, scope),
             StageKind::Fanout { branches, .. } => {
                 for b in branches {
@@ -329,7 +329,7 @@ impl Walk<'_> {
         // produce values that unify into a common ty.
         let mut arm_tys: Vec<WTy> = Vec::new();
         let mut is_routing = false;
-        let routing_guard = arms.iter().any(|a| arm_is_routing(&a.payload));
+        let routing_guard = arms.iter().any(|a| arm_is_routing(self.source, &a.payload));
         for arm in arms {
             if let GuardDiscr::Int(_) = arm.discr {
                 // unify cur with i (cur is integer); we cannot construct a lit
@@ -337,14 +337,14 @@ impl Walk<'_> {
                 // cur to integer-ish by leaving it; emission range-checks.
             }
             // Detect routing (headless chain ending in LoopJump).
-            if arm_is_routing(&arm.payload) {
+            if arm_is_routing(self.source, &arm.payload) {
                 is_routing = true;
             }
             // A routing guard's exit arm binds its exit value in the loop's
             // enclosing scope (DESIGN §8.5, as emission does), so a later
             // map/fold body sees it as a capture. A bare final name binds only
             // when it was unbound before the arm (else it is a rebind or call).
-            let exit_name = (routing_guard && !arm_is_routing(&arm.payload))
+            let exit_name = (routing_guard && !arm_is_routing(self.source, &arm.payload))
                 .then(|| arm_exit_bind(&arm.payload))
                 .flatten()
                 .map(|n| name_text(self.source, n))

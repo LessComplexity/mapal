@@ -280,6 +280,7 @@ pub(crate) fn eval_morphism(
         Operation::Not => {
             let v = match read(ctx, source) {
                 RValue::Scalar(Value::Bool(b)) => RValue::Scalar(Value::Bool(!b)),
+                RValue::Tracked(Value::Bool(b), t) => RValue::Tracked(Value::Bool(!b), *t),
                 _ => unreachable!("Not on non-bool"),
             };
             write(ctx, target, v);
@@ -348,38 +349,49 @@ pub(crate) fn eval_morphism(
                 // unconditional and precedes the Phi in topo); the unchosen
                 // slot never fills, so the triple never finalizes into env —
                 // read components from the staging buffer.
-                let cond = match ctx.staging.get(source).and_then(|b| b[2].clone()) {
-                    Some(RValue::Scalar(Value::Bool(b))) => b,
+                // A condition a value past the range decided
+                // (`bound::DECIDED`): the value may be either arm's.
+                let (cond, decided) = match ctx.staging.get(source).and_then(|b| b[2].clone()) {
+                    Some(RValue::Scalar(Value::Bool(b))) => (b, false),
+                    Some(RValue::Tracked(Value::Bool(b), _)) => (b, true),
                     _ => unreachable!("Phi condition staged before the Phi"),
                 };
                 let arm = if cond { &site.on_true } else { &site.on_false };
-                for &g in &arm.own {
-                    let gm = ctx.morph(g);
-                    if gm.op == Operation::LoopEnter {
-                        // plan-s40: the handle stands for its whole loop unit —
-                        // the driver fires the machinery and cones.
-                        crate::loops::run_loop(ctx, gm.target, budget)?;
-                    } else {
-                        eval_morphism(ctx, g, budget)?;
-                    }
-                }
+                run_arm(ctx, arm, budget)?;
                 let slot = if cond { 0 } else { 1 };
                 let chosen = ctx
                     .staging
                     .get(source)
                     .and_then(|b| b[slot].clone())
                     .unwrap_or_else(|| unreachable!("chosen arm staged its slot"));
+                // The default face may take the other arm: its value, run
+                // aside (`speculate`) — never an arm that acts (ADR-0053 O5:
+                // its prints, clock and file reads happen only when taken).
+                let acts = site.on_true.effects || site.on_false.effects;
+                let chosen = if decided && !acts {
+                    let other = speculate(ctx, &site, !cond, source, *budget);
+                    crate::bound::selected(&chosen, other.as_ref())
+                } else {
+                    chosen
+                };
                 write(ctx, target, chosen);
                 return Ok(());
             }
             // Hand-built (non-builder) triple shape: strict select over the
             // finalized product — both arms were computed in the flat walk.
             let src = read(ctx, source).clone();
-            let cond = match component(&src, 2) {
-                RValue::Scalar(Value::Bool(b)) => *b,
+            let (cond, decided) = match component(&src, 2) {
+                RValue::Scalar(Value::Bool(b)) => (*b, false),
+                RValue::Tracked(Value::Bool(b), _) => (*b, true),
                 _ => unreachable!("Phi selector is not bool"),
             };
             let chosen = component(&src, if cond { 0 } else { 1 }).clone();
+            // Either arm's value (both ran).
+            let chosen = if decided {
+                crate::bound::selected(&chosen, Some(component(&src, if cond { 1 } else { 0 })))
+            } else {
+                chosen
+            };
             write(ctx, target, chosen);
             Ok(())
         }
@@ -609,6 +621,64 @@ pub(crate) fn eval_morphism(
             unreachable!("loop ops are driver-owned, never eval_morphism'd")
         }
     }
+}
+
+/// A guard arm's exclusive work, in order (plan-s39).
+fn run_arm(ctx: &mut EvalCtx, arm: &mapal_ir::GuardArm, budget: &mut u64) -> Result<(), Abort> {
+    for &g in &arm.own {
+        let gm = ctx.morph(g);
+        if gm.op == Operation::LoopEnter {
+            // plan-s40: the handle stands for its whole loop unit — the
+            // driver fires the machinery and cones.
+            crate::loops::run_loop(ctx, gm.target, budget)?;
+        } else {
+            eval_morphism(ctx, g, budget)?;
+        }
+    }
+    Ok(())
+}
+
+/// The steps an arm the condition did not pick may take when run aside.
+const SPECULATE: u64 = 1 << 24;
+
+/// The arm of `site` the condition did not pick (`pick`: the true arm), run
+/// aside for the composed bound where a value past the range decided the
+/// condition (`bound::DECIDED`: the default face may take that arm): its
+/// value, or `None` where it traps or runs past [`SPECULATE`] steps (any
+/// value then, `bound::selected`). Only a site whose arms do not act is
+/// speculated (ADR-0053 O5), and its work's objects are its own
+/// (`GuardArm::own`), so only the triple's slot is put back; its steps are
+/// not the run's budget.
+fn speculate(
+    ctx: &mut EvalCtx,
+    site: &GuardSite,
+    pick: bool,
+    source: ObjectId,
+    budget: u64,
+) -> Option<RValue> {
+    let (arm, slot) = if pick {
+        (&site.on_true, 0)
+    } else {
+        (&site.on_false, 1)
+    };
+    let staged = ctx.staging.get(source).and_then(|b| b[slot].clone());
+    let joined = ctx.env.get(source).cloned();
+    let mut steps = budget.min(SPECULATE);
+    let ran = run_arm(ctx, arm, &mut steps).is_ok();
+    let v = ctx.staging.get_mut(source).and_then(|b| {
+        let v = b[slot].take();
+        b[slot] = staged;
+        v
+    });
+    match joined {
+        Some(j) => {
+            ctx.env.insert(source, j);
+        }
+        None => {
+            ctx.env.remove(source);
+        }
+    }
+    v.filter(|_| ran)
 }
 
 mod helpers;

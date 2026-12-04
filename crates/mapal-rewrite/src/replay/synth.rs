@@ -45,6 +45,13 @@ pub(super) fn synthesize_lifted_body(
         .expect("lift: declare body");
 
     let mut fb = b.build_fn(body).expect("lift: build body");
+    // ADR-0053 step 2b: the body's arms are the loop's inner ones.
+    let loop_arms = ir
+        .in_edges(merge)
+        .iter()
+        .find(|&&m| ir.morphism(m).is_some_and(|x| x.op == Operation::LoopEnter))
+        .map_or(&[][..], |&m| ir.arm_at(m));
+    fb.enter_body(loop_arms);
     let input = fb.input();
     let mut local: SecondaryMap<ObjectId, ObjectId> = SecondaryMap::new();
     if kind == FuncKind::MapBody && spec.captures.is_empty() {
@@ -94,14 +101,25 @@ pub(super) fn synthesize_lifted_body(
         match obj.kind {
             ObjectKind::Temporary if is_internal_pack(ir, o) => {}
             ObjectKind::Temporary => {
+                fb.copying(body_stamp(ir, o));
                 reconstruct_temp(&mut fb, ir, &empty, fmap, &no_fuse, &no_lift, &mut local, o)
             }
             _ => unreachable!("lift analysis admitted an unmapped body leaf"),
         }
     }
+    fb.copying(body_stamp(ir, spec.body_result));
     emit_lifted_return(&mut fb, ir, fmap, spec.body_result, &local);
     fb.finish().expect("lift: finish body");
     body
+}
+
+/// ADR-0053 step 2b: the arms (and site) of the edge defining `o`, copied
+/// into a synthesized body — its call sites stay the body's own.
+fn body_stamp(ir: &CategoryIr, o: ObjectId) -> mapal_ir::Stamp<'_> {
+    mapal_ir::Stamp {
+        at: &[],
+        ..site_of(ir, o)
+    }
 }
 
 /// Emit the lifted cone root directly to the synthesized Return when it has a
@@ -238,6 +256,9 @@ pub(super) fn inline_body(
     let def = ir.func(body).expect("inline body");
     let ret_obj = def.output;
     let obj_order = object_topo_order(ir, body);
+    // ADR-0053 step 2b: each body copied into the fused one names its
+    // sites afresh (`map f ∘ map f` copies one body twice).
+    fb.enter_body(&[]);
 
     let mut local: SecondaryMap<ObjectId, ObjectId> = SecondaryMap::new();
     local.insert(def.input, param_new);
@@ -267,6 +288,7 @@ pub(super) fn inline_body(
     // an existing body object, or a value-producing primitive into Return.
     let m = ir.in_edges(ret_obj)[0];
     let morph = ir.morphism(m).expect("ret writer");
+    fb.copying(ir.stamp(m));
     match redirect {
         Redirect::Fresh => match morph.op {
             Operation::Output => feed(&plan, &local, morph.source),

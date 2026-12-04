@@ -2,54 +2,26 @@
 
 use super::*;
 
-/// I4 + I4b: token linearity (with the structural loop-fork exception) and the
-/// token sink rule, all SCC-derived.
+/// I4′ + I4b + I3 + I1's `Phi` shape: the token sink rule here; exclusivity,
+/// containment and the token `Phi`'s meet in `token_forks.rs` (ADR-0053 D6).
 pub(super) fn check_tokens(ir: &CategoryIr, v: &mut Vec<IrViolation>) {
-    // Precompute per-function SCC membership for the loop-fork exception.
-    let scc_of = build_scc_membership(ir);
-
     for (id, obj) in ir.objects() {
         if !ty::ty_contains_token(&obj.ty) {
             continue;
         }
-        // Token-bearing consumers: out-edges whose target ty contains a token.
-        let mut token_consumers: Vec<MorphismId> = Vec::new();
-        for &mid in ir.out_edges(id) {
-            let tgt = ir.morphism(mid).unwrap().target;
-            if ir
-                .object(tgt)
-                .map(|o| ty::ty_contains_token(&o.ty))
-                .unwrap_or(false)
-            {
-                token_consumers.push(mid);
-            }
-        }
-
         // I4b token sink: zero token consumers ⇒ must be the owning Return.
-        if token_consumers.is_empty() {
+        let consumed = ir.out_edges(id).iter().any(|&mid| {
+            ir.object(ir.morphism(mid).unwrap().target)
+                .is_some_and(|o| ty::ty_contains_token(&o.ty))
+        });
+        if !consumed {
             let owner = ir.owner(id);
-            let is_return = ir.func(owner).map(|d| d.output) == Some(id);
-            if !is_return {
+            if ir.func(owner).map(|d| d.output) != Some(id) {
                 v.push(IrViolation::TokenDropped(id));
             }
-            continue;
-        }
-
-        // I4 linearity: at most one token consumer, except the loop fork.
-        if token_consumers.len() > 1 && !is_loop_fork(ir, &scc_of, id, &token_consumers) {
-            v.push(IrViolation::TokenNotLinear(id));
         }
     }
-
-    // Phi may not select a token-bearing ty.
-    for (mid, m) in ir.morphisms() {
-        if m.op == Operation::Phi
-            && let Some(o) = ir.object(m.target)
-            && ty::ty_contains_token(&o.ty)
-        {
-            v.push(IrViolation::TokenInPhi(mid));
-        }
-    }
+    super::token_forks::check_token_forks(ir, v);
 
     // Map/Fold bodies must be token-free.
     for (fid, def) in ir.funcs() {
@@ -76,76 +48,6 @@ pub(super) fn check_tokens(ir: &CategoryIr, v: &mut Vec<IrViolation>) {
             }
         }
     }
-}
-
-/// The structural loop fork (DESIGN §8/I4): an object inside a loop SCC with
-/// exactly two token consumers, both `Pair` edges into route objects, one route
-/// consumed by a `LoopBack` into a merge whose SCC contains the object, the
-/// other by a `LoopExit` whose source is in that SCC.
-pub(super) fn is_loop_fork(
-    ir: &CategoryIr,
-    scc_of: &SecondaryMap<ObjectId, usize>,
-    obj: ObjectId,
-    consumers: &[MorphismId],
-) -> bool {
-    if consumers.len() != 2 {
-        return false;
-    }
-    let obj_scc = match scc_of.get(obj) {
-        Some(&s) => s,
-        None => return false,
-    };
-    // Both consumers must be Pair edges; classify each consumer's forward cone
-    // (the back route reaches a LoopBack into the SCC; the exit route reaches a
-    // LoopExit leaving it). When U is a product, the fork is several edges
-    // upstream of the route, so we trace cones rather than one hop.
-    let mut has_back = false;
-    let mut has_exit = false;
-    for &mid in consumers {
-        let m = ir.morphism(mid).unwrap();
-        // A consumer threads the token on: a `Pair` into an effect's
-        // source, or `TimeMs`, which takes the bare token.
-        if !matches!(m.op, Operation::Pair { .. } | Operation::TimeMs) {
-            return false;
-        }
-        match cone_classify(ir, scc_of, m.target, obj_scc) {
-            Some(true) => has_back = true,
-            Some(false) => has_exit = true,
-            None => {}
-        }
-    }
-    has_back && has_exit
-}
-
-/// Classify a forward cone from `start`: `Some(true)` if it reaches a `LoopBack`
-/// into `scc`, `Some(false)` if it reaches a `LoopExit` leaving `scc`, else
-/// `None` (iterative BFS; J1). Independent local copy (no builder code shared).
-pub(super) fn cone_classify(
-    ir: &CategoryIr,
-    scc_of: &SecondaryMap<ObjectId, usize>,
-    start: ObjectId,
-    scc: usize,
-) -> Option<bool> {
-    let mut seen: SecondaryMap<ObjectId, bool> = SecondaryMap::new();
-    let mut queue: Vec<ObjectId> = vec![start];
-    seen.insert(start, true);
-    let mut found_exit = false;
-    while let Some(o) = queue.pop() {
-        for &m in ir.out_edges(o) {
-            let mm = ir.morphism(m).unwrap();
-            match mm.op {
-                Operation::LoopBack if scc_of.get(mm.target) == Some(&scc) => return Some(true),
-                Operation::LoopExit if scc_of.get(mm.target) != Some(&scc) => found_exit = true,
-                _ => {}
-            }
-            let t = mm.target;
-            if !seen.get(t).copied().unwrap_or(false) {
-                seen.insert(t, true);
-                queue.push(t);
-            }
-        }
-    }
-    if found_exit { Some(false) } else { None }
 }
 
 /// I5 + loop-carried-token escape, SCC-derived per function.
@@ -332,8 +234,10 @@ pub(super) fn build_scc_membership(ir: &CategoryIr) -> SecondaryMap<ObjectId, us
     scc_of
 }
 
-/// Whether `to` is forward-reachable from `from` (iterative BFS; J1). Used to
-/// attribute a `LoopExit`'s route to its merge.
+/// Whether `to` is forward-reachable from `from` without leaving a loop (no
+/// `LoopExit` edge followed; iterative BFS; J1). Used to attribute a
+/// `LoopExit`'s route to its merge: a loop run after another on its exit
+/// value keeps its own exits (as the builder's seal attributes them).
 pub(super) fn reachable(ir: &CategoryIr, from: ObjectId, to: ObjectId) -> bool {
     let mut seen: SecondaryMap<ObjectId, bool> = SecondaryMap::new();
     let mut queue: Vec<ObjectId> = vec![from];
@@ -343,6 +247,9 @@ pub(super) fn reachable(ir: &CategoryIr, from: ObjectId, to: ObjectId) -> bool {
             return true;
         }
         for &m in ir.out_edges(o) {
+            if ir.morphism(m).unwrap().op == Operation::LoopExit {
+                continue;
+            }
             let t = ir.morphism(m).unwrap().target;
             if !seen.get(t).copied().unwrap_or(false) {
                 seen.insert(t, true);

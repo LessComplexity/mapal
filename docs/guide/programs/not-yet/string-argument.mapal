@@ -1,0 +1,8 @@
+// Passing text to a function.
+fn shout(word: str) -> i32 {
+    0
+}
+
+fn main() {
+    "hello" -> shout -> println;
+}

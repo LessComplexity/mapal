@@ -111,6 +111,14 @@ impl<T: Clone> ScopeStack<T> {
         None
     }
 
+    /// The names bound in the innermost scope.
+    pub fn innermost_names(&self) -> Vec<String> {
+        self.scopes
+            .last()
+            .map(|s| s.bindings.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Whether `name` resolves to a binding (poisoned or not) in any scope.
     pub fn contains(&self, name: &str) -> bool {
         self.scopes.iter().any(|s| s.bindings.contains_key(name))
@@ -124,6 +132,8 @@ impl<T: Clone> ScopeStack<T> {
         for scope in self.scopes.iter_mut().rev() {
             if scope.bindings.contains_key(name) {
                 scope.bindings.insert(name.to_string(), payload);
+                // A write gives the name a value again (drift-map D8.5).
+                scope.poisoned.remove(name);
                 return true;
             }
         }
@@ -146,5 +156,73 @@ impl<T: Clone> ScopeStack<T> {
     /// do not escape.
     pub fn snapshot(&self) -> Self {
         self.clone()
+    }
+
+    /// The poison marks `self` holds in the frames it shares with `base` that
+    /// `base` does not: what a guard arm lowered from `base` poisoned (LD9: a
+    /// loop in the arm carrying an enclosing `mut`) in the scopes around it,
+    /// each as `(frame, name)` for [`Self::poison_at`].
+    pub fn poisoned_since(&self, base: &Self) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
+        for (i, (now, was)) in self.scopes.iter().zip(&base.scopes).enumerate() {
+            for name in now.poisoned.keys() {
+                if !was.poisoned.contains_key(name) {
+                    out.push((i, name.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The bindings `self` holds, in the frames it shares with `base`, under
+    /// names `base` holds there too, that are not `same` as `base`'s: what a
+    /// guard arm lowered from `base` wrote to the names around it (drift-map
+    /// D8.2), each as `(frame, name, payload)` in frame then name order. A
+    /// name the arm left poisoned is not a write ([`Self::poisoned_since`]).
+    pub fn written_since(
+        &self,
+        base: &Self,
+        same: impl Fn(&T, &T) -> bool,
+    ) -> Vec<(usize, String, T)> {
+        let mut out = Vec::new();
+        for (i, (now, was)) in self.scopes.iter().zip(&base.scopes).enumerate() {
+            for (name, p) in &now.bindings {
+                if now.poisoned.contains_key(name) {
+                    continue;
+                }
+                if let Some(q) = was.bindings.get(name)
+                    && (!same(p, q) || was.poisoned.contains_key(name))
+                {
+                    out.push((i, name.clone(), p.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The binding of `name` in frame `frame` and whether it is poisoned.
+    pub fn at(&self, frame: usize, name: &str) -> Option<(&T, bool)> {
+        let s = self.scopes.get(frame)?;
+        s.bindings
+            .get(name)
+            .map(|p| (p, s.poisoned.contains_key(name)))
+    }
+
+    /// Rebind `name` in frame `frame` (a write [`Self::written_since`] gave),
+    /// readable again.
+    pub fn rebind_at(&mut self, frame: usize, name: &str, payload: T) {
+        if let Some(s) = self.scopes.get_mut(frame) {
+            s.bindings.insert(name.to_string(), payload);
+            s.poisoned.remove(name);
+        }
+    }
+
+    /// Poison `name` in frame `frame` (a mark [`Self::poisoned_since`] gave).
+    pub fn poison_at(&mut self, frame: usize, name: &str) {
+        if let Some(s) = self.scopes.get_mut(frame)
+            && s.bindings.contains_key(name)
+        {
+            s.poisoned.insert(name.to_string(), ());
+        }
     }
 }

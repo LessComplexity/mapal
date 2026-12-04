@@ -60,6 +60,9 @@ pub(crate) enum USrc {
     Index,
     /// A closed-form capture evaluated at the reader's cell (`cell-law`).
     Law(FuncId),
+    /// host-issue `unit-numbers`: the unit's by-value number argument `j`
+    /// ([`Unit::args`]: a host number, the same at every cell of the launch).
+    Arg(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +115,9 @@ pub(crate) struct Unit {
     /// numbers' terms its launch moves the pointer by (`None`: the array's
     /// start; a missing entry likewise).
     pub gmove: Vec<Option<GMove>>,
+    /// host-issue `unit-numbers`: the host numbers the members read, each
+    /// one by-value launch argument after the operands ([`USrc::Arg`]).
+    pub args: Vec<ObjectId>,
     /// compile-time-graph A: a row-block unit (a tile member): `b` rows a
     /// block. `None`: one row a block or thread, as before.
     pub block: Option<Block>,
@@ -437,6 +443,9 @@ struct CallInfo {
     captures: u32,
     slots: Vec<u32>,
     laws: Vec<(u32, String)>,
+    /// host-issue `unit-numbers`: the capture slots holding a number, passed
+    /// to the body by value.
+    nums: Vec<u32>,
 }
 
 /// The unit kernel's body builder.

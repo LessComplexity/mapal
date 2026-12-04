@@ -6,6 +6,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+mod face;
+#[allow(unused_imports)]
+pub use face::*;
+
 /// Child processes (clang, test binaries) this test binary runs at once, across
 /// all of its tests: a quarter of the CPUs this process may run on (a child
 /// runs a 2-lane pool, an emulated block's threads beside it; at half the
@@ -591,9 +595,18 @@ pub struct Emulated {
     dir: tempfile::TempDir,
 }
 
-/// Build `host` + `dev` against the emulated device.
+/// Build `host` + `dev` against the emulated device (`MAPAL_EMU_FUSED=1`:
+/// with [`fused_flags`], every emulated program as an FMA target runs it).
 #[allow(dead_code)]
 pub fn build_emulated(clang: &str, host: &str, dev: &str) -> Emulated {
+    build_emulated_with(clang, host, dev, face::base_flags())
+}
+
+/// [`build_emulated`] with `flags` on the clang lines that compile the
+/// program (the device unit and the host unit; the emulator's own object is
+/// shared): [`fused_flags`] builds it as a target with an FMA unit does.
+#[allow(dead_code)]
+pub fn build_emulated_with(clang: &str, host: &str, dev: &str, flags: &[&str]) -> Emulated {
     let dir = tempfile::tempdir().unwrap();
     let p = |n: &str| dir.path().join(n);
     std::fs::write(p("h.ll"), host).unwrap();
@@ -602,6 +615,7 @@ pub fn build_emulated(clang: &str, host: &str, dev: &str) -> Emulated {
     let _slot = slot();
     let ok = Command::new(clang)
         .args(["-O1", "-Wno-override-module", "-c"])
+        .args(flags)
         .arg(p("d.ll"))
         .arg("-o")
         .arg(p("d.o"))
@@ -611,6 +625,7 @@ pub fn build_emulated(clang: &str, host: &str, dev: &str) -> Emulated {
     assert!(ok, "device unit does not compile for the host");
     let mut link = Command::new(clang);
     link.args(["-O1", "-Wno-override-module"])
+        .args(flags)
         .arg(p("h.ll"))
         .arg(p("d.o"))
         .arg(&emu)

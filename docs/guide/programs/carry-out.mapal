@@ -1,0 +1,14 @@
+// A result carried out of a one-arm guard.
+fn main() {
+    30 -> temperature;
+
+    // Declared before the guard, so it exists after the guard too.
+    mut fan: i32 <- 0;
+
+    // Runs only when the temperature is above 25, and sets the name declared above.
+    (temperature > 25) -true-> {
+        1 -> fan;
+    }
+
+    fan -> println;
+}

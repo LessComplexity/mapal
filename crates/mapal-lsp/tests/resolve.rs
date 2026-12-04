@@ -208,7 +208,11 @@ fn rename_file(file: &Path, every: usize) -> (usize, Vec<String>) {
         match lowered(&renamed_text) {
             None => failures.push(format!("{here}: the renamed program no longer compiles")),
             Some(after) => {
-                let back = after.replace(&format!("\"{new}"), &format!("\"{}", d.name));
+                // A name in the IR, and a label in the name of the function a
+                // nested labeled loop stands as (`owner:label`).
+                let back = after
+                    .replace(&format!("\"{new}"), &format!("\"{}", d.name))
+                    .replace(&format!(":{new}"), &format!(":{}", d.name));
                 if back != ir {
                     failures.push(format!("{here}: the renamed program means something else"));
                 }
@@ -397,4 +401,61 @@ fn types_flow_from_later_declarations() {
             .count();
         assert!(decls <= 1, "`{}` declared {decls} times", d.name);
     }
+}
+
+/// ADR-0012: a label's hover names the block it labels, not a value.
+#[test]
+fn a_label_hovers_as_a_labeled_block() {
+    let text = "fn f() -> i32 {
+    mut k: i32 <- 0;
+    :outer {
+        (k < 3) -> {
+            -true-> {
+                k + 1 -> k;
+                -> :outer;
+            }
+            -false-> k -> ret;
+        }
+    }
+}
+
+fn main() {
+    () -> f -> println;
+}
+";
+    assert!(lowered(text).is_some(), "the program compiles");
+    let a = Analysis::new(text);
+    let at = text.match_indices("-> :outer").next().unwrap().0 + 4;
+    let def = a.def_at(at as u32).expect("the jump names the label");
+    assert_eq!(a.defs[def].kind, DefKind::Label);
+    let hover = mapal_lsp::server::hover_def(&a, def);
+    assert!(
+        hover.contains(":outer { … }") && hover.contains("labeled block"),
+        "{hover}"
+    );
+    assert!(!hover.contains("outer: _"), "{hover}");
+}
+
+/// ADR-0053 D3: a one-line guard's arrows say on hover when their block runs.
+#[test]
+fn one_line_guard_arrows_say_when_their_block_runs() {
+    let src = "fn main() {\n    3 -> s;\n    s -3-> {\n        7 -> println;\n    } -4-> {\n        8 -> println;\n    }\n    true -> c;\n    c -true-> {\n        1 -> println;\n    }\n    c -> {\n        -false-> {\n            0 -> println;\n        }\n    }\n}\n";
+    let a = Analysis::new(src);
+    let at = |needle: &str| {
+        a.guard_at(src.find(needle).unwrap() as u32 + 1)
+            .map(|(_, t)| t)
+    };
+    let three = at("-3->").unwrap();
+    assert!(
+        three.contains("`s` is 3") && three.contains("exactly one runs"),
+        "{three}"
+    );
+    let c = at("-true->").unwrap();
+    assert!(
+        c.contains("only when `c` is true; otherwise nothing happens"),
+        "{c}"
+    );
+    // A block form's arm and a name are not one-line arrows.
+    assert!(at("-false->").is_none());
+    assert!(at("println").is_none());
 }

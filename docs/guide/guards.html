@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Guards — the Mapal guide</title>
+<meta name="description" content="Choosing a value by a condition, a number or a piece of text.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="map-fold.html">
+<link rel="next" href="loops.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>7 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html" aria-current="page">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 7 of 15">
+<a href="map-fold.html" rel="prev">← <span class="t">map and fold</span><span class="s">Previous</span></a>
+<span class="of">Chapter 7 of 15</span>
+<a href="loops.html" rel="next"><span class="t">Loops and labels</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:47%"></i></div>
+<h1>Guards</h1>
+<!-- guide:content begin -->
+<p class="lede">In the languages you may know, <code>if</code> and <code>switch</code> (or <code>match</code>) are two tools for one job: deciding which way the program goes. Each can be written as the other: an <code>if</code> is a switch on true and false, and a switch is a chain of <code>if</code>s. So Mapal keeps one idea, the <strong>guard</strong>.</p>
+<p>A guard is a set of arrows that each carry a value: <code>-true-></code>, <code>-3-></code>, <code>-"tea"-></code>, and <code>-_-></code> for anything else. The value flowing in passes through the arrow it matches, and that arm's value flows on.</p>
+<div class="compare">
+  <div><p class="cmp-h">An if, in C</p><!-- code:hl begin lang=c --><pre class="known" data-lang="c"><code><span class="mp-type">int</span> <span class="mp-function">sign</span><span class="mp-punctuation">(</span><span class="mp-type">int</span> x<span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-keyword">if</span> <span class="mp-punctuation">(</span>x <span class="mp-operator">&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+        <span class="mp-keyword">return</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-keyword">else</span> <span class="mp-keyword">if</span> <span class="mp-punctuation">(</span>x <span class="mp-operator">&lt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+        <span class="mp-keyword">return</span> <span class="mp-operator">-</span><span class="mp-number">1</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-keyword">else</span> <span class="mp-punctuation">{</span>
+        <span class="mp-keyword">return</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span>
+<span class="mp-punctuation">}</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from guards.mapal</span></p><!-- mapal:hl begin id=cmp-sign excerpt=docs/guide/programs/guards.mapal:3-12 --><pre class="hl"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">sign</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">(</span><span class="mp-parameter">x</span> <span class="mp-operator">&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+        <span class="mp-comment">// An arm can hold another guard.</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">x</span> <span class="mp-operator">&lt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-operator">-</span><span class="mp-number">1</span><span class="mp-punctuation">;</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><!-- mapal:hl end --></div>
+  <div><p class="cmp-h">A switch, in C</p><!-- code:hl begin lang=c --><pre class="known" data-lang="c"><code><span class="mp-type">int</span> <span class="mp-function">days_in</span><span class="mp-punctuation">(</span><span class="mp-type">int</span> month<span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-keyword">switch</span> <span class="mp-punctuation">(</span>month<span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+        <span class="mp-keyword">case</span> <span class="mp-number">2</span><span class="mp-operator">:</span> <span class="mp-keyword">return</span> <span class="mp-number">28</span><span class="mp-punctuation">;</span>
+        <span class="mp-keyword">case</span> <span class="mp-number">4</span><span class="mp-operator">:</span> <span class="mp-keyword">case</span> <span class="mp-number">6</span><span class="mp-operator">:</span>
+        <span class="mp-keyword">case</span> <span class="mp-number">9</span><span class="mp-operator">:</span> <span class="mp-keyword">case</span> <span class="mp-number">11</span><span class="mp-operator">:</span> <span class="mp-keyword">return</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-keyword">default</span><span class="mp-operator">:</span> <span class="mp-keyword">return</span> <span class="mp-number">31</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span>
+<span class="mp-punctuation">}</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from guards.mapal</span></p><!-- mapal:hl begin id=cmp-days excerpt=docs/guide/programs/guards.mapal:15-24 --><pre class="hl"><code><span class="mp-keyword">fn</span> <span class="mp-function-declaration">days_in</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">month</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">month</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">2</span><span class="mp-guard">-&gt;</span> <span class="mp-number">28</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">4</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">6</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">9</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">11</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-default">_</span><span class="mp-guard">-&gt;</span> <span class="mp-number">31</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><!-- mapal:hl end --></div>
+</div>
+<h2 id="one-arm">A guard with one arm</h2>
+<p>With several arms, exactly one runs and gives the guard its value. A guard can also have a single arm, written straight after the value: <code>(n > 1) -true-> { … }</code>. Everything after the arrow is a flow that runs only when the value matches; otherwise nothing happens, like an <code>if</code> with no <code>else</code>. The arm can carry a number or text as well (<code>n -3-> { … }</code>, <code>s -"yes"-> { … }</code>), and its flow may print.</p>
+<div class="compare">
+  <div><p class="cmp-h">An if without else, in C</p><!-- code:hl begin lang=c --><pre class="known" data-lang="c"><code><span class="mp-keyword">if</span> <span class="mp-punctuation">(</span>n <span class="mp-operator">&gt;</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    n <span class="mp-operator">=</span> n <span class="mp-operator">-</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+    <span class="mp-keyword">continue</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from countdown.mapal</span></p><!-- mapal:hl begin id=cmp-one-arm excerpt=docs/guide/programs/countdown.mapal:10-13 --><pre class="hl"><code><span class="mp-punctuation">(</span><span class="mp-variable">n</span> <span class="mp-operator">&gt;</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span> <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+    <span class="mp-variable">n</span> <span class="mp-operator">-</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">n</span><span class="mp-punctuation">;</span>
+    <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">loop</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><!-- mapal:hl end --></div>
+</div>
+<p>Here <code>-> loop</code> flows back to the start of the loop around the guard, which is where the <a href="loops.html">next chapter</a> picks up.</p>
+<p>A name made inside the flow stays inside it. To carry a result out, declare a <code>mut</code> name before the guard and set it inside:</p>
+<div class="example">
+<!-- mapal:hl begin id=src-carry-out src=docs/guide/programs/carry-out.mapal show=inline title="Carrying a result out" --><figure class="hl-demo" id="src-carry-out"><pre class="hl" id="src-carry-out-src"><code><span class="mp-comment">// A result carried out of a one-arm guard.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">30</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">temperature</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Declared before the guard, so it exists after the guard too.</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">fan</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Runs only when the temperature is above 25, and sets the name declared above.</span>
+    <span class="mp-punctuation">(</span><span class="mp-variable">temperature</span> <span class="mp-operator">&gt;</span> <span class="mp-number">25</span><span class="mp-punctuation">)</span> <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">fan</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span>
+
+    <span class="mp-variable">fan</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Carrying a result out — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/carry-out.mapal"><code>docs/guide/programs/carry-out.mapal</code></a>, 14 lines</span><button type="button" class="hl-copy" data-copy="src-carry-out-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-carry-out kind=cmd file=docs/guide/programs/carry-out.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp carry-out.mapal</span>
+1</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>The rule is there so the compiler always knows a value exists wherever it is used: there is no "maybe it was set" and no hidden default made up for the case where the guard did not match.</p>
+<p>One idea pays twice. You learn one form for every choice. The compiler gets one representation: every guard, on true and false, on numbers or on text, becomes the same single operation in its graph, a choice gated by a condition, which it can reason about and compile one way.</p>
+<h2>The whole program</h2>
+<div class="example">
+<!-- mapal:hl begin id=src-guards src=docs/guide/programs/guards.mapal show=inline title="Guards" --><figure class="hl-demo" id="src-guards"><pre class="hl" id="src-guards-src"><code><span class="mp-comment">// A guard picks one arm by a condition: the value flows into a block of arms,</span>
+<span class="mp-comment">// exactly one arm runs, and its value is the guard's value.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">sign</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-punctuation">(</span><span class="mp-parameter">x</span> <span class="mp-operator">&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+        <span class="mp-comment">// An arm can hold another guard.</span>
+        <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">x</span> <span class="mp-operator">&lt;</span> <span class="mp-number">0</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">true</span><span class="mp-guard">-&gt;</span> <span class="mp-operator">-</span><span class="mp-number">1</span><span class="mp-punctuation">;</span>
+            <span class="mp-guard">-</span><span class="mp-guard-bool">false</span><span class="mp-guard">-&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+        <span class="mp-punctuation">}</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-comment">// Arms can match whole numbers; `-_-&gt;` takes everything else.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">days_in</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">month</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">month</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">2</span><span class="mp-guard">-&gt;</span> <span class="mp-number">28</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">4</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">6</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">9</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-int">11</span><span class="mp-guard">-&gt;</span> <span class="mp-number">30</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-default">_</span><span class="mp-guard">-&gt;</span> <span class="mp-number">31</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-ret">ret</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-operator">-</span><span class="mp-number">7</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">sign</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-number">2</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">days_in</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+    <span class="mp-number">8</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">days_in</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Arms can match text too.</span>
+    <span class="mp-string">"tea"</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">drink</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">drink</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">{</span>
+        <span class="mp-guard">-</span><span class="mp-string">"coffee"</span><span class="mp-guard">-&gt;</span> <span class="mp-number">3</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-string">"tea"</span><span class="mp-guard">-&gt;</span> <span class="mp-number">2</span><span class="mp-punctuation">;</span>
+        <span class="mp-guard">-</span><span class="mp-guard-default">_</span><span class="mp-guard">-&gt;</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">minutes</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">minutes</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Guards — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/guards.mapal"><code>docs/guide/programs/guards.mapal</code></a>, 39 lines</span><button type="button" class="hl-copy" data-copy="src-guards-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-guards kind=cmd file=docs/guide/programs/guards.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp guards.mapal</span>
+-1
+28
+31
+2</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>Because the arm that runs gives the guard its value, a guard ends in <code>-> ret</code> or <code>-> minutes</code> like any other step. Every possible value must have an arm, which is why number and text guards end with <code>-_-></code>.</p>
+<p>An arm may print. What an arm cannot do yet is give the guard a value that is text (it is on the <a href="status.html#not-yet">not-yet list</a>): choose a number in the guard and print after it, or print inside the arm.</p>
+<div class="try"><b>Try it.</b> Give <code>days_in</code> a second input, <code>leap: bool</code>, and return 29 for February in a leap year.</div>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="map-fold.html"><span>Previous</span><b>map and fold</b></a>
+<a class="next" href="loops.html"><span>Next</span><b>Loops and labels</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

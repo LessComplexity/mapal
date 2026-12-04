@@ -1,4 +1,6 @@
-//! Guard facts (`guard_plan`, `guard_structure`) and the trap capability of paths and functions.
+//! Guard facts (`guard_plan`'s flags; the loop units and live set ownership
+//! reads) and the trap capability of paths and functions; the ownership half
+//! (`guard_structure`) is `guard_own.rs`.
 
 use super::*;
 
@@ -41,6 +43,68 @@ impl CategoryIr {
     }
 
     pub(super) fn fn_trap_capabilities_compute(&self) -> SecondaryMap<FuncId, bool> {
+        self.trap_fixpoint(|f, def| {
+            let bounds = self.bounds_proof(f);
+            def.morphisms
+                .iter()
+                .any(|&m| self.path_local_trap_capable(m, &bounds))
+        })
+    }
+
+    /// ADR-0053 G5: whether each function may trap wherever it runs — its
+    /// own morphisms judged by [`Self::alone_local_trap`] (no guard arm's
+    /// condition, no captured range, an integer division by a constant other
+    /// than 0 and −1 total), its bodies and callees likewise. Stored on the
+    /// graph once, for every function.
+    pub(super) fn fn_trap_alone(&self) -> SecondaryMap<FuncId, bool> {
+        self.fn_trap_alone_ref().clone()
+    }
+
+    /// [`Self::fn_trap_alone`], by reference.
+    pub(super) fn fn_trap_alone_ref(&self) -> &SecondaryMap<FuncId, bool> {
+        self.facts.trap_alone.get_or_init(|| {
+            self.trap_fixpoint(|f, def| {
+                let bounds = self.bounds_alone(f);
+                def.morphisms
+                    .iter()
+                    .any(|&m| self.alone_local_trap(m, &bounds))
+            })
+        })
+    }
+
+    /// Whether `m` alone (bodies and callees aside) may trap or diverge
+    /// wherever it runs: an integer `Div` / `Mod` by anything but a constant
+    /// other than 0 and −1 or a divisor `bounds` (the alone proof) ranges
+    /// outside both, an `Index` `bounds` does not hold, an `Update`, a file
+    /// read, a call (conservative), loop machinery (a loop may not end).
+    pub(super) fn alone_local_trap(&self, m: MorphismId, bounds: &BoundsProof) -> bool {
+        let morph = &self.morphisms[m];
+        match morph.op {
+            Operation::Div | Operation::Mod => {
+                matches!(self.objects[morph.target].ty, Ty::Int { .. })
+                    && self
+                        .pair_slot_source(morph.source, 1)
+                        .is_none_or(|d| !safe_integer_divisor(&self.objects[d]))
+                    && !bounds.divisor_total(m)
+            }
+            Operation::Index => !bounds.proven(m),
+            Operation::Update
+            | Operation::Read
+            | Operation::Call(_)
+            | Operation::LoopEnter
+            | Operation::LoopBack
+            | Operation::LoopExit => true,
+            _ => false,
+        }
+    }
+
+    /// The trap-capability fixpoint over the call and body graph: `local`
+    /// marks a function's own capability; trap-free leaves flow backward
+    /// through Call/Map/Fold references; unresolved cycles remain capable.
+    fn trap_fixpoint(
+        &self,
+        local: impl Fn(FuncId, &crate::graph::FuncDef) -> bool,
+    ) -> SecondaryMap<FuncId, bool> {
         let mut capable = SecondaryMap::new();
         let mut remaining = SecondaryMap::new();
         let mut dependents: SecondaryMap<FuncId, Vec<FuncId>> = SecondaryMap::new();
@@ -50,12 +114,7 @@ impl CategoryIr {
         }
 
         for (f, def) in self.funcs() {
-            let bounds = self.bounds_proof(f);
-            let local = def
-                .morphisms
-                .iter()
-                .copied()
-                .any(|m| self.path_local_trap_capable(m, &bounds));
+            let local = local(f, def);
             let mut refs = Vec::new();
             for &m in &def.morphisms {
                 match self.morphisms[m].op {
@@ -127,17 +186,15 @@ impl CategoryIr {
         }
     }
 
-    /// Per-Phi guard sites (plan-s39): the condition object and each arm's
-    /// exclusive work. Sites are returned in topo order of their `Phi`.
-    ///
-    /// An arm's RAW exclusive work is what liveness loses when the arm's
-    /// `Pair` edge is removed: objects backward-reachable from the roots
-    /// (function output, token-bearing objects, loop machinery) through the
-    /// full graph but not without that edge, plus the edge itself. Nested
-    /// sites' work is then subtracted so own-lists partition (doc on
-    /// [`GuardArm`]). A Phi whose triple is not the builder's three-`Pair`
-    /// shape, or whose arm reaches loop machinery, is skipped — consumers keep
-    /// strict semantics for it.
+    /// Per-Phi guard sites (plan-s39): the condition object, each arm's
+    /// exclusive work ([`Self::guard_structure`]: consumer closure from the
+    /// arm's edge, nested sites' final work subtracted so own-lists
+    /// partition, total work shared with nested sites left where it is
+    /// written — doc on [`GuardArm`]) and the flags
+    /// [`GuardSite::gated`] reads. Sites come nested-first (each after every
+    /// site nested in its arms; the topo order of their `Phi` wherever that
+    /// holds). A Phi whose triple is not the builder's three-`Pair` shape is
+    /// skipped — consumers keep strict semantics for it.
     pub fn guard_plan(&self, f: FuncId) -> Vec<GuardSite> {
         self.fact(f, |s| &s.guard_plan, || self.guard_plan_compute(f))
     }
@@ -195,6 +252,14 @@ impl CategoryIr {
                 // An `Index` the proof holds in bounds only under this arm's
                 // condition is safe only while the arm runs alone: gate it.
                 arm.cond_reads = bounds.arm_used(arm.edge);
+                // ADR-0053 D7: the arm threads the world token (a token
+                // operation, its packing, a token loop's handle, the boundary
+                // edge of a token slot).
+                arm.effects = arm.own.iter().any(|&m| {
+                    let morph = &self.morphisms[m];
+                    ty_contains_token(&self.objects[morph.source].ty)
+                        && ty_contains_token(&self.objects[morph.target].ty)
+                });
             }
         }
 
@@ -204,202 +269,336 @@ impl CategoryIr {
         // the outer arms looked trap-free because the `Div`/`Mod` had been
         // attributed to the innermost site. Ungated, the outer arms then ran
         // the whole nested chain and `calc(0, 20, 0)` still trapped. An arm
-        // that gates a nested site inherits that site's flags. Sites are in
-        // topo order of their `Phi`, so nested sites are already final when an
-        // enclosing one is reached — one forward pass suffices.
-        for i in 0..sites.len() {
-            let inherited: Vec<(bool, bool, bool)> = (0..i)
-                .map(|j| {
-                    (
-                        sites[i].on_true.own.contains(&sites[j].phi),
-                        sites[j].on_true.can_trap || sites[j].on_false.can_trap,
-                        sites[j].on_true.heavy || sites[j].on_false.heavy,
-                    )
-                })
-                .collect();
-            let inherited_f: Vec<(bool, bool, bool)> = (0..i)
-                .map(|j| {
-                    (
-                        sites[i].on_false.own.contains(&sites[j].phi),
-                        sites[j].on_true.can_trap || sites[j].on_false.can_trap,
-                        sites[j].on_true.heavy || sites[j].on_false.heavy,
-                    )
-                })
-                .collect();
-            let site = &mut sites[i];
-            for (arm, src) in [
-                (&mut site.on_true, &inherited),
-                (&mut site.on_false, &inherited_f),
-            ] {
-                for &(nested_here, trap, heavy) in src {
-                    if nested_here {
-                        arm.can_trap |= trap;
-                        arm.heavy |= heavy;
-                    }
-                }
-            }
-        }
-        sites
-    }
-
-    /// The structural half of [`Self::guard_plan`]: each Phi-position guard
-    /// site with its arms' exclusive work (own-lists after hierarchy
-    /// subtraction and re-close), every flag `false`. A stored fact of its
-    /// own because [`Self::bounds_proof`] reads it (a guard's condition holds
-    /// on its arm's own work) while `guard_plan`'s flags read the proof.
-    pub(crate) fn guard_structure(&self, f: FuncId) -> Vec<GuardSite> {
-        self.fact(
-            f,
-            |s| &s.guard_structure,
-            || self.guard_structure_compute(f),
-        )
-    }
-
-    pub(super) fn guard_structure_compute(&self, f: FuncId) -> Vec<GuardSite> {
-        let topo = self.topo_order(f);
-        if !topo.iter().any(|&m| self.morphisms[m].op == Operation::Phi) {
-            return Vec::new();
-        }
-        let (units, unit_of_machinery, unit_of_member) = self.guard_units(f, &topo);
-
-        // Raw sites first; hierarchy subtraction below.
-        let mut sites: Vec<GuardSite> = Vec::new();
-        for &m in &topo {
-            if self.morphisms[m].op != Operation::Phi {
-                continue;
-            }
-            let triple = self.morphisms[m].source;
-            // The builder's phi() mints a fresh triple with exactly three Pair
-            // edges, slots 0/1/2 (builder.rs). Anything else is hand-built —
-            // skip, keeping strict semantics there.
-            let edges = self.in_edges(triple);
-            if edges.len() != 3 {
-                continue;
-            }
-            let mut feeder: [Option<MorphismId>; 3] = [None; 3];
-            for &e in edges {
-                if let Operation::Pair { slot, arity: 3 } = self.morphisms[e].op
-                    && slot < 3
+        // that gates a nested site (its `Phi` in the arm's list, or in a loop
+        // unit whose handle is) inherits that site's flags. Sites come
+        // nested-first (`guard_structure`), so one forward pass suffices.
+        let phi_site: SecondaryMap<MorphismId, usize> =
+            sites.iter().enumerate().map(|(i, s)| (s.phi, i)).collect();
+        let nests = |own: &[MorphismId]| -> Vec<usize> {
+            let mut out: Vec<usize> = Vec::new();
+            for &m in own {
+                out.extend(phi_site.get(m).copied());
+                if let Some(&u) = unit_of_machinery.get(m)
+                    && self.morphisms[m].op == Operation::LoopEnter
                 {
-                    feeder[slot as usize] = Some(e);
+                    out.extend(
+                        units[u]
+                            .members
+                            .keys()
+                            .filter_map(|mm| phi_site.get(mm).copied()),
+                    );
                 }
             }
-            let (Some(te), Some(fe), Some(ce)) = (feeder[0], feeder[1], feeder[2]) else {
-                continue;
-            };
-            let [on_true, on_false] =
-                [te, fe].map(|e| self.guard_arm(&topo, &units, &unit_of_machinery, e));
-            sites.push(GuardSite {
-                phi: m,
-                cond: self.morphisms[ce].source,
-                on_true,
-                on_false,
-            });
+            out
+        };
+        let direct: Vec<[Vec<usize>; 2]> = sites
+            .iter()
+            .map(|s| [nests(&s.on_true.own), nests(&s.on_false.own)])
+            .collect();
+        for (i, arms) in direct.iter().enumerate() {
+            for (k, nested) in arms.iter().enumerate() {
+                let (mut trap, mut heavy, mut acts) = (false, false, false);
+                for &j in nested {
+                    debug_assert!(j < i, "guard_structure lists nested sites first");
+                    let s = &sites[j];
+                    trap |= s.on_true.can_trap || s.on_false.can_trap;
+                    heavy |= s.on_true.heavy || s.on_false.heavy;
+                    acts |= s.on_true.effects || s.on_false.effects;
+                }
+                let arm = if k == 0 {
+                    &mut sites[i].on_true
+                } else {
+                    &mut sites[i].on_false
+                };
+                arm.can_trap |= trap;
+                arm.heavy |= heavy;
+                arm.effects |= acts;
+            }
         }
 
-        // Direct ownership: strip from each arm every morphism owned by a
-        // nested site (one whose phi is in this arm's raw list). The nested
-        // phi itself stays — it is the gate that fires the nested work.
-        let raw: Vec<(SecondaryMap<MorphismId, ()>, MorphismId)> = sites
-            .iter()
-            .map(|s| {
-                let mut set = SecondaryMap::new();
-                for &m in s.on_true.own.iter().chain(s.on_false.own.iter()) {
-                    set.insert(m, ());
+        // ENCLOSED (ADR-0053 D7): a site whose `Phi` lies in the work of a
+        // gated arm and whose work must fire with that arm — it is gated by
+        // its own flags, its work (nested sites' and owned loops' included)
+        // reads work only a gated site fires, or an enclosing arm's condition
+        // narrows it (`cond_reads` up the chain: its proof may hold only
+        // there), or its `Phi` is a G2 seed — a guard on the arm's effect
+        // results (the clock's milliseconds, a read's array), whose `Phi`
+        // only the arm runs: when it dies in the arm its eager arms would run
+        // in the flat walk alone, which a loop body's driver never takes (it
+        // runs the body's cones, which a dead value is in none of) — or an
+        // unused line of the arm (step 2b, a dead guard in it). Ungated,
+        // its arms run in the flat walk. A total, light site
+        // that reads only work every walk runs stays ungated (G1's limit:
+        // ownership hoists total shared work out of the enclosing arm).
+        // Downward, outer sites first: a site's reads are judged against the
+        // work of the gated sites enclosing it, decided before it.
+        let mut parents: Vec<Vec<(usize, usize)>> = vec![Vec::new(); sites.len()];
+        for (j, arms) in direct.iter().enumerate() {
+            for (k, nested) in arms.iter().enumerate() {
+                for &i in nested {
+                    parents[i].push((j, k));
                 }
-                (set, s.phi)
-            })
+            }
+        }
+        let arm_of = |s: &GuardSite, k: usize| {
+            if k == 0 {
+                s.on_true.cond_reads
+            } else {
+                s.on_false.cond_reads
+            }
+        };
+        let mut narrowed = vec![false; sites.len()];
+        let mut fired: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+        // Step 2b: an unused line of an arm (`arm_lines`) is likewise only
+        // the arm's — a dead guard written in an arm fires at its `Phi`
+        // only, so its eager arms would run in the flat walk alone.
+        let lines = self.arm_lines(f);
+        let seeds: SecondaryMap<MorphismId, ()> = self
+            .token_arms(f)
+            .values()
+            .flat_map(|a| a.work.iter().flatten().map(|&m| (m, ())))
+            .chain(
+                lines
+                    .values()
+                    .flat_map(|l| l.dead.iter().flatten().map(|&m| (m, ()))),
+            )
             .collect();
-        for i in 0..sites.len() {
-            let site = &mut sites[i];
-            for arm in [&mut site.on_true, &mut site.on_false] {
-                let arm_has: SecondaryMap<MorphismId, ()> = {
-                    let mut s = SecondaryMap::new();
-                    for &m in &arm.own {
-                        s.insert(m, ());
-                    }
-                    s
-                };
-                // Review find [2]: a nested site whose Phi sits INSIDE an
-                // owned unit (an in-body guard) is gated by this arm through
-                // the unit's handle, not through its Phi appearing in `own` —
-                // but its exclusive work can be loop-INVARIANT (fed by
-                // constants), hence not a unit member, and without this it
-                // stayed in the enclosing arm's list too: owned twice, fired
-                // twice.
-                let in_owned_unit = |phi: MorphismId| {
-                    unit_of_member
-                        .get(phi)
-                        .is_some_and(|&u| units[u].enters.iter().any(|h| arm_has.contains_key(*h)))
-                };
-                let mut nested: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-                for (j, (set, phi)) in raw.iter().enumerate() {
-                    if j != i && (arm_has.contains_key(*phi) || in_owned_unit(*phi)) {
-                        for (m, ()) in set.iter() {
-                            nested.insert(m, ());
+        for i in (0..sites.len()).rev() {
+            narrowed[i] = parents[i]
+                .iter()
+                .any(|&(j, k)| arm_of(&sites[j], k) || narrowed[j]);
+            if parents[i].iter().any(|&(j, _)| sites[j].gated()) {
+                sites[i].enclosed = sites[i].gated()
+                    || narrowed[i]
+                    || seeds.contains_key(sites[i].phi)
+                    || self.guard_reads_fired(
+                        i,
+                        &sites,
+                        &direct,
+                        &units,
+                        &unit_of_machinery,
+                        &fired,
+                    );
+            }
+            if sites[i].gated() {
+                for &m in sites[i].on_true.own.iter().chain(&sites[i].on_false.own) {
+                    fired.insert(m, ());
+                    if let Some(&u) = unit_of_machinery.get(m) {
+                        for mm in units[u].members.keys() {
+                            fired.insert(mm, ());
                         }
-                    }
-                }
-                arm.own.retain(|m| !nested.contains_key(*m));
-
-                // RE-CLOSE. Subtraction can break consumer closure: a morphism
-                // may have joined this arm only because a sibling guard's edge
-                // was also owned at walk time, and that edge has just been
-                // removed. Left in, its target would be gated while a consumer
-                // outside the arm still reads it. Drop to a fixpoint; anything
-                // dropped simply runs unconditionally, which is always safe.
-                // plan-s40: a consumer inside a loop unit counts as covered
-                // when the unit's LoopEnter handle is in the arm — the driver
-                // fires internals, so the handle stands for all of them.
-                loop {
-                    let have: SecondaryMap<MorphismId, ()> = {
-                        let mut s = SecondaryMap::new();
-                        for &m in &arm.own {
-                            s.insert(m, ());
-                        }
-                        s
-                    };
-                    let covered = |c: MorphismId| {
-                        have.contains_key(c)
-                            || unit_of_member.get(c).is_some_and(|&u| {
-                                units[u].enters.iter().any(|h| have.contains_key(*h))
-                            })
-                    };
-                    let before = arm.own.len();
-                    let edge = arm.edge;
-                    arm.own.retain(|&m| {
-                        if m == edge {
-                            return true;
-                        }
-                        if let Some(&u) = unit_of_machinery.get(m) {
-                            // Review find [0]: the handle stands for the whole
-                            // unit, so it is re-tested with the JOIN predicate —
-                            // the unit's outputs must still be consumed inside
-                            // the arm. Testing only out_edges(merge) is vacuous
-                            // (every consumer is a member), which let a gated
-                            // loop survive while the subtraction cascade
-                            // dropped its payload consumers: the un-gated
-                            // survivors then read an object the gated loop
-                            // never wrote. Sink members refuse here too.
-                            return units[u].members.iter().all(|(mm, ())| {
-                                let outs = self.out_edges(self.morphisms[mm].target);
-                                !outs.is_empty()
-                                    && outs
-                                        .iter()
-                                        .all(|&c| units[u].members.contains_key(c) || covered(c))
-                            });
-                        }
-                        self.out_edges(self.morphisms[m].target)
-                            .iter()
-                            .all(|&c| covered(c))
-                    });
-                    if arm.own.len() == before {
-                        break;
                     }
                 }
             }
+        }
+        if cfg!(debug_assertions) {
+            self.guard_plan_check(f, &sites, &units, &unit_of_machinery, &topo);
         }
         sites
+    }
+
+    /// `guard_plan`'s postcondition (debug builds): own lists partition the
+    /// owned work (one owning arm each), and gated work is read only by gated
+    /// work — no morphism outside every gated site's work (own lists, the
+    /// members of the loops they own) reads what a gated site fires, except
+    /// the owning `Phi` through its triple. A violation is a read before the
+    /// write wherever the arm fires later than its reader runs (an ungated
+    /// site whose encloser lost its `Phi`, a hoisted reader). And gated work
+    /// reads from outside only what is written before the outermost gated
+    /// `Phi` that fires it, in `topo` — where every walk runs it (ADR-0053
+    /// G2, step-2 review: a dead line of an acting arm read a loop's result
+    /// `topo_order` placed after the `Phi`). In a loop body that means the
+    /// trip's phase too: the driver runs the decide cone before the advance
+    /// cone (ADR-0016), so work a decide-cone `Phi` fires reads nothing of the
+    /// same loop's advance cone (step-2 review, round 2: an arm's dead line
+    /// read a body value `loop_plan` had put in the advance cone).
+    fn guard_plan_check(
+        &self,
+        f: FuncId,
+        sites: &[GuardSite],
+        units: &[LoopUnit],
+        unit_of_machinery: &SecondaryMap<MorphismId, usize>,
+        topo: &[MorphismId],
+    ) {
+        let mut owner: SecondaryMap<MorphismId, MorphismId> = SecondaryMap::new();
+        for s in sites {
+            for &m in s.on_true.own.iter().chain(&s.on_false.own) {
+                let prev = owner.insert(m, s.phi);
+                debug_assert!(prev.is_none(), "guard_plan: {m:?} has two owning arms");
+            }
+        }
+        let mut fired: SecondaryMap<MorphismId, MorphismId> = SecondaryMap::new();
+        for s in sites.iter().filter(|s| s.gated()) {
+            for &m in s.on_true.own.iter().chain(&s.on_false.own) {
+                fired.insert(m, s.phi);
+                if let Some(&u) = unit_of_machinery.get(m) {
+                    for mm in units[u].members.keys() {
+                        fired.insert(mm, s.phi);
+                    }
+                }
+            }
+        }
+        for (m, &phi) in fired.iter() {
+            for &c in self.out_edges(self.morphisms[m].target) {
+                debug_assert!(
+                    c == phi || fired.contains_key(c),
+                    "guard_plan: {c:?} outside every gated arm reads {m:?}, which the gated \
+                     site of {phi:?} fires"
+                );
+            }
+        }
+        let pos: SecondaryMap<MorphismId, usize> =
+            topo.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+        // Each loop body morphism's loop and phase (`true`: advance).
+        let mut phase: SecondaryMap<MorphismId, (ObjectId, bool)> = SecondaryMap::new();
+        for scc in self.loop_structure(f) {
+            for plan in scc.merges.iter().filter_map(|&mg| self.loop_plan(f, mg)) {
+                for &m in &plan.decide_order {
+                    phase.insert(m, (plan.merge, false));
+                }
+                for &m in &plan.advance_order {
+                    phase.insert(m, (plan.merge, true));
+                }
+            }
+        }
+        let top = |m: MorphismId| {
+            let mut phi = fired[m];
+            while let Some(&up) = fired.get(phi) {
+                phi = up;
+            }
+            phi
+        };
+        for m in fired.keys() {
+            let at = top(m);
+            for &p in self.in_edges(self.morphisms[m].source) {
+                // A merge's `LoopBack` wrote it on the trip before.
+                if self.morphisms[p].op == Operation::LoopBack {
+                    continue;
+                }
+                let runs = match fired.contains_key(p) {
+                    true if top(p) == at => continue,
+                    true => top(p),
+                    false => p,
+                };
+                let later = match (phase.get(at), phase.get(runs)) {
+                    (Some(&(l, false)), Some(&(k, true))) => l == k,
+                    _ => false,
+                };
+                debug_assert!(
+                    pos[runs] < pos[at] && !later,
+                    "guard_plan: {m:?} ({:?} {:?}), which the gated site of {at:?} ({:?}) \
+                     fires, reads {p:?} ({:?} {:?}), which runs after that Phi (at {} vs {}, \
+                     phase {:?} vs {:?})",
+                    self.morphisms[m].op,
+                    self.arm_at(m),
+                    self.arm_at(at),
+                    self.morphisms[p].op,
+                    self.arm_at(p),
+                    pos[runs],
+                    pos[at],
+                    phase.get(at),
+                    phase.get(runs)
+                );
+            }
+        }
+        // ADR-0053 D7: every token Phi gated, its arms' token operations
+        // in their arm's transitive work (own lists, nested sites', the
+        // loops they own).
+        let phi_site: SecondaryMap<MorphismId, usize> =
+            sites.iter().enumerate().map(|(i, s)| (s.phi, i)).collect();
+        let transitive = |i: usize, k: usize| {
+            let mut work: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+            let arm = |s: &GuardSite, k: usize| match k {
+                0 => s.on_true.own.clone(),
+                _ => s.on_false.own.clone(),
+            };
+            let mut stack = arm(&sites[i], k);
+            while let Some(m) = stack.pop() {
+                if work.insert(m, ()).is_some() {
+                    continue;
+                }
+                if let Some(&j) = phi_site.get(m) {
+                    stack.extend(arm(&sites[j], 0));
+                    stack.extend(arm(&sites[j], 1));
+                }
+                if let Some(&u) = unit_of_machinery.get(m)
+                    && self.morphisms[m].op == Operation::LoopEnter
+                {
+                    stack.extend(units[u].members.keys());
+                }
+            }
+            work
+        };
+        self.guard_token_check(sites, transitive);
+        // ADR-0053 step 2b: and every trap-capable line written in an arm
+        // in that arm's transitive work.
+        self.guard_stamp_check(f, sites, units, transitive);
+    }
+
+    /// Whether site `i`'s work — its arms' own lists, the members of the
+    /// loops they own and, transitively, the work of the sites nested in
+    /// them — reads a morphism of `fired` (the work gated sites fire).
+    fn guard_reads_fired(
+        &self,
+        i: usize,
+        sites: &[GuardSite],
+        direct: &[[Vec<usize>; 2]],
+        units: &[LoopUnit],
+        unit_of_machinery: &SecondaryMap<MorphismId, usize>,
+        fired: &SecondaryMap<MorphismId, ()>,
+    ) -> bool {
+        if fired.is_empty() {
+            return false;
+        }
+        let reads = |m: MorphismId| {
+            self.in_edges(self.morphisms[m].source)
+                .iter()
+                .any(|&p| fired.contains_key(p))
+        };
+        let mut stack = vec![i];
+        let mut seen = vec![false; sites.len()];
+        while let Some(s) = stack.pop() {
+            if std::mem::replace(&mut seen[s], true) {
+                continue;
+            }
+            for &m in sites[s].on_true.own.iter().chain(&sites[s].on_false.own) {
+                if reads(m) {
+                    return true;
+                }
+                if let Some(&u) = unit_of_machinery.get(m)
+                    && units[u].members.keys().any(reads)
+                {
+                    return true;
+                }
+            }
+            stack.extend(direct[s].iter().flatten().copied());
+        }
+        false
+    }
+
+    /// The live objects of `f` (ownership's `OwnCx::live`): backward-reachable from
+    /// the output and from every token-bearing object.
+    pub(super) fn guard_live(&self, f: FuncId) -> SecondaryMap<ObjectId, ()> {
+        let mut live: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+        let mut stack: Vec<ObjectId> = Vec::new();
+        if let Some(fd) = self.func(f) {
+            live.insert(fd.output, ());
+            stack.push(fd.output);
+        }
+        for o in self.func_objects(f) {
+            if ty_contains_token(&self.objects[o].ty) && live.insert(o, ()).is_none() {
+                stack.push(o);
+            }
+        }
+        while let Some(o) = stack.pop() {
+            for &m in self.in_edges(o) {
+                let s = self.morphisms[m].source;
+                if live.insert(s, ()).is_none() {
+                    stack.push(s);
+                }
+            }
+        }
+        live
     }
 
     /// Loop UNITS (plan-s40) of `f` for guard ownership: per SCC, the whole
@@ -480,133 +679,5 @@ impl CategoryIr {
         }
 
         (units, unit_of_machinery, unit_of_member)
-    }
-
-    /// One arm's exclusive work.
-    ///
-    /// **Consumer closure, not liveness.** A morphism is arm-owned iff EVERY
-    /// consumer of its target is arm-owned; the boundary `Pair` edge seeds the
-    /// set. Liveness is the wrong test here and was a real defect: nothing in
-    /// this pipeline deletes dead code before execution — the interpreter walks
-    /// every morphism in topo order — so a *dead* consumer still reads its
-    /// operand. Under the liveness rule a `Proj` feeding both the arm and a
-    /// dead `Neg` looked exclusive (removing the arm edge left only dead uses),
-    /// got gated, and the dead `Neg` then read an object the unchosen arm never
-    /// wrote. Requiring every consumer to be owned is what makes gating an
-    /// object safe, whether or not the other consumers matter.
-    ///
-    /// **Loops join as units (plan-s40).** Machinery is never a per-morphism
-    /// candidate; reaching a `LoopEnter`/`LoopBack`/`LoopExit` offers its whole
-    /// [`LoopUnit`], which joins iff every consumer outside the unit of every
-    /// member's target is already owned. In the own-list the unit is its
-    /// `LoopEnter` handle(s) alone — internals are the driver's, exactly the
-    /// set the flat walk already skips. This replaces the v1 refusal, which
-    /// keyed the site's SEMANTICS on graph shape (SCC presence) and therefore
-    /// could not commute with `LiftLoops` (S39 §4a).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn guard_arm(
-        &self,
-        topo: &[MorphismId],
-        units: &[LoopUnit],
-        unit_of_machinery: &SecondaryMap<MorphismId, usize>,
-        edge: MorphismId,
-    ) -> GuardArm {
-        let value = self.morphisms[edge].source;
-
-        let mut owned_set: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        let mut owned_via_unit: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
-        let mut joined = vec![false; units.len()];
-        owned_set.insert(edge, ());
-        // Backward worklist: after owning `m`, its source's producers become
-        // candidates. A candidate joins iff all of its target's consumers are
-        // already owned (an object with no consumer is a sink — never owned:
-        // a Return/Output-class sink is observable, and a dead `Temporary`
-        // sink must NOT be gated — a dead cone can read BOTH arms' values,
-        // and gating it into one arm would read the other's un-fired value.
-        // DCE preserves such cones instead; see graph_rewrites.rs).
-        let mut queue: Vec<MorphismId> = self.in_edges(value).to_vec();
-        while let Some(cand) = queue.pop() {
-            if owned_set.contains_key(cand) {
-                continue;
-            }
-            if let Some(&u) = unit_of_machinery.get(cand) {
-                if joined[u] || !units[u].canonical {
-                    continue;
-                }
-                let unit = &units[u];
-                // A site INSIDE the loop (its boundary edge is a unit member)
-                // can never own its own enclosing unit — from inside, every
-                // "external" consumer is vacuously satisfied. The driver
-                // already runs that site; the arm gates only body work.
-                if unit.members.contains_key(edge) {
-                    continue;
-                }
-                // Sink targets refuse the join exactly as they refuse
-                // per-morphism ownership (review find [1]): `all()` over an
-                // empty consumer list is vacuously true, and a unit member
-                // writing a consumerless object — the function's Return, an
-                // Output, or dead code DCE must preserve — is work the arm
-                // must not gate.
-                let joinable = unit.members.iter().all(|(m, ())| {
-                    let outs = self.out_edges(self.morphisms[m].target);
-                    !outs.is_empty()
-                        && outs
-                            .iter()
-                            .all(|c| unit.members.contains_key(*c) || owned_set.contains_key(*c))
-                });
-                if !joinable {
-                    continue;
-                }
-                joined[u] = true;
-                for (m, ()) in unit.members.iter() {
-                    owned_set.insert(m, ());
-                    owned_via_unit.insert(m, ());
-                }
-                for (m, ()) in unit.members.iter() {
-                    // The unit's external inputs join the walk; re-offering
-                    // producers of member targets can complete other
-                    // candidates' consumer sets.
-                    queue.extend_from_slice(self.in_edges(self.morphisms[m].source));
-                    queue.extend_from_slice(self.in_edges(self.morphisms[m].target));
-                }
-                continue;
-            }
-            let t = self.morphisms[cand].target;
-            let outs = self.out_edges(t);
-            if outs.is_empty() || !outs.iter().all(|o| owned_set.contains_key(*o)) {
-                continue;
-            }
-            owned_set.insert(cand, ());
-            queue.extend_from_slice(self.in_edges(self.morphisms[cand].source));
-            // Owning `cand` can complete another candidate's consumer set, so
-            // re-offer this object's other producers too.
-            queue.extend_from_slice(self.in_edges(t));
-        }
-
-        let mut own: Vec<MorphismId> = Vec::new();
-        for &m in topo {
-            let morph = &self.morphisms[m];
-            if !owned_set.contains_key(m) {
-                continue;
-            }
-            if owned_via_unit.contains_key(m) {
-                // The LoopEnter handle stands for the unit in `own`; internals
-                // stay out, so subtraction, re-close and the consumers' gated
-                // skip-sets never see them — the driver fires them.
-                if matches!(morph.op, Operation::LoopEnter) {
-                    own.push(m);
-                }
-                continue;
-            }
-            own.push(m);
-        }
-        GuardArm {
-            value,
-            edge,
-            own,
-            can_trap: false,
-            heavy: false,
-            cond_reads: false,
-        }
     }
 }

@@ -58,6 +58,7 @@ pub(crate) fn rowfold_sites(
         profile,
         rungs.window,
         rungs.carry_made,
+        rungs.distinct_price,
     );
     for (m, site) in ir.row_fold(f).iter() {
         let window = site.w > 1 || site.a.ksplit.is_some();

@@ -19,175 +19,30 @@ pub(super) fn check_sealed(ir: &CategoryIr) -> Result<(), IrError> {
 }
 
 /// I9s graph-shape clause (DESIGN §9): `Str` appears only as a `Constant`
-/// object's ty, or the second component of the `(IoToken, Str)` pair that
-/// `print()` builds internally. The per-call packers already reject `Str`
-/// components, but a `Str`-bearing *declared* input/output ty (a bare `Str`
-/// param/return, or `Str` inside a tuple/struct/array) reaches the graph without
-/// going through a packer — so `seal` must re-derive this graph-shape clause to
-/// keep the builder's rejection set identical to `validate`'s (the headline
-/// "seal Ok ⇒ validate empty" property; DESIGN §16 item 3). Mirrors
-/// `validate::check_str` exactly.
+/// object's ty, the second component of the `(IoToken, Str)` pair that
+/// `print()` builds internally, or the `(Str, Str)` pair string equality reads.
+/// The per-call packers already reject other `Str` components, but a
+/// `Str`-bearing *declared* input/output ty (a bare `Str` param/return, or `Str`
+/// inside a tuple/struct/array) reaches the graph without going through a
+/// packer — so `seal` re-derives the clause with `validate`'s own predicate
+/// ([`crate::validate::str_admitted`]): the builder's rejection set stays
+/// identical to `validate`'s (the headline "seal Ok ⇒ validate empty" property;
+/// DESIGN §16 item 3).
 pub(super) fn check_str(ir: &CategoryIr) -> Result<(), IrError> {
-    for (_, obj) in ir.objects() {
-        match &obj.ty {
-            // A bare Str object is legitimate only as a Constant (the literal).
-            Ty::Str => {
-                if obj.kind != ObjectKind::Constant {
-                    return Err(IrError::StrOutsidePrint);
-                }
-            }
-            // The print pair (IoToken, Str) is allowed; no other product may
-            // contain Str.
-            Ty::Tuple(ts) => {
-                if ts.iter().any(ty::ty_contains_str) {
-                    let is_print_pair = ts.len() == 2 && ts[0] == Ty::IoToken && ts[1] == Ty::Str;
-                    if !is_print_pair {
-                        return Err(IrError::StrOutsidePrint);
-                    }
-                }
-            }
-            other => {
-                if ty::ty_contains_str(other) {
-                    return Err(IrError::StrOutsidePrint);
-                }
-            }
+    for (id, _) in ir.objects() {
+        if !crate::validate::str_admitted(ir, id) {
+            return Err(IrError::StrOutsidePrint);
         }
     }
     Ok(())
 }
 
-/// I4 (token linearity, DESIGN §8): a token-bearing object has at most one
-/// token-bearing consumer, except the structural loop fork (exactly two `Pair`
-/// consumers, one route into a `LoopBack` to a merge in the object's SCC, the
-/// other into a `LoopExit` whose source is in that SCC). SCC-derived, no
-/// `LoopHandle` knowledge.
+/// I4′ token exclusivity, I3 containment and I1's `Phi` shape (ADR-0053 D6):
+/// a token-bearing object's token consumers are one, or their token walks
+/// combine into one — at `Phi` triples, or as the loop fork's back and exit
+/// routes (`token_forks.rs`). SCC-derived, no `LoopHandle` knowledge.
 pub(super) fn check_token_linearity(ir: &CategoryIr) -> Result<(), IrError> {
-    // Per-object SCC membership across all functions (each function's SCCs are
-    // disjoint by ownership).
-    let mut scc_of: SecondaryMap<ObjectId, usize> = SecondaryMap::new();
-    let mut base = 0usize;
-    for (f, _) in ir.funcs() {
-        let comps = ir.sccs(f);
-        for (i, comp) in comps.iter().enumerate() {
-            for &o in comp {
-                scc_of.insert(o, base + i);
-            }
-        }
-        base += comps.len();
-    }
-
-    for (id, obj) in ir.objects() {
-        if !ty::ty_contains_token(&obj.ty) {
-            continue;
-        }
-        let consumers: Vec<MorphismId> = ir
-            .out_edges(id)
-            .iter()
-            .copied()
-            .filter(|&m| {
-                let tgt = ir.morphism(m).unwrap().target;
-                ir.object(tgt)
-                    .map(|o| ty::ty_contains_token(&o.ty))
-                    .unwrap_or(false)
-            })
-            .collect();
-        if consumers.len() > 1 && !is_loop_fork(ir, &scc_of, id, &consumers) {
-            return Err(IrError::TokenNotLinear);
-        }
-    }
-    Ok(())
-}
-
-/// The structural loop fork (DESIGN §8/I4): a token-bearing object inside a loop
-/// SCC with exactly two token consumers (both `Pair` edges), one whose forward
-/// cone reaches a `LoopBack` returning into the object's SCC, the other whose
-/// cone reaches a `LoopExit` leaving the SCC. The two fire mutually exclusively
-/// on the shared `Bool`.
-///
-/// Generalized beyond a single hop: when `U` is a product, the forking token is
-/// packed into the loop-state object first, so the `LoopBack`/`LoopExit` is
-/// several edges downstream. We classify each consumer by what its forward cone
-/// reaches.
-pub(super) fn is_loop_fork(
-    ir: &CategoryIr,
-    scc_of: &SecondaryMap<ObjectId, usize>,
-    obj: ObjectId,
-    consumers: &[MorphismId],
-) -> bool {
-    if consumers.len() != 2 {
-        return false;
-    }
-    let obj_scc = match scc_of.get(obj) {
-        Some(&s) => s,
-        None => return false,
-    };
-    let mut has_back = false;
-    let mut has_exit = false;
-    for &mid in consumers {
-        let m = ir.morphism(mid).unwrap();
-        // A consumer threads the token on: a `Pair` into an effect's
-        // source, or `TimeMs`, which takes the bare token.
-        if !matches!(m.op, Operation::Pair { .. } | Operation::TimeMs) {
-            return false;
-        }
-        match cone_reaches(ir, scc_of, m.target, obj_scc) {
-            ConeKind::Back => has_back = true,
-            ConeKind::Exit => has_exit = true,
-            ConeKind::Neither => {}
-        }
-    }
-    has_back && has_exit
-}
-
-/// What a forward cone from `start` reaches w.r.t. the loop SCC `scc`.
-pub(super) enum ConeKind {
-    /// Reaches a `LoopBack` returning into `scc`.
-    Back,
-    /// Reaches a `LoopExit` leaving `scc`.
-    Exit,
-    Neither,
-}
-
-/// Classify the forward cone from `start` (iterative BFS; J1). `Back` if it hits
-/// a `LoopBack` into `scc`; `Exit` if it hits a `LoopExit` leaving `scc`; the
-/// back classification wins if both are somehow reachable (the back route is the
-/// in-SCC path).
-pub(super) fn cone_reaches(
-    ir: &CategoryIr,
-    scc_of: &SecondaryMap<ObjectId, usize>,
-    start: ObjectId,
-    scc: usize,
-) -> ConeKind {
-    let mut seen: SecondaryMap<ObjectId, bool> = SecondaryMap::new();
-    let mut queue: Vec<ObjectId> = vec![start];
-    seen.insert(start, true);
-    let mut found_exit = false;
-    while let Some(o) = queue.pop() {
-        for &m in ir.out_edges(o) {
-            let mm = ir.morphism(m).unwrap();
-            match mm.op {
-                Operation::LoopBack if scc_of.get(mm.target) == Some(&scc) => {
-                    return ConeKind::Back;
-                }
-                Operation::LoopExit if scc_of.get(mm.target) != Some(&scc) => {
-                    found_exit = true;
-                }
-                _ => {}
-            }
-            let t = mm.target;
-            // Don't traverse past a LoopBack into the SCC (handled above) or out
-            // through a LoopExit; just continue the forward walk for packs.
-            if !seen.get(t).copied().unwrap_or(false) {
-                seen.insert(t, true);
-                queue.push(t);
-            }
-        }
-    }
-    if found_exit {
-        ConeKind::Exit
-    } else {
-        ConeKind::Neither
-    }
+    super::token_forks::check_token_forks(ir)
 }
 
 /// I6 / StructNameConflict: all `Struct` tys sharing a name must have identical

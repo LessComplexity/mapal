@@ -12,6 +12,10 @@ Last updated: 2026-10-22 · S62
 Spec references: architecture.md §5 (Tooling ecosystem — `mapal` CLI / build integration) + HANDOFF §6 (repository layout — the `mapal-cli` crate provides `mapal build|run|dump-ir|test`). Supporting: architecture.md §2.3 (compiler driver); architecture.md §7.1 (typical dev cycle / `mapal build`).
 Depends on: syntax, ir, lower, check, interp, rewrite, backend-llvm Depended on by: (none)
 
+## 2026-12-05 update (reconcile)
+
+- `mapal run --interp` runs the raw IR. Warnings (L1414) do not fail a build or run; `tests/unused_arm.rs` pins it.
+
 ## What works
 - `mapal build <f> [-o exe] [--emit-only]`: host `.ll` + link; on a GPU profile also `.dev.ll` and `.ptx` (`-mcpu` from the profile's `arch`).
 - `mapal run <f>` (compile + execute; exit code passes through) and `mapal run --interp <f>` (the oracle; 101 on a trap, as the compiled protocol).

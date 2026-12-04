@@ -10,8 +10,8 @@
 use mapal_ir::{CategoryIr, validate};
 
 use crate::equations::analyze_const_fold;
-use crate::functor_laws::analyze_map_fusion;
-use crate::graph_rewrites::{analyze_cse, analyze_dce};
+use crate::functor_laws::analyze_map_fusion_fenced;
+use crate::graph_rewrites::{analyze_cse_fenced, analyze_dce};
 use crate::inline::analyze_inline;
 use crate::lift::analyze_lift;
 use crate::plan::RewritePlan;
@@ -65,26 +65,55 @@ pub struct RewriteReport {
     pub skipped_non_canonical: bool,
 }
 
+/// The rewrite's measurement arms (an OFF arm is a flag, never a default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RewriteOpts {
+    /// window-tiles `clock-fence`: map fusion never merges two maps on either
+    /// side of a clock read ([`mapal_ir::CategoryIr::clock_epoch`]) — the
+    /// fused map would run the earlier one's work where the later one sits
+    /// (`ewconvew`: the image's generator inside the timed region) — and CSE
+    /// never merges two values' work across one (clock-order: a warm-up call
+    /// and the timed call of one helper). Off (`emit --gpu-off=clock-fence`):
+    /// fusion and CSE across a clock read.
+    pub clock_fence: bool,
+}
+
+impl Default for RewriteOpts {
+    fn default() -> Self {
+        RewriteOpts { clock_fence: true }
+    }
+}
+
+/// The default passes: loop lifting immediately after Inline (DESIGN §5).
+const DEFAULT_PASSES: [PassId; 7] = [
+    PassId::Inline,
+    PassId::Unroll,
+    PassId::LiftLoops,
+    PassId::ConstFold,
+    PassId::Cse,
+    PassId::Dce,
+    PassId::MapFusion,
+];
+
 /// The default rewrite: six passes, with loop lifting immediately after Inline,
 /// to a fixpoint (DESIGN §5).
 pub fn rewrite(ir: CategoryIr) -> RewriteResult {
-    rewrite_with(
-        ir,
-        &[
-            PassId::Inline,
-            PassId::Unroll,
-            PassId::LiftLoops,
-            PassId::ConstFold,
-            PassId::Cse,
-            PassId::Dce,
-            PassId::MapFusion,
-        ],
-    )
+    rewrite_opts(ir, RewriteOpts::default())
+}
+
+/// [`rewrite`] under the measurement arms `opts`.
+pub fn rewrite_opts(ir: CategoryIr, opts: RewriteOpts) -> RewriteResult {
+    rewrite_with_opts(ir, &DEFAULT_PASSES, opts)
 }
 
 /// Rewrite with an explicit pass list (DESIGN §5 — tests / CLI). Runs `passes` in
 /// order each round until a full round applies nothing.
 pub fn rewrite_with(ir: CategoryIr, passes: &[PassId]) -> RewriteResult {
+    rewrite_with_opts(ir, passes, RewriteOpts::default())
+}
+
+/// [`rewrite_with`] under the measurement arms `opts`.
+pub fn rewrite_with_opts(ir: CategoryIr, passes: &[PassId], opts: RewriteOpts) -> RewriteResult {
     // R6 whole-graph identity: no property can even run on a non-canonical loop
     // (interp's M1 assert), so hand the input back untouched.
     if !is_canonical(&ir) {
@@ -105,7 +134,7 @@ pub fn rewrite_with(ir: CategoryIr, passes: &[PassId]) -> RewriteResult {
     loop {
         let mut any = false;
         for &pass in passes {
-            let plan = analyze(pass, &cur);
+            let plan = analyze(pass, &cur, opts);
             let n = plan_len(&plan);
             if n == 0 {
                 continue; // empty plan: no rebuild (by-value identity).
@@ -141,12 +170,12 @@ pub fn rewrite_with(ir: CategoryIr, passes: &[PassId]) -> RewriteResult {
 }
 
 /// Run one pass's analysis on `ir` (DESIGN §5 dispatch).
-fn analyze(pass: PassId, ir: &CategoryIr) -> RewritePlan {
+fn analyze(pass: PassId, ir: &CategoryIr, opts: RewriteOpts) -> RewritePlan {
     match pass {
         PassId::ConstFold => analyze_const_fold(ir),
-        PassId::Cse => analyze_cse(ir),
+        PassId::Cse => analyze_cse_fenced(ir, opts.clock_fence),
         PassId::Dce => analyze_dce(ir),
-        PassId::MapFusion => analyze_map_fusion(ir),
+        PassId::MapFusion => analyze_map_fusion_fenced(ir, opts.clock_fence),
         PassId::Inline => analyze_inline(ir),
         PassId::LiftLoops => analyze_lift(ir),
         PassId::Unroll => analyze_unroll(ir),

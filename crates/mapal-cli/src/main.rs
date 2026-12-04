@@ -20,6 +20,7 @@ use mapal_ir::CategoryIr;
 use mapal_syntax::{Diagnostic, LineIndex, Severity};
 
 mod fmt;
+mod gate;
 mod repl;
 
 const USAGE: &str = "usage: mapal <build|run|dump-ir|test|fmt|repl|lsp> <file.mapal> [options]
@@ -240,8 +241,8 @@ fn frontend(a: &Args) -> Res<CategoryIr> {
         })?
         .with_data_dir(source_dir(&a.file));
     let ds = mapal_check::check(&src, &po.program, &ir);
-    if !ds.is_empty() {
-        report("check", &ds);
+    report("check", &ds);
+    if ds.iter().any(|d| d.severity == Severity::Error) {
         return Err(1);
     }
     Ok(ir)
@@ -263,7 +264,12 @@ fn rewritten(a: &Args, ir: CategoryIr) -> CategoryIr {
     } else {
         ir
     };
-    let r = mapal_rewrite::rewrite(ir);
+    // window-tiles `clock-fence`: its OFF arm (`--gpu-off=clock-fence`) is
+    // the rewrite's, as in the bench emitter (`examples/emit.rs`).
+    let fence = mapal_rewrite::RewriteOpts {
+        clock_fence: !a.opts.gpu.off.clock_fence,
+    };
+    let r = mapal_rewrite::rewrite_opts(ir, fence);
     if a.verbose {
         eprintln!("rewrite: {:?}", r.report);
     }
@@ -576,8 +582,14 @@ fn run_cmd(a: &Args) -> Res<u8> {
         if a.verbose {
             for b in bounds.iter().filter(|b| b.text.is_none()) {
                 eprintln!(
-                    "bound {:e}: member {:e} order {:e} fma {:e} flip {:e} math {:e}",
-                    b.total, b.member, b.order, b.fma, b.flip, b.math
+                    "bound {:e}: member {:e} order {:e} fma {:e} flip {:e} math {:e} past {}",
+                    b.total,
+                    b.member,
+                    b.order,
+                    b.fma,
+                    b.flip,
+                    b.math,
+                    b.past.map_or("no".to_string(), |v| v.token())
                 );
             }
         }
@@ -633,12 +645,19 @@ fn composed(a: &Args, ir: CategoryIr) -> Res<(String, Vec<mapal_interp::Bound>)>
 }
 
 /// The output's shape with each float printed as its bound (a string as
-/// itself, an integer as `0e0`): a gate's line filters apply alike.
+/// itself, an integer as `0e0`; a value past the format's range as
+/// `past:<bound>:<values>`, `Bound::past` and `FaceValues::token`): a
+/// gate's line filters apply alike.
 fn bound_shape(bounds: &[mapal_interp::Bound]) -> String {
     let mut s = String::new();
     for b in bounds {
         match &b.text {
             Some(t) => s.push_str(t),
+            None if b.past.is_some() => s.push_str(&format!(
+                "past:{:e}:{}",
+                b.total,
+                b.past.map(|v| v.token()).unwrap_or_default()
+            )),
             None => s.push_str(&format!("{:e}", b.total)),
         }
         if b.newline {
@@ -791,23 +810,7 @@ fn test_cmd(a: &Args) -> Res<u8> {
     // chain of admitting products).
     if a.weakest && want_out.is_some() {
         let (exact, bounds) = composed(a, frontend(a)?)?;
-        let shape = bound_shape(&bounds);
-        let (w, g, e): (Vec<_>, Vec<_>, Vec<_>) = (
-            exact.split_whitespace().collect(),
-            got_out.split_whitespace().collect(),
-            shape.split_whitespace().collect(),
-        );
-        let bad = (w.len() != g.len() || e.len() != w.len())
-            .then(|| format!("{} tokens, want {}", g.len(), w.len()))
-            .or_else(|| {
-                w.iter().zip(&g).zip(&e).find_map(|((x, y), z)| {
-                    match (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) {
-                        (Ok(p), Ok(q), Ok(b)) if (p - q).abs() <= b => None,
-                        (Ok(_), Ok(_), Ok(b)) => Some(format!("{y} vs {x} beyond {b:e}")),
-                        _ => (x != y).then(|| format!("{y} != {x}")),
-                    }
-                })
-            });
+        let bad = gate::composed_gate(&exact, &got_out, &bounds);
         if let Some(b) = bad {
             println!("FAIL {tag} (composed bound): {b}");
             return Ok(1);

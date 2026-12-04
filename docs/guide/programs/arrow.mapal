@@ -1,0 +1,27 @@
+// Two small functions, each from an i32 to an i32.
+// The last line of a function's body is the value it gives back.
+fn double(x: i32) -> i32 {
+    x * 2
+}
+
+fn add_one(x: i32) -> i32 {
+    x + 1
+}
+
+fn main() {
+    // A value flows into a step, the result flows on, and the name at the end keeps it:
+    // 5 goes into double, 10 goes into add_one, and 11 is called result.
+    5 -> double -> add_one -> result;
+    result -> println;
+
+    // `<-` is the same binding written the other way round: 100 -> start: i32 means the same.
+    start: i32 <- 100;
+    start -> double -> println;
+
+    // A name keeps its value unless it is declared `mut`.
+    // Either arrow can then give it a new value.
+    mut count: i32 <- 0;
+    count + 1 -> count;
+    count <- count + 1;
+    count -> println;
+}

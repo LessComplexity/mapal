@@ -28,36 +28,70 @@ use mapal_interp::RValue;
 use mapal_ir::{CategoryIr, Dest, FuncId, FuncKind, IrBuilder, Operation, SourceLoc, Ty, Value};
 use proptest::prelude::*;
 
+mod clock_calls;
 mod decode;
 mod device_chain;
+mod effect_arms;
+mod effect_dag;
+mod effect_graphs;
+mod effect_probes;
 mod f8_history;
 mod flash;
 mod format_laws;
 mod generics;
 mod geom_tile;
+mod guard_nest;
+mod guide_forms;
 mod half;
+mod kgroups;
+mod labels;
 mod math_gemm;
+mod near_end;
+mod nest_arrays;
 mod onto_layer;
+mod panels;
+mod path_glue;
 mod script;
 mod split_wgmma;
 mod steps;
+mod trip_sites;
+mod trip_units;
+mod twin_lines;
 mod twin_recur;
+mod window;
 mod zero_hz;
 
+pub use self::clock_calls::*;
 pub use self::decode::*;
 pub use self::device_chain::*;
+pub use self::effect_arms::*;
+pub use self::effect_dag::*;
+pub use self::effect_graphs::*;
+pub use self::effect_probes::*;
 pub use self::f8_history::*;
 pub use self::flash::*;
 pub use self::format_laws::*;
 pub use self::generics::*;
 pub use self::geom_tile::*;
+pub use self::guard_nest::*;
+pub use self::guide_forms::*;
 pub use self::half::*;
+pub use self::kgroups::*;
+pub use self::labels::*;
 pub use self::math_gemm::*;
+pub use self::near_end::*;
+pub use self::nest_arrays::*;
 pub use self::onto_layer::*;
+pub use self::panels::*;
+pub use self::path_glue::*;
 pub use self::script::*;
 pub use self::split_wgmma::*;
 use self::steps::*;
+pub use self::trip_sites::*;
+pub use self::trip_units::*;
+pub use self::twin_lines::*;
 pub use self::twin_recur::*;
+pub use self::window::*;
 pub use self::zero_hz::*;
 
 /// Generated programs a test binary checks at once, across its tests:
@@ -105,6 +139,38 @@ impl Drop for Checking {
         *m.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
         cv.notify_one();
     }
+}
+
+/// `n` values of the strategy `make` builds, from a ChaCha runner seeded with
+/// `seed`, drawn on a thread with a 256 MiB stack: the nested generators
+/// (`effect_arms`, three guards deep) build value trees deeper than a debug
+/// test thread's stack. The same draws as drawing on the test thread.
+#[allow(dead_code)]
+pub fn draw<S, F>(make: F, seed: u8, n: usize) -> Vec<S::Value>
+where
+    S: Strategy,
+    S::Value: Send,
+    F: FnOnce() -> S + Send,
+{
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    std::thread::scope(|sc| {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(sc, move || {
+                let strat = make();
+                let mut runner = TestRunner::new_with_rng(
+                    Config::default(),
+                    TestRng::from_seed(RngAlgorithm::ChaCha, &[seed; 32]),
+                );
+                (0..n)
+                    .map(|_| strat.new_tree(&mut runner).unwrap().current())
+                    .collect()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
 }
 
 /// [`par_check`] for checks that return a fixed set of counters: their sums,
@@ -245,6 +311,17 @@ pub enum Step {
     /// both arms from the pool, so an arm never owns its producer, and a census
     /// over this corpus found 0 of 82 guard sites with a trapping arm. That
     /// hole is why an untaken `7 / 0` reached production.
+    /// ADR-0053 step 6: a statement guard whose arms act, built at the
+    /// closed effectful `main`'s print points (`effect_dag.rs`): on a pool
+    /// `Bool`, each arm prints up to two pool scalars; `div` is a division
+    /// `(a, b)` one arm (`true`: the true arm) owns and prints; `on_false:
+    /// None` is a missing arm (it passes the token).
+    EffectGuard {
+        c: u8,
+        on_true: Vec<u8>,
+        on_false: Option<Vec<u8>>,
+        div: Option<(u8, u8, bool)>,
+    },
     PhiTrapArm {
         a: u8,
         b: u8,

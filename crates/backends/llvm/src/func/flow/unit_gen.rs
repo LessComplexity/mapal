@@ -113,6 +113,7 @@ impl UnitGen<'_> {
             USrc::Gmem(g) => self.load(*g, t),
             USrc::Index => self.i32_of(t),
             USrc::Law(_) => unreachable!("a law feeds a capture slot"),
+            USrc::Arg(j) => format!("%av{j}"),
         }
     }
 
@@ -125,6 +126,7 @@ impl UnitGen<'_> {
             (c.callee.clone(), c.arg.clone(), c.ret.clone(), c.captures);
         let field_ty = c.field_ty.clone();
         let laws = c.laws.clone();
+        let nums = c.nums.clone();
         let mut fields: Vec<(String, String)> = Vec::new();
         for (s, src) in mb.srcs.iter().enumerate() {
             let s32 = s as u32;
@@ -133,7 +135,15 @@ impl UnitGen<'_> {
                 .iter()
                 .find(|&&(m, sl, _)| m == k && sl == s32)
                 .map(|x| x.2.clone());
-            if s32 < captures {
+            if s32 < captures && nums.contains(&s32) {
+                // `unit-numbers`: a number by value — a device one's element 0.
+                let v = match src {
+                    _ if sub.is_some() => sub.clone().expect("a substituted read"),
+                    USrc::Gmem(g) => self.load(*g, "0"),
+                    other => self.read(other, t, &[]),
+                };
+                fields.push((field_ty[s].clone(), v));
+            } else if s32 < captures {
                 let v = match src {
                     _ if sub.is_some() => sub.clone().expect("a substituted read"),
                     USrc::Gmem(g) => {
@@ -270,8 +280,22 @@ impl UnitGen<'_> {
     pub(super) fn counted(
         &mut self,
         tag: &str,
+        range: (&str, u64, u64),
+        carry: Option<(&str, &str)>,
+        body: &mut dyn FnMut(&mut Self, &str, &str),
+    ) -> Option<String> {
+        self.counted_unrolled(tag, range, carry, 0, body)
+    }
+
+    /// [`Self::counted`] with its trips unrolled `unroll` at a time
+    /// (`llvm.loop.unroll.count`; 0: LLVM's choice) — mojo-gaps
+    /// `stream-regs`: the operands a trip keeps in flight, planned.
+    pub(super) fn counted_unrolled(
+        &mut self,
+        tag: &str,
         (start, stride, n): (&str, u64, u64),
         carry: Option<(&str, &str)>,
+        unroll: u64,
         body: &mut dyn FnMut(&mut Self, &str, &str),
     ) -> Option<String> {
         let pre = self.cur.clone();
@@ -291,7 +315,11 @@ impl UnitGen<'_> {
         self.line(format!("{x}n = add i64 {x}, {stride}"));
         let fin = self.tmp();
         self.line(format!("{fin} = icmp ult i64 {x}n, {n}"));
-        self.line(format!("br i1 {fin}, label %{lp}, label %{end}"));
+        let md = match unroll {
+            0 => String::new(),
+            u => format!(", !llvm.loop !@UNROLL:{u}@"),
+        };
+        self.line(format!("br i1 {fin}, label %{lp}, label %{end}{md}"));
         self.label(&end);
         carry.map(|(t, init)| {
             let r = self.tmp();

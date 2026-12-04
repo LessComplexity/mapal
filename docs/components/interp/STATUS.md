@@ -6,6 +6,11 @@ Spec references: interp/DESIGN.md (increment 1, M1) · ADR-0002 (E1 fueled/Elgot
 Depends on: ir (only — borrowed `&CategoryIr`, never mutated; + `slotmap` for the env/buffer `SecondaryMap`s). Tests also use lower + syntax (dev-deps) for the `parse→lower→run` pipeline.
 Depended on by: rewrite, backend-llvm, backend-cuda, backend-verilog, cli (the differential-test oracle).
 
+## 2026-12-05 update (reconcile)
+
+- Value gate past the range (ADR-0040 amendment): `Bound::past` holds the values beyond the composed bound, tracked case by case from the one value they leave through (`bound/past.rs`); a comparison over a past value decides from both operands' values; a decided guard runs its gated arm aside and selects the join of both arms; a print is widened by its own format at the source.
+- Open (known false rejects, documented in `bound.rs`): an integer or bool a decided guard selects is the exact face's; the case split follows one source only; a join is a hull; an arm that traps or runs past 2^24 steps leaves the value as any value.
+
 ## What works
 
 The fueled reference interpreter (THE ORACLE) — `parse → lower → run` for all nine `examples/*.mapal` produces the exact pinned output:

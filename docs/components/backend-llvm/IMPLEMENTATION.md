@@ -112,7 +112,7 @@
 | parallel `mapal_main` (frame layout/GEPs, task registration, checkpoint/pinned injection, finish) | `src/func/{core,drive,frame}.rs:FnEmit::{emit_parallel,build_frame_layout,materialize_frame_slots,slot}`; `HostEmit`/`CheckpointEmit`/`PinnedEmit`/`FrameLayout` |
 | task fns (Split range loops, Seq chains/folds/pure loops) + host/task walk filter | `src/func/{core,drive}.rs:FnEmit::{emit_task,walk_filtered,bulk_bounds}`; `GuardFlavor` |
 | speculate-and-order guards (record + dummy-zero continue; watermarks; site topo) | `src/func/{core,ops}.rs:FnEmit::{record_trap,emit_watermark,task_site,emit_task_div}` + task arms in `emit_index`/`emit_update`/`emit_arith` |
-| checkpoint injection (earliest task-reading host glue; pre-`LoopEnter` hoist for effectful loops — S24 review find) | `src/func/mod.rs:checkpoint_injection`, `HostEmit::pre_loop`, `walk_filtered` LoopEnter arm |
+| checkpoint injection (earliest task-reading host glue; pre-`LoopEnter` hoist for effectful loops — S24 review find) | `src/func/mod.rs:CheckpointEmit`, `src/func/drive/task.rs:emit_checkpoint`, `HostEmit::pre_loop`, `walk_filtered` LoopEnter arm |
 | packed wait-entry constants `(task<<32)\|threshold` | `src/func/mod.rs:wait_global` |
 | scheduler runtime (pool, rank-seeded deques + stealing, help-first waits, trap flag CAS-min, watermarks, pinning, `MAPAL_PAR`, `GRAIN=4096`) | `crates/mapal-rt/src/lib.rs` (`mapal_par_begin/task/pin/dep/launch/wait/check/trap/watermark/run_pinned/finish`, `Pool`, `Run`) |
 | the deduced task DAG itself (paths, deps, ranks, transitive trap sites, thresholds, pinning, effectful-loop exclusion) | `crates/mapal-ir/src/algo/paths.rs:CategoryIr::path_plan` (+ `fn_trap_capabilities`, `WaitEntry`) |
@@ -166,3 +166,16 @@ located the tile task by the `_slice` suffix — an artifact of *packing*, not o
 threshold it tests. A 4×4's working set is 192 bytes, so that function no longer exists on
 `apple-m4-sme`. It now keys on the **region quantum**, which is what actually says "this is the
 bulk tile task", on either profile and whether or not it packs.
+
+## Added 2026-12-05 — placement descriptor, clock order, carry-through, sm-share, rungs of 2026-11-30
+
+| Map | Signature | Realized at |
+| --- | --- | --- |
+| per-task descriptor (ADR-0054; rung `place-desc`) | serial ns, working set, compute-bound — from the roofline, `footprint_plan` (`Edge::distinct`) and `residence_plan`; emitted as `mapal_par_place` | `crates/backends/llvm/src/func/drive.rs:task_desc`, `crates/backends/llvm/src/func/drive.rs:task_bytes`, `crates/backends/llvm/src/func/drive.rs:task_work`, `crates/backends/llvm/src/func/drive/parallel.rs`, `crates/backends/llvm/src/gpu_arms.rs` |
+| clock order (G5): gated arm keyed at its `Phi`; pinned task at `PathPlan::run_at` | `ParOrder::fired_at`; no watermark inside a gated arm; `task_site` keys the arm's work at its `Phi` | `crates/backends/llvm/src/func/frame.rs:fired_at`, `crates/backends/llvm/src/func/core/packs.rs:task_site`, `crates/backends/llvm/src/emit.rs:parallel_body_sites` |
+| per-site trap position for a shared body | a trap-recording body that sites at several positions stores the running site in thread-local `@mapal_site`; `body_records_trap` is the predicate (with `div_zero_live`), `records_trap` sums it over the body's closure | `crates/backends/llvm/src/func/frame.rs:sets_site`, `crates/backends/llvm/src/func/frame.rs:body_records_trap`, `crates/backends/llvm/src/func/frame.rs:records_trap`, `crates/backends/llvm/src/func/frame.rs:div_zero_live` |
+| carry-through calls (`carry_through`) | a callee leaves a carried-through output in its argument's buffer; a caller whose argument is dead passes its own buffer, else the output storage filled with the argument | `crates/backends/llvm/src/func/frame/carry.rs:carry_of`, `crates/backends/llvm/src/func/frame/carry.rs:carry_here`, `crates/backends/llvm/src/func/frame/carry.rs:carry_holder`, `crates/backends/llvm/src/func/frame/carry.rs:call_in_place`, `crates/backends/llvm/src/func/frame/carry.rs:carry_exit`, `crates/backends/llvm/src/func/frame/carry.rs:call_carries` |
+| rung `sm-share` | a DRAM-bound stream grid whose blocks do not divide over the SMs is priced to its busiest SMs' tail | `crates/backends/llvm/src/rules.rs:sm_share_ns`, `crates/backends/llvm/src/rules.rs:sm_share_tail`, `crates/backends/llvm/src/func/stream/choice.rs:stream_ns` |
+| rung `host-issue` | one more launch the host issues adds `DeviceCost::host_launch_ns` | `crates/backends/llvm/src/profile/device_cost.rs:host_launch_ns` |
+| `reg_cap` / `blocks_for_regs` | the registers `ptxas` leaves a thread at a declared residency, and the residency a register need leaves | `crates/backends/llvm/src/profile/plan.rs:reg_cap`, `crates/backends/llvm/src/profile/plan.rs:blocks_for_regs` |
+| rungs `window-tile`, `k-groups` | register-file window tile; fill-along-k tree inside the block | `crates/backends/llvm/src/func/gpu/window_plan.rs:window_fit`, `crates/backends/llvm/src/func/gpu/window_plan.rs:win_sched`, `crates/backends/llvm/src/func/gpu/kgroup_plan.rs:kgroup_fit` |

@@ -1,0 +1,173 @@
+arch	stem	kernel	rung	check	expected	realized	status
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w	mapal_tile_b1a9c97ad0138a6d	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.c1	mapal_tile_b1a9c97ad0138a6d	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.off-split-skip	mapal_tile_05a32495f9c6b5be	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_blkdec_b1_l4096_bf16w.xref	mapal_tile_05a32495f9c6b5be	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.c1	mapal_tile_21a5e37bcf6ad3f7	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.off-split-skip	mapal_tile_1a90b2286ef5f35a	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b1_l2048_bf16w.xref	mapal_tile_1a90b2286ef5f35a	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l8192	mapal_tile_de0a699c5243ecf8	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=215 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=7 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=48	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=231 flow.sregs=241	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=2 ptx.minnctapersm=2	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	split-skip:on	the slices combine through the ticket (atom.acq_rel add)	ptx.ticket > 0	ptx.ticket=1	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	split-skip:on	the blocks vote on their skipped windows (the block synchronizes)	sass.bar > 0	sass.bar=9	ok
+rtx-5080	pt_llm_dec_b1_l8192.c1	mapal_tile_de0a699c5243ecf8	split-skip:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.off-split-skip	mapal_tile_b197244323930693	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b1_l8192.xref	mapal_tile_c06c79fb0486ce7e	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=147 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=115 flow.sregs=157	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=8 ptx.minnctapersm=5	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048	mapal_tile_8d701498aed7504e	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=147 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=115 flow.sregs=157	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=8 ptx.minnctapersm=5	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.c1	mapal_tile_8d701498aed7504e	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=323 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=108 ptxas.spill_ld=120	MISMATCH
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	stream-regs:off	no planned unroll	flow.unroll_c == 0	flow.unroll_c=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.off-stream-regs	mapal_tile_8d701498aed7504e	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048.xref	mapal_tile_5db044234c8d916c	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=147 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=115 flow.sregs=157	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=8 ptx.minnctapersm=5	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w	mapal_tile_b33269141d1bcda7	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=147 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream-regs:on	the planned count bounds the realized registers	ptxas.regs <= flow.sregs	ptxas.regs=115 flow.sregs=157	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream-regs:on	no spill at the declared residency	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	stream-regs:on	the declared blocks an SM are resident	occ.blocks_per_sm >= ptx.minnctapersm	occ.blocks_per_sm=8 ptx.minnctapersm=5	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.c1	mapal_tile_b33269141d1bcda7	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	the products fold in registers: FFMA where the face contracts (HMMA: stream-mma)	not contract or sass.ffma > 0 or sass.hmma > 0	sass.ffma=323 sass.hmma=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	only stored members leave the kernel: st.global iff a stored member	(ptx.st_global > 0) == (flow.n_store > 0)	ptx.st_global=8 flow.n_store=1	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	an axis-wide member dissolved (the scores never stored)	flow.n_dissolved > 0	flow.n_dissolved=2	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	the windows land by cp.async (sm_80+: LDGSTS)	sass.ldgsts > 0	sass.ldgsts=33	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	the rescale through exp: an exp in the kernel	mod.exp32 > 0	mod.exp32=12	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	the rows synchronize the block	sass.bar > 0	sass.bar=7	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	every member body inlined: no call left in PTX	ptx.call == 0	ptx.call=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream:on	no spill	ptxas.spill_st == 0 and ptxas.spill_ld == 0	ptxas.spill_st=108 ptxas.spill_ld=120	MISMATCH
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	stream-regs:off	no planned unroll	flow.unroll_c == 0	flow.unroll_c=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	lane-stream:off	no lane geometry	flow.stream_lanes == 0	flow.stream_lanes=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.off-stream-regs	mapal_tile_b33269141d1bcda7	split-skip:off	one block a row block: no ticket	ptx.ticket == 0	ptx.ticket=0	ok
+rtx-5080	pt_llm_dec_b32_l2048_f8w.xref	mapal_tile_acd94fabaacfe3d2	stream:off	no streamed unit	flow.stream == 0	flow.stream=0	ok

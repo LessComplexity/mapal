@@ -1,13 +1,49 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="refresh" content="0; url=language-exposition.html">
-<link rel="canonical" href="language-exposition.html">
-<title>Mapal — Language Exposition</title>
+<meta name="color-scheme" content="dark light">
+<title>Mapal — a general-purpose dataflow language</title>
+<meta name="description" content="Mapal: write what your data is and how it flows; the compiler fits that flow onto the hardware. Start with the guide.">
+<link rel="stylesheet" href="guide/guide.css">
+<link rel="next" href="guide/index.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
 </head>
-<body>
-<p><a href="language-exposition.html">Mapal — Language Exposition</a></p>
+<body class="home">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<nav aria-label="Site"><a href="language-exposition.html">Exposition</a><a href="architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<main class="landing" id="main">
+<h1 class="wordmark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></h1>
+<!-- guide:content begin -->
+<p class="tagline">A general-purpose dataflow language.</p>
+<p class="sub">You write what your data is and how it flows; the compiler fits that flow onto the hardware.</p>
+<div class="taste">
+<!-- mapal:hl begin id=src-squares src=docs/guide/programs/squares.mapal show=inline title="A first taste" --><figure class="hl-demo" id="src-squares"><pre class="hl" id="src-squares-src"><code><span class="mp-comment">// Add up the squares of 1 to 10.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// iota makes the numbers 0 to 9; map turns each one into a square.</span>
+    <span class="mp-number">10</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">iota</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">map</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">i</span> <span class="mp-arrow">-&gt;</span> <span class="mp-punctuation">(</span><span class="mp-parameter">i</span> <span class="mp-operator">+</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span> <span class="mp-operator">*</span> <span class="mp-punctuation">(</span><span class="mp-parameter">i</span> <span class="mp-operator">+</span> <span class="mp-number">1</span><span class="mp-punctuation">)</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">squares</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// fold adds the squares up, starting from 0.</span>
+    <span class="mp-punctuation">(</span><span class="mp-number">0</span><span class="mp-punctuation">,</span> <span class="mp-variable">squares</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-keyword">fold</span> <span class="mp-punctuation">{</span>
+        <span class="mp-parameter-declaration">sum</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">s</span> <span class="mp-arrow">-&gt;</span> <span class="mp-parameter">sum</span> <span class="mp-operator">+</span> <span class="mp-parameter">s</span>
+    <span class="mp-punctuation">}</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">total</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">total</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>A first taste — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/squares.mapal"><code>docs/guide/programs/squares.mapal</code></a>, 13 lines</span><button type="button" class="hl-copy" data-copy="src-squares-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-squares kind=cmd file=docs/guide/programs/squares.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp squares.mapal</span>
+385</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p class="start"><a class="btn primary" href="guide/index.html">Start the guide →</a></p>
+<!-- guide:content end -->
+</main>
+<footer class="home-foot">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide/guide.js"></script>
 </body>
 </html>

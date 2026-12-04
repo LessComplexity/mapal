@@ -88,6 +88,11 @@ impl<'a> FnEmit<'a> {
                         bk: step,
                         fly: 1,
                         lsu: b * step / vec(site.a.ck) + nj * step / vec(site.b.ck),
+                        da: 0,
+                        db: 0,
+                        l2: 0,
+                        sm: 0,
+                        kg: 0,
                     };
                     let col = (blocks * site.k * site.c * e) as f64;
                     match blk.stage.get(k).copied().flatten() {
@@ -352,6 +357,14 @@ impl<'a> FnEmit<'a> {
             let (t, v) = self
                 .load_component(source, s)
                 .expect("a captured number loads");
+            let w = self.tmp();
+            self.line(gpu::uniform_to_i64(&w, &v, &t));
+            ptrs.push(w);
+        }
+        // host-issue `unit-numbers`: the host numbers, as the host holds
+        // them at the launch (each made before it: `unit_of`).
+        for &o in &u.args {
+            let (t, v) = self.load_whole(o).expect("a unit's number loads");
             let w = self.tmp();
             self.line(gpu::uniform_to_i64(&w, &v, &t));
             ptrs.push(w);

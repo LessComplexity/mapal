@@ -286,6 +286,9 @@ for spec in "$@"; do
         # cross-arch: `<stem>:<face>:<rung>:force` is the measurement override `--<rung>=force` (`--calls=force`: the
         # chains the price refuses, formed), tag on-<rung>-force.
         if [ "$dir" = force ]; then flag="--$rung=force"; tag="on-$rung-force"; fi
+        # mojo-gaps `lane-stream`: `<stem>:<face>:<flag>=<value>:flag` is the measurement flag `--<flag>=<value>` (a
+        # forced stream geometry `--stream=1x32x1x16x256`), tag on-f-<flag>-<value>.
+        if [ "$dir" = flag ]; then flag="--$rung"; tag=$(tr '=.' '-p' <<< "on-f-$rung"); fi
         f="$OUT/tiles/$stem.mapal"; b="$d/$stem$face"; s="$b.$tag"
         [ "$face" = _tf ] && f=$(tf32_src "$f")
         [ -f "$b.host.ll" ] || emit_one "$f" "$b" "$prof" "$sm" $(flags_of "$face")
@@ -328,7 +331,9 @@ cp "$ROOT/crates/mapal-rt/gpu/mapal_gpu.c" "$ROOT/crates/mapal-rt/gpu/mapal_choi
 # cross-arch: the device calibration box_run.sh runs before the timed sections (the native-gpu profile's properties).
 cp "$ROOT/benches/gpu/calib.cu" "$ROOT/benches/local/exp_calib.cu" "$ROOT/benches/local/tma_calib.cu" "$ROOT/benches/local/ktrace.cpp" "$OUT/"
 # S64: the checker and its inputs, for the box's `exec` / `jit` checks; the torch legs.
-cp "$ROOT/benches/gpu/"{confirm_pick.py,evidence.py,intent.py,sass_stats.py,occ.py,ptx_static.py,cudatool.sh,torch_bench.py,comp_bench.py,triton_kernels.py,comp_build.sh} "$OUT/"
+cp "$ROOT/benches/gpu/"{confirm_pick.py,paired.py,evidence.py,intent.py,sass_stats.py,occ.py,ptx_static.py,cudatool.sh,torch_bench.py,comp_bench.py,triton_kernels.py,comp_build.sh} "$OUT/"
+# competitors: the MAX legs (comp_bench.py family `max`; a missing module is reported unavailable by comp_bench).
+for f in max_legs.py max_llm.py; do [ ! -f "$ROOT/benches/gpu/$f" ] || cp "$ROOT/benches/gpu/$f" "$OUT/"; done
 cp "$ROOT/benches/gpu/capture_images/capture.cpp" "$OUT/"
 if [ ! -d "$OUT/cutlass" ]; then
     git clone -q --depth 1 https://github.com/NVIDIA/cutlass "$OUT/cutlass.git"

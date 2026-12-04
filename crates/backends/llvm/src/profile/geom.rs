@@ -132,6 +132,17 @@ pub struct Geom {
     /// (`func::gpu::K_FILL_PANELS`). A measurement knob: the emulator's
     /// value tests reach the rule at extents it runs.
     pub kfill: u64,
+    /// window-tiles `window-tile`: the window kernel's rows and lanes a
+    /// thread (`R`, `V`); 0 = derived ([`crate::func::gpu::window_fit`]'s
+    /// price). A measurement knob: a forced geometry is taken wherever it
+    /// divides the site, priced or not.
+    pub win_r: u64,
+    pub win_v: u64,
+    /// fill-along-k `k-groups`: the groups a block of the one-cell kernel
+    /// cuts `k` into; 0 = derived ([`crate::func::gpu::kgroup_fit`]'s price).
+    /// A measurement knob: a forced count is taken wherever it divides the
+    /// site, priced or not (1: the one-cell kernel).
+    pub kg: u64,
 }
 
 /// The seed row: every part's table before a search wrote one.
@@ -146,6 +157,9 @@ pub const GEOM: Geom = Geom {
     wg_n: 0,
     wg_groups: 0,
     kfill: 0,
+    win_r: 0,
+    win_v: 0,
+    kg: 0,
 };
 
 /// A `--geom=` override per knob, in [`Geom::NAMES`] order (`None` = the
@@ -153,7 +167,7 @@ pub const GEOM: Geom = Geom {
 pub type GeomOver = [Option<u64>; Geom::NAMES.len()];
 
 impl Geom {
-    pub const NAMES: [&'static str; 10] = [
+    pub const NAMES: [&'static str; 13] = [
         "resident",
         "split",
         "tm",
@@ -164,6 +178,9 @@ impl Geom {
         "wg_n",
         "wg_groups",
         "kfill",
+        "win_r",
+        "win_v",
+        "kg",
     ];
 
     /// The knob called `name`, `None` for an unknown name.
@@ -179,6 +196,9 @@ impl Geom {
             "wg_n" => &mut self.wg_n,
             "wg_groups" => &mut self.wg_groups,
             "kfill" => &mut self.kfill,
+            "win_r" => &mut self.win_r,
+            "win_v" => &mut self.win_v,
+            "kg" => &mut self.kg,
             _ => return None,
         })
     }

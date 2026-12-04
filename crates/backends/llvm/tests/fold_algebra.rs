@@ -12,7 +12,7 @@
 use std::process::Command;
 
 use mapal_backend_llvm::{EmitOpts, emit_with_opts};
-use mapal_interp::run;
+use mapal_interp::run_bound;
 use mapal_ir::{CategoryIr, FuncId, Operation, RowFoldOp};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -208,19 +208,12 @@ fn run_native(clang: &str, ll: &str, tag: &str) -> Option<String> {
 /// The default face's values against the interpreter's: every numeric token
 /// within a relative 1e-4 of the larger magnitude (1e-4 absolute below 1);
 /// identical tokens (an infinity, a NaN) match.
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+///
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), past)
 }
 
 /// The fact's invariants on one graph; returns `(pairs, regroups, tile sites)`.
@@ -311,7 +304,8 @@ fn generated_programs_keep_values_and_invariants() {
         c[3] = def.matches("fmul contract").count();
         c[4] = def.matches(" reassoc").count();
         let Some(clang) = &clang else { return c };
-        let rr = run(&ir, 400_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         // A program the interpreter traps on traps compiled too; one past the
         // interpreter's step budget has no oracle here.
         match rr.outcome {
@@ -332,13 +326,16 @@ fn generated_programs_keep_values_and_invariants() {
         assert_eq!(out(&exact), rr.output, "{tag} exact\n{src}");
         let got = out(&def);
         assert!(
-            within(&got, &rr.output),
+            within(&got, &rr.output, &rr_past),
             "{tag} default\n{got}\n{}\n{src}",
             rr.output
         );
         for off in ["--no-fma-pairs", "--no-fold-regroup"] {
             let ll = emit_with_opts(&ir, &opts(EmitOpts::default(), &[off])).unwrap();
-            assert!(within(&out(&ll), &rr.output), "{tag} {off}\n{src}");
+            assert!(
+                within(&out(&ll), &rr.output, &rr_past),
+                "{tag} {off}\n{src}"
+            );
         }
         c[5] = 1;
         c

@@ -8,7 +8,7 @@
 //! softmax), one phase fewer, values within the bound in every emulator mode.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -64,21 +64,12 @@ fn emission(
     emit_detailed(ir, &opts).expect("emits")
 }
 
-/// Every printed value within `tol` relative (or the same text: `inf`,
-/// `NaN`, `0`).
-fn within(got: &str, want: &str, tol: f64) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-30),
-                    _ => false,
-                }
-        })
+/// Every printed value within `tol` relative of the exact face's (or the
+/// same text: `inf`, `NaN`, `0`): `emu::within_face`, each line's `past` its
+/// composed bound's — a builtin's special value is the same on every face
+/// unless a deviation may decide an overflow (`run_bound`).
+fn within(got: &str, want: &str, tol: f64, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face(got, want, tol, past)
 }
 
 fn field<'l>(line: &'l str, key: &str) -> &'l str {
@@ -212,7 +203,8 @@ fn exact_face_bytes_and_default_bound_on_generated_programs() {
 fn check_exp(clang: &str, p: &testgen::ExpProg) -> [u64; 6] {
     let src = testgen::exp_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
+    let past = emu::past_lines(&bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let want = rr.output.clone();
     for target in ["generic", "rtx-5080"] {
@@ -229,7 +221,7 @@ fn check_exp(clang: &str, p: &testgen::ExpProg) -> [u64; 6] {
     let dev = on.device.as_deref().unwrap_or("");
     let got = emu::run_emulated(clang, &on.text, dev);
     assert!(
-        within(&got, &want, 1e-4),
+        within(&got, &want, 1e-4, &past),
         "default: {got:?} vs {want:?}\n{src}"
     );
     [
@@ -300,7 +292,8 @@ fn rescale_folds_the_sum_beside_the_max() {
     for (rows, len, scaled) in [(3, 1024, true), (1, 2048, false), (2, 512, true)] {
         let src = softmax(rows, len, scaled);
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, bounds) = run_bound(&ir, 2_000_000_000);
+        let past = emu::past_lines(&bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         for s in [2u64, 4, 8] {
             let on = emission(&ir, "rtx-5080", EmitOpts::default(), s, &[]);
@@ -314,7 +307,7 @@ fn rescale_folds_the_sum_beside_the_max() {
             for mode in MODES {
                 let (got, _) = ex.run(&mode);
                 assert!(
-                    within(&got, &rr.output, 1e-4),
+                    within(&got, &rr.output, 1e-4, &past),
                     "rows={rows} s={s} {mode:?}: {got:?} vs {:?}",
                     rr.output
                 );
@@ -324,7 +317,11 @@ fn rescale_folds_the_sum_beside_the_max() {
             assert_eq!(field(&l[0], "phases"), "3");
             assert_eq!(field(&l[0], "laws"), "");
             let got = emu::run_emulated(&clang, &off.text, off.device.as_deref().unwrap());
-            assert!(within(&got, &rr.output, 1e-4), "{got:?} vs {:?}", rr.output);
+            assert!(
+                within(&got, &rr.output, 1e-4, &past),
+                "{got:?} vs {:?}",
+                rr.output
+            );
         }
         let exact = emission(&ir, "rtx-5080", EmitOpts::exact(), 4, &[]);
         assert!(slice_lines(&exact).is_empty());
@@ -393,7 +390,8 @@ fn rescale_over_masked_slices() {
     for seed in ["-1000000000.0", NEG_INF] {
         let src = masked_softmax(512, 150, seed);
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, bounds) = run_bound(&ir, 2_000_000_000);
+        let past = emu::past_lines(&bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         // Row 2 is wholly masked: 0 / 0 under the finite seed, NaN through
         // `−∞ − (−∞)` under the infinite one; rows 0 and 1 finite.
@@ -417,7 +415,7 @@ fn rescale_over_masked_slices() {
             for mode in MODES {
                 let (got, _) = ex.run(&mode);
                 assert!(
-                    within(&got, &rr.output, 1e-4),
+                    within(&got, &rr.output, 1e-4, &past),
                     "seed={seed} s={s} {mode:?}: {got:?} vs {:?}",
                     rr.output
                 );

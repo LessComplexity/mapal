@@ -17,6 +17,15 @@ legs (family, precision):
                                        page, planned per step) and single_prefill_with_kv_cache (prefill, causal).
   trtllm-bf16                          TensorRT-LLM: reported unavailable when `tensorrt_llm` does not import (see
                                        benches/results/evidence/local-rtx-5080/competitors.md for why it is not here).
+  max / max-x3 / max-bf16 (+ -cg)      Modular MAX graphs (kernels in Mojo): the non-LLM rows (max_legs.py), the LLM
+                                       layer rows (max_llm.py, `workload(stem, leg) -> (fn, args)`). `prec=` is the
+                                       REALIZED precision (`fn.prec` / max_llm `prec`: MAX runs f32 matmuls / convs
+                                       on TF32 with no opt-out here), and a `max` leg that realized TF32 prints as
+                                       `leg=max-tf32` / `max-cg-tf32` (names carry the precision, as every leg's do);
+                                       max-x3: Modular's 3-term bf16 split per TF32 matmul / conv (their f32-accuracy
+                                       pattern); -cg: MAX device graphs (Model.capture / replay). A fn may return MAX
+                                       buffers: `fn.outs` maps them to the corner list before the gate; a leg a row
+                                       does not run prints `SKIPPED <reason>`.
 The LLM legs swap kernels into torch_bench.llm_workload (`ops=`): everything else in the layer is the torch leg's.
 FlashAttention / FlashInfer have no f32 kernels: they are bf16 legs only (the `_bf16w` rows' fair legs, the f32 rows'
 bf16 reference). Values: Mapal's printed values (vals/<stem>.txt) as torch_bench gates them, with its tolerance per
@@ -26,7 +35,8 @@ torch stem) against the f64 product of its operands.
 usage: comp_bench.py <reps> <vals dir> <stem>...   (COMP_LEGS=<leg,...>: only those legs)
 prints `comp versions ...`, `comp leg=<leg> unavailable reason=...` per missing package, then per (stem, leg)
 `comp prog=<stem> leg=<leg> family=<family> prec=<f32|tf32|bf16> n= min_ms= med_ms= max_ms= within= maxdev= tol=
-setup_s= peak_mb= values=` (or `... FAILED <error>`).
+setup_s= peak_mb= values= [dev_med_ms=] [form=] samples=<every timed rep, ms, sorted>` (or `... FAILED <error>` /
+`... SKIPPED <reason>`).
 """
 import importlib
 import math
@@ -46,8 +56,10 @@ LEGS = {
     'fa2-bf16': ('fa2', 'bf16'), 'fa3-bf16': ('fa3', 'bf16'), 'flashinfer-bf16': ('flashinfer', 'bf16'),
     'trtllm-bf16': ('trtllm', 'bf16'),
 }
+LEGS.update({'max': ('max', 'f32'), 'max-cg': ('max', 'f32'), 'max-x3': ('max', 'f32'), 'max-x3-cg': ('max', 'f32'),
+             'max-bf16': ('max', 'bf16'), 'max-cg-bf16': ('max', 'bf16')})  # `max`: the realized prec is `fn.prec`
 MODULES = {'triton': 'triton_kernels', 'liger': 'liger_kernel', 'fa2': 'flash_attn', 'fa3': 'flash_attn_interface',
-           'flashinfer': 'flashinfer', 'trtllm': 'tensorrt_llm'}
+           'flashinfer': 'flashinfer', 'trtllm': 'tensorrt_llm', 'max': 'max_legs', 'max_llm': 'max_llm'}
 MOD, MISSING = {}, {}
 
 
@@ -61,8 +73,24 @@ def load(family):
     return MOD.get(family)
 
 
+def max_legs_for(stem):
+    """The MAX legs of a stem: max_llm.py's for the LLM layer rows (its `legs_for(stem)`), max_legs.py's `legs(stem)`
+    for the rest; none when the module is not loaded."""
+    if stem.startswith(('pt_llm_', 'px_llm_')):
+        mod = MOD.get('max_llm')
+        rule = getattr(mod, 'legs_for', None) or getattr(mod, 'legs', None)
+        if rule is None:  # not loaded (reported unavailable) or no rule
+            return []
+        return list(rule(stem))
+    return MOD['max'].legs(stem) if MOD.get('max') is not None else []
+
+
 def legs_for(stem):
     """The legs that apply to a stem at its precision (+ the bf16 reference legs of an f32 model-scale row)."""
+    return base_legs_for(stem) + max_legs_for(stem)
+
+
+def base_legs_for(stem):
     tf = stem.endswith('_tf32')
     base = stem.removesuffix('_tf32').removesuffix('_bf16w')
     w16 = stem.endswith('_bf16w')
@@ -241,25 +269,44 @@ def main():
     for stem in stems:
         llm = stem.startswith(('pt_llm_', 'px_llm_'))
         scale = llm or stem.startswith('pt_pj_')
+        if MOD.get('max') is not None:
+            for leg, why in MOD['max'].skipped(stem):
+                if not keep or leg in keep:
+                    print(f'comp prog={stem} leg={leg} family=max prec=f32 SKIPPED {why}', flush=True)
         for leg in legs_for(stem):
             fam, prec = LEGS[leg]
-            if (keep and leg not in keep) or not load(fam):
+            mod = 'max_llm' if fam == 'max' and llm else fam  # the LLM rows' MAX legs: max_llm.py
+            if (keep and leg not in keep) or not load(mod):
                 continue
             tf = prec == 'tf32'
             torch.backends.cuda.matmul.allow_tf32 = tf
             torch.backends.cudnn.allow_tf32 = tf
             tol = 5e-2 if prec == 'bf16' else 1e-2 if scale and tf else 1e-3
             fn = args = outs = None
+            shown = leg
             try:
                 if dev == 'cuda':
                     torch.cuda.empty_cache()
                     base_b = torch.cuda.memory_allocated()
                 t0 = time.perf_counter()
-                fn, args = llm_leg(stem, leg, fam, prec) if llm else gemm_leg(stem, prec)
+                if fam == 'max':  # MAX: the module's own workload; its realized precision decides the tolerance
+                    fn, args = MOD[mod].workload(stem, leg)
+                    prec = getattr(fn, 'prec', None) or (MOD[mod].prec(stem, leg) if hasattr(MOD[mod], 'prec')
+                                                         else prec)
+                    # torch_bench's tolerance rule at the realized precision (TF32's 1e-2 at model scale only, as
+                    # every other leg's): a TF32 leg past 1e-3 on a suite row is `within=no`, as triton-tf32 is there
+                    tol = 5e-2 if prec == 'bf16' or stem.endswith('_bf16') else 1e-2 if scale and prec == 'tf32' \
+                        else 1e-3
+                    shown = f'{leg}-tf32' if prec == 'tf32' and 'tf32' not in leg else leg  # the realized name
+                    if hasattr(MOD[mod], 'label'):  # a measurement flag's arm keeps its own name (max_llm `-np1`)
+                        shown = MOD[mod].label(shown)
+                else:
+                    fn, args = llm_leg(stem, leg, fam, prec) if llm else gemm_leg(stem, prec)
                 if dev == 'cuda':
                     torch.cuda.synchronize()
                     torch.cuda.reset_peak_memory_stats()
                 outs = fn(*args)  # the first call: autotuning, JIT, plans
+                outs = fn.outs(outs) if hasattr(fn, 'outs') else outs  # a MAX leg's buffers -> the corner list
                 setup = time.perf_counter() - t0
                 if stem.startswith('mm_'):
                     ok, dv = gate_f64(stem, outs, tol)
@@ -269,13 +316,17 @@ def main():
                 outs = None
                 ts = tb.timed(fn, args, reps, flush)
                 peak = (torch.cuda.max_memory_allocated() - base_b) / 2 ** 20 if dev == 'cuda' else float('nan')
-                print(f'comp prog={stem} leg={leg} family={fam} prec={prec} n={len(ts)} min_ms={ts[0]:.4f} '
+                print(f'comp prog={stem} leg={shown} family={fam} prec={prec} n={len(ts)} min_ms={ts[0]:.4f} '
                       f'med_ms={ts[len(ts) // 2]:.4f} max_ms={ts[-1]:.4f} within={ok} maxdev={dv:.3e} tol={tol:g} '
                       f'setup_s={setup:.1f} peak_mb={peak:.1f} values={",".join(f"{v:.6g}" for v in vals)}'
-                      f'{tb.dev_med()}', flush=True)
+                      f'{tb.dev_med()}{f" form={fn.form}" if hasattr(fn, "form") else ""} '
+                      f'samples={",".join(f"{t:.4f}" for t in ts)}', flush=True)
             except Exception as ex:  # noqa: BLE001 — one leg's failure is a row, not the session
-                print(f'comp prog={stem} leg={leg} family={fam} prec={prec} FAILED {type(ex).__name__}: '
-                      f'{str(ex)[:200]}', flush=True)
+                if type(ex).__name__ == 'Skip':  # a MAX leg this row does not run, with the reason
+                    print(f'comp prog={stem} leg={leg} family={fam} prec={prec} SKIPPED {ex}', flush=True)
+                else:
+                    print(f'comp prog={stem} leg={leg} family={fam} prec={prec} FAILED {type(ex).__name__}: '
+                          f'{str(ex)[:200]}', flush=True)
             fn = args = outs = None
 
 

@@ -321,6 +321,11 @@ fn shape(blocks: u64, s: u64, comb: PlanComb) -> PlanShape {
         bk: 16,
         fly: 1,
         lsu: 0,
+        da: 0,
+        db: 0,
+        l2: 0,
+        sm: 0,
+        kg: 0,
     }
 }
 
@@ -722,4 +727,29 @@ fn split_price_replays_the_mm16_sweep() {
             p.name
         );
     }
+}
+
+/// mojo-gaps `stream-regs`: [`Gpu::reg_cap`] is the cap `ptxas` sets a
+/// thread at `.maxntid T .minnctapersm N` — `benches/gpu/regcap.py` on
+/// `sm_120` (ptxas 13.5; the probe kernel needs 245 registers, so a cap
+/// above 248 reads 248), every point equal; and [`Gpu::blocks_for_regs`]
+/// is the residency it leaves: the decode stream's 64-thread blocks hold
+/// 168 registers at 5 an SM (the spill: 212 needed), 248 at 4.
+#[test]
+fn reg_cap_is_ptxas_cap() {
+    const PROBE: &str = "32 1 248 32 2 248 32 3 248 32 4 248 32 5 248 32 6 248 32 7 248 32 8 248 32 10 168 32 12 168 64 1 248 64 2 248 64 3 248 64 4 248 64 5 168 64 6 168 64 7 128 64 8 128 64 10 96 64 12 80 96 1 248 96 2 248 96 3 168 96 4 168 96 5 128 96 6 96 96 7 80 96 8 80 96 10 64 96 12 56 128 1 248 128 2 248 128 3 168 128 4 128 128 5 96 128 6 80 128 7 72 128 8 64 128 10 48 128 12 40 192 1 248 192 2 168 192 3 96 192 4 80 192 5 64 192 6 56 192 7 40 192 8 40 256 1 248 256 2 128 256 3 80 256 4 64 256 5 48 256 6 40 384 1 168 384 2 80 384 3 56 384 4 40 512 1 128 512 2 64 512 3 40 ";
+    let g = RTX_5080.gpu().unwrap();
+    let v: Vec<u64> = PROBE
+        .split_whitespace()
+        .map(|x| x.parse().unwrap())
+        .collect();
+    assert_eq!(v.len(), 3 * 61);
+    for p in v.chunks(3) {
+        let (t, n, regs) = (p[0], p[1], p[2]);
+        assert_eq!(g.reg_cap(t, n).min(248), regs, "T={t} N={n}");
+    }
+    assert_eq!(g.reg_cap(64, 5), 168);
+    assert_eq!(g.blocks_for_regs(64, 212), 4);
+    assert_eq!(g.blocks_for_regs(64, 168), 6);
+    assert_eq!(g.blocks_for_regs(1024, 256), 0);
 }

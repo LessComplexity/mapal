@@ -167,6 +167,7 @@ pub(super) fn detect() -> Option<TargetProfile> {
         name: "native",
         l2_bytes: sysfs_u64(&format!("{l2}/size"))?,
         l2_cores: (count(&format!("{l2}/shared_cpu_list")) / smt).max(1),
+        smt: smt.max(1),
         // Linux EXPOSES the set count, so it is read rather than derived —
         // the macOS page heuristic is a fallback for a host that hides it, and
         // must never shadow a readable truth (`L1d`).

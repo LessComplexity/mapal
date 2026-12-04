@@ -51,7 +51,9 @@ pub(crate) use self::search::{
 use self::site::ORDER;
 use self::site::stores_col;
 #[allow(unused_imports)]
-pub use self::site::{ColScope, OrderScope, WarmScope, site_of, warm_of, warm_sites};
+pub use self::site::{
+    ColScope, OrderScope, WarmScope, site_of, warm_known, warm_of, warm_scoped, warm_sites,
+};
 
 use crate::func::gpu::{
     self, Arithmetic, Combine, Launch, NAIVE_THREADS, cell_blocks, elem_bytes_of, fill_grid,

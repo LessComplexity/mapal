@@ -28,6 +28,7 @@ use crate::graph::{CategoryIr, FuncId, MorphismId, ObjectId, ObjectKind, Operati
 use crate::ty::{self, Ty, Value};
 
 mod flow_checks;
+mod token_forks;
 
 use self::flow_checks::*;
 
@@ -47,12 +48,19 @@ pub enum IrViolation {
     ReturnHasOutEdges(ObjectId),
     /// `op == Output` whose target is not a Return, or ty mismatch.
     BadOutput(MorphismId),
-    /// I4: a token-bearing object with >1 token consumer outside the loop fork.
+    /// I4′ (ADR-0053 D6): a token-bearing object whose token consumers' walks
+    /// do not combine into one (a `Phi` meet or the loop fork).
     TokenNotLinear(ObjectId),
     /// I4b: a token-bearing non-Return object with no token consumer.
     TokenDropped(ObjectId),
-    /// I4: a `Phi` selecting a token-bearing ty.
-    TokenInPhi(MorphismId),
+    /// I1 / I4′: a token-bearing `Phi` that is not a builder triple or not the
+    /// meet of one token fork. Twin of [`crate::IrError::TokenPhiNotJoin`].
+    TokenPhiNotJoin(MorphismId),
+    /// I3: an arm's token-operation result escaping past the arms' meet other
+    /// than through its slot (the `Phi`), or computed after it (from both
+    /// arms' results, or with a value downstream of the `Phi`). Twin of
+    /// [`crate::IrError::EffectEscapesArm`].
+    EffectEscapesArm(MorphismId),
     /// I4: a token inside a Map/Fold body.
     TokenInBody(FuncId),
     /// §8: a loop-carried token with a token-free exit payload.
@@ -277,7 +285,9 @@ fn edge_type_ok(ir: &CategoryIr, m: &crate::graph::Morphism, sty: &Ty, tty: &Ty)
         // ADR-0042 / ADR-0046: a math builtin keeps its float width.
         Operation::Math(_) => matches!(sty, Ty::Float { bits: 32 | 64 }) && sty == tty,
         Operation::Eq | Operation::Neq => two_tuple(sty)
-            .map(|(a, b)| a == b && (a.is_numeric() || *a == Ty::Bool) && *tty == Ty::Bool)
+            .map(|(a, b)| {
+                a == b && (a.is_numeric() || matches!(a, Ty::Bool | Ty::Str)) && *tty == Ty::Bool
+            })
             .unwrap_or(false),
         Operation::Lt | Operation::Gt | Operation::Le | Operation::Ge => two_tuple(sty)
             .map(|(a, b)| a == b && a.is_numeric() && *tty == Ty::Bool)
@@ -304,10 +314,10 @@ fn edge_type_ok(ir: &CategoryIr, m: &crate::graph::Morphism, sty: &Ty, tty: &Ty)
         Operation::Narrow => *sty == Ty::f32() && matches!(tty, Ty::Narrow(_)),
         Operation::Phi => match sty {
             Ty::Tuple(ts) if ts.len() == 3 => {
-                ts[0] == ts[1]
-                    && ts[2] == Ty::Bool
-                    && &ts[0] == tty
-                    && !ty::ty_contains_token(&ts[0])
+                // ADR-0053 I1: a token-bearing `T` is admitted here; whether
+                // the triple is a builder triple and its slots one fork's
+                // meet is `check_tokens`' (I4′, `TokenPhiNotJoin`).
+                ts[0] == ts[1] && ts[2] == Ty::Bool && &ts[0] == tty
             }
             _ => false,
         },
@@ -566,37 +576,41 @@ fn product_pair_shape_ok(ir: &CategoryIr, ty: &Ty, ins: &[MorphismId]) -> bool {
     true
 }
 
-/// I9s: `Str` may appear only as a Constant ty or the second component of a
-/// `(IoToken, Str)` print pair. Re-derived from product membership.
+/// I9s: `Str` may appear only as a Constant ty, the second component of a
+/// `(IoToken, Str)` print pair, or a component of the `(Str, Str)` pair string
+/// equality (`Eq` / `Neq`) reads. Re-derived from product membership.
 fn check_str(ir: &CategoryIr, v: &mut Vec<IrViolation>) {
-    for (id, obj) in ir.objects() {
-        match &obj.ty {
-            // A bare Str object is fine only if it is a Constant (the literal).
-            Ty::Str => {
-                if obj.kind != ObjectKind::Constant {
-                    // A Str-typed temporary is only legitimate as the value
-                    // feeding a print pair — but as a standalone object that is
-                    // still just a Str scalar (the Constant). A non-constant Str
-                    // scalar would be a lowering bug; flag it.
-                    v.push(IrViolation::StrOutsidePrint(id));
-                }
-            }
-            // The print pair: (IoToken, Str) is allowed; any other product
-            // containing Str is not.
-            Ty::Tuple(ts) => {
-                if ts.iter().any(ty::ty_contains_str) {
-                    let is_print_pair = ts.len() == 2 && ts[0] == Ty::IoToken && ts[1] == Ty::Str;
-                    if !is_print_pair {
-                        v.push(IrViolation::StrOutsidePrint(id));
-                    }
-                }
-            }
-            other => {
-                if ty::ty_contains_str(other) {
-                    v.push(IrViolation::StrOutsidePrint(id));
-                }
-            }
+    for (id, _) in ir.objects() {
+        if !str_admitted(ir, id) {
+            v.push(IrViolation::StrOutsidePrint(id));
         }
+    }
+}
+
+/// I9s for one object — the predicate `validate` and `seal` share: a bare
+/// `Str` is a Constant (the literal); a product holding `Str` is the print pair
+/// `(IoToken, Str)` or the `(Str, Str)` pair string equality reads — it has a
+/// consumer and every one is `Eq` / `Neq`; no other ty holds `Str`.
+pub(crate) fn str_admitted(ir: &CategoryIr, id: ObjectId) -> bool {
+    let Some(obj) = ir.object(id) else {
+        return true;
+    };
+    match &obj.ty {
+        Ty::Str => obj.kind == ObjectKind::Constant,
+        Ty::Tuple(ts) if ts.iter().any(ty::ty_contains_str) => {
+            let print_pair = ts.len() == 2 && ts[0] == Ty::IoToken && ts[1] == Ty::Str;
+            let readers = ir.out_edges(id);
+            let eq_pair = ts.len() == 2
+                && ts[0] == Ty::Str
+                && ts[1] == Ty::Str
+                && !readers.is_empty()
+                && readers.iter().all(|&m| {
+                    ir.morphism(m)
+                        .is_some_and(|m| matches!(m.op, Operation::Eq | Operation::Neq))
+                });
+            print_pair || eq_pair
+        }
+        other => !ty::ty_contains_str(other),
     }
 }
 
@@ -677,6 +691,8 @@ mod enumerate_bound_twin;
 mod erased_capture_twin;
 #[cfg(test)]
 mod iota_count_twin;
+#[cfg(test)]
+mod str_pair_twin;
 #[cfg(test)]
 mod typing_table_golden;
 #[cfg(test)]

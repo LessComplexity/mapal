@@ -96,7 +96,7 @@ pub(super) fn tail_is_value(chain: &Chain) -> bool {
         Some(s) => {
             !matches!(
                 s.kind,
-                StageKind::Ret { .. } | StageKind::LoopJump | StageKind::Bind { .. }
+                StageKind::Ret { .. } | StageKind::LoopJump { .. } | StageKind::Bind { .. }
             ) && !matches!(&s.kind, StageKind::Expr(e) if is_print_or_sink(e))
         }
     }
@@ -222,31 +222,25 @@ pub(super) fn arm_final_chain(payload: &ArmPayload) -> Option<&Chain> {
     }
 }
 
-/// Whether an arm payload is a routing arm (headless chain ending in LoopJump).
-pub fn arm_is_routing(payload: &ArmPayload) -> bool {
-    let final_chain: Option<&Chain> = match payload {
-        ArmPayload::Chain(c) => Some(c),
-        ArmPayload::Block(b) => match b.items.last() {
-            Some(BlockItem::Stmt(s)) => {
-                if let StmtKind::Chain(c) = &s.kind {
-                    // last item is a chain; but block tail wins if present
-                    if b.tail.is_some() {
-                        b.tail.as_ref()
-                    } else {
-                        Some(c)
-                    }
-                } else {
-                    b.tail.as_ref()
-                }
-            }
-            _ => b.tail.as_ref(),
-        },
-    };
-    match final_chain {
-        Some(c) => {
-            c.head.is_none()
-                && matches!(c.stages.last().map(|s| &s.kind), Some(StageKind::LoopJump))
+/// Whether an arm payload is a routing arm: its control ends in a jump —
+/// `-> loop` / `-> :label` as its final chain, or through a trailing labeled
+/// block ([`crate::labels::arm_target`], ADR-0012).
+pub fn arm_is_routing(source: &str, payload: &ArmPayload) -> bool {
+    crate::labels::arm_target(source, payload).is_some() || holds_arrow(source, payload)
+}
+
+/// Whether the arrow back stands among the arm's own steps (drift-map D8.4:
+/// anywhere among them — the steps after it still run).
+fn holds_arrow(source: &str, payload: &ArmPayload) -> bool {
+    let arrow = |c: &Chain| crate::labels::bare_arrow(source, c).is_some();
+    match payload {
+        ArmPayload::Chain(c) => arrow(c),
+        ArmPayload::Block(b) => {
+            b.tail.as_ref().is_some_and(arrow)
+                || b.items.iter().any(|it| match it {
+                    BlockItem::Stmt(s) => matches!(&s.kind, StmtKind::Chain(c) if arrow(c)),
+                    _ => false,
+                })
         }
-        None => false,
     }
 }

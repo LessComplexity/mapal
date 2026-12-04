@@ -1,0 +1,9 @@
+// A function that calls itself.
+fn factorial(n: i32) -> i32 {
+    n - 1 -> factorial -> rest;
+    n * rest -> ret;
+}
+
+fn main() {
+    5 -> factorial -> println;
+}

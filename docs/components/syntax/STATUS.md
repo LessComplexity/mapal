@@ -13,6 +13,12 @@ Last updated: 2026-08-02 · **S48 B2 (review release blocker)**: a guard block m
 Spec references: user-guide.md §3 (Syntax reference) + ADR-0005 (a flow is a statement; E4) + ADR-0009 (map/fold postfix block) + ADR-0010 (guard-arrow lexing) + ADR-0011 (Core loops are `loop` only) as amended by ADR-0012 (labeled blocks `:label { … }` / jumps `-> :label;`; `Ident {` is always a struct literal) + ADR-0019 (`seq { … }` is a statement block `StageKind::SeqBlock`, not a fanout kind; P0117) + `docs/components/lower/plans/plan-time-builtin.md` (`()` → `ExprKind::Unit`, the `() -> time` head). Supporting: architecture.md §2.2.1–§2.2.2 (lexer + recursive-descent parser, minimal parse tree), ADR-0008 (error recovery + structured diagnostics, binding), ADR-0006 (`type` keyword, `category` reserved).
 Depends on: (none) Depended on by: lower, cli
 
+## 2026-12-05 update (reconcile)
+
+- String-literal guard arms and labeled blocks are in Core (ADR-0052, accepted). A guard arrow on one line is a one-line guard, and several on one scrutinee chain into one statement guard (ADR-0053 D10): lexer `one_line_gate`, parser one-line stage, P0016 and the P0004 hints; the formatter keeps the arrow inline.
+- A chain ends at an arrow back that follows a guard's `}` (`arrow_back_after_guard`). An unclosed string arm literal reports L0002 and no P0115; the block after a stray arrow that drew P0004 skips P0115.
+- Open: the brace-less flow after an arrow (ADR-0053 D10's rejected alternative); the language-spec patches of ADR-0053 step 6 (`docs/syntax.md`, category-ir 4.6) are the user's.
+
 ## What works
 
 - **P1 frontend complete: lexer + parser.** `lex(source) -> LexOutput` and `parse(source) -> ParseOutput` (total, pure, error-recovering; merged span-sorted diagnostics).

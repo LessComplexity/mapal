@@ -574,6 +574,189 @@ macro_rules! device_rounds {
             /// (a 512-row one-row projection: 6 warps an SM). Off
             /// (`--gpu-off=fly-unroll`): every lane loop `NAIVE_UNROLL`.
             pub fly_unroll: bool,
+            /// window-tiles `window-tile`: a site the tile does not take whose
+            /// operand's axes overlap (a window: [`mapal_ir::TileSite::overlaps`] —
+            /// a FIR's `s[t + k]`, a convolution's rows and tap rows) runs the
+            /// register-blocked window kernel: a thread folds `R × V` cells, sized
+            /// from the register file ([`profile::Gpu::regs_per_sm`] over the block's
+            /// threads), its taps unrolled, each operand's distinct elements over the
+            /// thread's block ([`mapal_ir::TileSite::distinct`]) loaded once (16-byte
+            /// vectors where the layout proves them) — where the cost model prices it
+            /// below one cell a thread (`func::gpu::window_fit`). Off
+            /// (`--gpu-off=window-tile`): one cell a thread, both operands loaded at
+            /// every tap (0.5 FFMA a load).
+            pub window_tile: bool,
+            /// window-tiles `clock-fence` (a rewrite arm, `mapal_rewrite::RewriteOpts`):
+            /// map fusion merges no two maps on either side of a clock read
+            /// ([`mapal_ir::CategoryIr::clock_epoch`]) — work the program places
+            /// before `time` stays before it, as the zero hoist never crosses a
+            /// clock read (`ewconvew`: its image's generator ran inside the timed
+            /// region, fused into the map after the read). clock-order: nor does
+            /// CSE (a warm-up call and the timed call of one helper), and no
+            /// launch takes members of two epochs — a `flow` unit, an epilogue
+            /// chain, a linear site table — nor does a `horizontal` group or a
+            /// `calls` chain run past a clock read or a loop reading it. Every
+            /// target. Off (`--gpu-off=clock-fence`, read where the emitter
+            /// rewrites): all of those across a clock read.
+            pub clock_fence: bool,
+            /// window-tiles `distinct-price`: the cost model's operand bytes are
+            /// each operand's distinct elements over the site
+            /// ([`mapal_ir::TileSite::distinct_whole`]) — a window's run (a FIR's
+            /// signal once, not `k` times), a mixed-radix site's batched operand
+            /// once per panel (the decode scores' K: 256 panels, not one) — in
+            /// `plan_shape`'s DRAM floor and the placement's `site_bytes`. Off
+            /// (`--gpu-off=distinct-price`): the dense view, `rows · k` and `k · c`.
+            pub distinct_price: bool,
+            /// fill-along-k `k-groups`: an under-filled one-cell kernel (its grid
+            /// below the part's [`profile::Gpu::fill_warps`]) on the free face cuts
+            /// each cell's fold inside the block — `kg` groups of `256 / kg` cells,
+            /// group `q` folding the `q`-th `k / kg` run in order, the partials
+            /// combined by a shared-memory tree of `log₂ kg` barriers before one
+            /// plain store: no zero pass, no atomics, one unsplit launch (it
+            /// merges, kernel-merging `horizontal`) — where the cost model prices
+            /// it below one chain a cell (`func::gpu::kgroup_fit`); the cost model
+            /// prices a one-cell kernel's block by the distinct bytes it streams at
+            /// the rate one SM streams alone (`DeviceCost::sm_bytes_per_ns`) after
+            /// the loaded latency. Off (`--gpu-off=k-groups`): one chain a cell, its
+            /// latency chain one trip in flight (the decode step's retained K / V
+            /// row: one block a matrix).
+            pub k_groups: bool,
+            /// mojo-gaps `stream-regs`: a streamed unit's register need is
+            /// planned against the cap its declared residency leaves a thread
+            /// ([`profile::Gpu::reg_cap`]: each scheduler's partition of the
+            /// register file over its warps) — the FFMA loops' unroll
+            /// (`llvm.loop.unroll.count`) sized so the operands they keep in
+            /// flight fit it, the residency lowered where even one step does
+            /// not, and [`FnEmit::stream_ns`] pricing that residency. Off
+            /// (`--gpu-off=stream-regs`): the old count (no window in flight),
+            /// the whole register file over the block's threads, LLVM's
+            /// unroll (the decode stream `b4xkb16:rt1g16t64`: 212 registers
+            /// needed, 168 left at `.minnctapersm 5`, 108 B spilled).
+            pub stream_regs: bool,
+            /// mojo-gaps `lane-stream`: a stream unit's few-row blocks may
+            /// hold more threads than their row groups — the producer's
+            /// products along its own `k` (`lanes` threads a key, a
+            /// butterfly), the cells and folds a lane a key in `rep` copies,
+            /// each copy's consumer over its share of the window's keys,
+            /// summed after the last window ([`crate::func::stream`]
+            /// `Stream::lanes`): a one-query decode row walks its keys over
+            /// a split of many blocks of 128–256 threads instead of one warp.
+            /// Default on: the stream rule prices it with the other
+            /// geometries. Off (`--gpu-off=lane-stream`): no such geometry.
+            pub lane_stream: bool,
+            /// mojo-gaps `split-skip`: R3's split of a stream's windows over
+            /// blocks where a mask skips its wholly masked windows (a decode
+            /// row's keys past its position) — the rotated windows from the
+            /// row block's band in slices, each block walking its slice's
+            /// visible windows and voting on the rest by its own states (a
+            /// masked term its running extreme absorbs the row's does:
+            /// admitted only where every law is a rescale, or a factor
+            /// applied after the combine). Default on: the stream rule
+            /// prices the split. Off (`--gpu-off=split-skip`): a masked
+            /// stream is one block a row block.
+            pub split_skip: bool,
+            /// endcheck-regressions `sm-share`: a DRAM-bound stream grid
+            /// whose blocks do not divide over the SMs is priced to its
+            /// busiest SMs' tail ([`crate::rules::sm_share_ns`]): a
+            /// saturated DRAM serves each SM one share whatever its
+            /// blocks, so the SMs carrying a block fewer finish first and the
+            /// busiest run their last block's worth alone at their own pace
+            /// (the decode stream's 256 blocks over 84 SMs: 4 SMs of 4 blocks
+            /// ended 46 µs after the 80 of 3). Default on: the stream rule
+            /// weighs it against the split windows' multi-wave grids. Off
+            /// (`--gpu-off=sm-share`): every block served alike, all finishing
+            /// together.
+            pub sm_share: bool,
+            /// host-issue `unit-numbers`: a cell map that reads numbers joins a flow
+            /// unit — a host number (a loop counter) as the launch's by-value argument,
+            /// a device-made number as a member's per-row value (a whole fold of the
+            /// same unit) or its one-element buffer — and a whole fold reading a
+            /// member grows the unit (a softmax's `max → exp → Σ` of one trip, one
+            /// block). Off (`--gpu-off=unit-numbers`): such a cell launches alone,
+            /// a unit grows through maps only.
+            pub unit_numbers: bool,
+            /// host-issue `host-issue`: the launch decisions that priced a launch's
+            /// device boundary alone price the host's issue of it too
+            /// ([`crate::profile::DeviceCost::host_launch_ns`]: one more launch adds
+            /// the longer of its boundary and the issue the op before it leaves
+            /// uncovered) — a sliced unit's phases as launches against one launch,
+            /// a retained row's split against its added operations. Off
+            /// (`--gpu-off=host-issue`): the device boundary alone.
+            pub host_issue: bool,
+            /// cpu-track `panel-split`: a packed host tile site (its `b` row-invariant,
+            /// `TileSite::row_reuse` = `Invariant`) dispatched across lanes is cut along
+            /// the axis `b` varies on — its column panels — not into row-major cell
+            /// ranges: the slice space is panel-major (`(jt, i)`, quantum one register
+            /// block of rows), and each slice packs the panels it consumes into its
+            /// own lane's buffer (`mapal_rt_lane_buf`) in its prologue: no pack wave,
+            /// no shared packed buffer, a panel written into and read from one core's
+            /// L2. Off (`--gpu-off=panel-split`): row-major slices over one shared
+            /// buffer a separate pack task fills (each slice re-reads every panel).
+            pub panel_split: bool,
+            /// cpu-track `pack-deps`: a separate pack task (a packed site without
+            /// `panel-split`) waits only on the tasks that write the bytes it reads
+            /// (`b`'s producer, through `access_plan`), not on every dependency of
+            /// the tile task it feeds (a network's layer-2 weight pack waited on
+            /// layer 1's capture record). Off (`--gpu-off=pack-deps`): the tile
+            /// task's dependencies.
+            pub pack_deps: bool,
+            /// cpu-track `line-align`: the parallel flavor's `%Frame` puts every
+            /// bulk array on a cache line (`TargetProfile::l1d` line bytes, or the
+            /// vector width when wider) and is allocated at that alignment. Off
+            /// (`--gpu-off=line-align`): fields at their element alignment, the
+            /// block at the struct's (8).
+            pub line_align: bool,
+            /// cpu-track `panel-kc`: a `panel-split` slice whose panel is deeper
+            /// than half of one core's L2 (`TargetProfile::panel_kc`: `k · TJ ·
+            /// elem` past it) sweeps its rows once per k-block of that depth, the
+            /// partial sums parked in `out` between blocks (the KC nest's
+            /// machinery) — the block's slab stays in L2 across the rows. Off
+            /// (`--gpu-off=panel-kc`): the whole-K panel, re-read by every row
+            /// block from wherever it was evicted to. **Default off** (forced on by
+            /// `--gpu-on=panel-kc` only): measured slower where it fires (4096², 32
+            /// lanes: 26.8 vs 20.8 ms; open).
+            pub panel_kc: bool,
+            /// cpu-track `core-lanes`: a `panel-split` tile whose one-lane roofline
+            /// is compute-bound runs one executor a physical core: `cores − 1`
+            /// lanes and the host (`TargetProfile::cores`: the pool's lanes over
+            /// `smt`), registered so (`mapal_par_core_lanes`): the runtime pins
+            /// each of its lanes to its own core of the cores-first order only
+            /// while it runs the task (`pin-task`, `mapal-rt` `topo.rs`).
+            /// Off (`--gpu-off=core-lanes`): the whole pool, nothing pinned.
+            pub core_lanes: bool,
+            /// `pin-task` `core-shared`: the `core-lanes` rule on a shared-pack
+            /// tile too (`b` packed once by its pack task, `packing_site` without
+            /// `panel-split`) — the same micro-kernel, its one-lane roofline the
+            /// same test. Off (`--gpu-off=core-shared`): `core-lanes` on
+            /// `panel-split` tiles alone (with `core-lanes` off: neither).
+            pub core_shared: bool,
+            /// cpu-track `unsigned-div`: an integer `/` or `%` by a positive
+            /// constant whose dividend `bounds_proof` ranges at ≥ 0 where it runs
+            /// (`BoundsProof::dividend_range`) lowers to `udiv` / `urem` — equal
+            /// values, no sign fix-up (host and device). Off
+            /// (`--gpu-off=unsigned-div`): `sdiv` / `srem` from the type alone.
+            pub unsigned_div: bool,
+            /// cpu-track `move-nest`: a move panel (`MoveSite` × `move_block`) is
+            /// walked as the loop nest over its digits — panel, panel row, lane,
+            /// the cell `(rb·b + dr)·w + cb·b + dc` — its slices registered on
+            /// whole panels (quantum `b²`), not as one flat counter split into
+            /// six digits every element. Off (`--gpu-off=move-nest`): the flat
+            /// permutation.
+            pub move_nest: bool,
+            /// cpu-track `window-ssa`: the host FIR window rung's full block
+            /// carries its `TI × TJ` accumulators in SSA (a `<TJ x elem>` `phi`
+            /// a subrow, one vector store each) instead of a scratch array the
+            /// lane loops seed, update and copy out. Off (`--gpu-off=window-ssa`):
+            /// the scratch.
+            pub window_ssa: bool,
+            /// ADR-0054 `place-desc`: each split task the roofline estimates
+            /// carries its placement descriptor (`mapal_par_place`: serial ns at
+            /// one lane, bytes, compute-bound) — the runtime spreads a
+            /// bandwidth-bound task past the anchor domain's L3 over the domains
+            /// and moves a lane only for a task whose share pays the move. Off
+            /// (`--gpu-off=place-desc`): no descriptor, every task on the order's
+            /// prefix.
+            pub place_desc: bool,
             /// ADR-0050 C4 `machine-place`: a tile site's launch is the machine
             /// model's search ([`crate::place::placed`]: the schedule the one
             /// evaluator prices lowest over every lowering's space, through the

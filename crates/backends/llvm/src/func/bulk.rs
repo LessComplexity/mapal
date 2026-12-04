@@ -195,6 +195,15 @@ impl<'a> FnEmit<'a> {
                 && !self.device.contains_key(m)
                 && packing_site(&site, self.profile, self.contract)
             {
+                if self.split_range
+                    && self.panel_split_site(&site)
+                    && !self.retain.contains_key(target)
+                {
+                    // cpu-track `panel-split`: the slice packs its own panels.
+                    let packed = self.lane_panel_buffer(&site);
+                    self.emit_tiled_map(source, target, &site, Some(packed));
+                    return;
+                }
                 let needs_pack = self
                     .frame
                     .as_ref()
@@ -259,22 +268,39 @@ impl<'a> FnEmit<'a> {
             None => self.bulk_bounds(n),
         };
 
+        // cpu-track `move-nest`: a move panel walked as the loop nest over its
+        // digits (panel, panel row, lane) instead of one flat counter split
+        // into digits every element.
+        let nest = self
+            .move_panel_of(m)
+            .filter(|_| range.is_none())
+            .filter(|&(w, b)| self.move_nest(n, w, b));
         let (lh, lb, ld) = (self.label(), self.label(), self.label());
-        self.line(format!("store i64 {lo}, ptr {ctr}"));
-        self.line(format!("br label %{lh}"));
-        self.label_line(&lh);
-        let iv = self.tmp();
-        self.line(format!("{iv} = load i64, ptr {ctr}"));
-        let done = self.tmp();
-        self.line(format!("{done} = icmp uge i64 {iv}, {hi}"));
-        self.line(format!("br i1 {done}, label %{ld}, label %{lb}"));
-        self.label_line(&lb);
-        // S44/S45: the index this trip stands for. A declined site — no record,
-        // or a profile that prices it as no win — returns `iv` itself, so the
-        // text below is character-identical to what it has always been.
-        let ix = match self.move_panel_of(m).filter(|_| range.is_none()) {
-            Some((w, b)) => self.move_panel_index(&iv, n, w, b),
-            None => iv.clone(),
+        let (iv, ix, nest_close) = match nest {
+            Some((w, b)) => {
+                let (ix, close) = self.emit_move_nest(&lo, &hi, w, b, &ld);
+                (String::new(), ix, Some(close))
+            }
+            None => {
+                self.line(format!("store i64 {lo}, ptr {ctr}"));
+                self.line(format!("br label %{lh}"));
+                self.label_line(&lh);
+                let iv = self.tmp();
+                self.line(format!("{iv} = load i64, ptr {ctr}"));
+                let done = self.tmp();
+                self.line(format!("{done} = icmp uge i64 {iv}, {hi}"));
+                self.line(format!("br i1 {done}, label %{ld}, label %{lb}"));
+                self.label_line(&lb);
+                // S44/S45: the index this trip stands for. A declined site — no
+                // record, or a profile that prices it as no win — returns `iv`
+                // itself, so the text below is character-identical to what it
+                // has always been.
+                let ix = match self.move_panel_of(m).filter(|_| range.is_none()) {
+                    Some((w, b)) => self.move_panel_index(&iv, n, w, b),
+                    None => iv.clone(),
+                };
+                (iv, ix, None)
+            }
         };
         // plan-s37-stage-structure: if `elem_plan` knows what `arr[i]` IS, build
         // it here instead of reading it back out of memory. The intermediate
@@ -324,12 +350,136 @@ impl<'a> FnEmit<'a> {
             "{dp} = getelementptr {tgt_arr_llt}, ptr {tgt_slot}, i64 0, i64 {ix}"
         ));
         self.line(format!("store {ullt} {r}, ptr {dp}"));
+        if let Some(close) = nest_close {
+            self.emit_move_nest_close(close);
+            self.label_line(&ld);
+            return;
+        }
         let iv1 = self.tmp();
         let step = range.map_or(1, |(_, ou)| ou.step);
         self.line(format!("{iv1} = add i64 {iv}, {step}"));
         self.line(format!("store i64 {iv1}, ptr {ctr}"));
         self.line(format!("br label %{lh}"));
         self.label_line(&ld);
+    }
+
+    /// cpu-track `move-nest`: whether the move panel `(w, b)` over `n` cells
+    /// walks as a nest — the panel tiles the space both ways (the flat
+    /// permutation's own condition) and the rung is on. The slices then start
+    /// on whole panels (`move_quantum`).
+    pub(super) fn move_nest(&self, n: u64, w: u64, b: u64) -> bool {
+        !self.gpu_arms.off.move_nest
+            && w > 0
+            && b > 0
+            && n.is_multiple_of(w)
+            && n / w >= 2
+            && w.is_multiple_of(b)
+            && (n / w).is_multiple_of(b)
+    }
+
+    /// The registration quantum of a move-panel map walked as a nest: one
+    /// `b × b` panel (`None`: not a nest).
+    pub(super) fn move_quantum(&self, m: MorphismId, n: u64) -> Option<u64> {
+        let (w, b) = self.move_panel_of(m)?;
+        self.move_nest(n, w, b).then_some(b * b)
+    }
+
+    /// Open the nest over `[lo, hi)` (whole panels): panel `p` (column block
+    /// `p % (w/b)`, row block `p / (w/b)`), its rows `dr`, its lanes `dc`;
+    /// returns the cell `(rb·b + dr)·w + cb·b + dc` and what closes the nest.
+    fn emit_move_nest(
+        &mut self,
+        lo: &str,
+        hi: &str,
+        w: u64,
+        b: u64,
+        done: &str,
+    ) -> (String, MoveNest) {
+        let (pc, rc, cc) = (
+            self.scratch("i64"),
+            self.scratch("i64"),
+            self.scratch("i64"),
+        );
+        let [ph, pb, rh, rb, ch, cb, rn] = [(); 7].map(|_| self.label());
+        let p_lo = self.tmp();
+        self.line(format!("{p_lo} = udiv i64 {lo}, {}", b * b));
+        let p_hi = self.tmp();
+        self.line(format!("{p_hi} = udiv i64 {hi}, {}", b * b));
+        self.line(format!("store i64 {p_lo}, ptr {pc}"));
+        self.line(format!("br label %{ph}"));
+        self.label_line(&ph);
+        let p = self.tmp();
+        self.line(format!("{p} = load i64, ptr {pc}"));
+        let all = self.tmp();
+        self.line(format!("{all} = icmp uge i64 {p}, {p_hi}"));
+        self.line(format!("br i1 {all}, label %{done}, label %{pb}"));
+        self.label_line(&pb);
+        let col_blocks = w / b;
+        let cbk = self.tmp();
+        self.line(format!("{cbk} = urem i64 {p}, {col_blocks}"));
+        let rbk = self.tmp();
+        self.line(format!("{rbk} = udiv i64 {p}, {col_blocks}"));
+        let row0 = self.tmp();
+        self.line(format!("{row0} = mul i64 {rbk}, {}", b * w));
+        let col0 = self.tmp();
+        self.line(format!("{col0} = mul i64 {cbk}, {b}"));
+        let base = self.tmp();
+        self.line(format!("{base} = add i64 {row0}, {col0}"));
+        self.line(format!("store i64 0, ptr {rc}"));
+        self.line(format!("br label %{rh}"));
+        self.label_line(&rh);
+        let dr = self.tmp();
+        self.line(format!("{dr} = load i64, ptr {rc}"));
+        let rows_done = self.tmp();
+        self.line(format!("{rows_done} = icmp uge i64 {dr}, {b}"));
+        let pn = self.label();
+        self.line(format!("br i1 {rows_done}, label %{pn}, label %{rb}"));
+        self.label_line(&rb);
+        let roff = self.tmp();
+        self.line(format!("{roff} = mul i64 {dr}, {w}"));
+        let rowbase = self.tmp();
+        self.line(format!("{rowbase} = add i64 {base}, {roff}"));
+        self.line(format!("store i64 0, ptr {cc}"));
+        self.line(format!("br label %{ch}"));
+        self.label_line(&ch);
+        let dc = self.tmp();
+        self.line(format!("{dc} = load i64, ptr {cc}"));
+        let lanes_done = self.tmp();
+        self.line(format!("{lanes_done} = icmp uge i64 {dc}, {b}"));
+        self.line(format!("br i1 {lanes_done}, label %{rn}, label %{cb}"));
+        self.label_line(&cb);
+        let ix = self.tmp();
+        self.line(format!("{ix} = add i64 {rowbase}, {dc}"));
+        let close = MoveNest {
+            counters: [pc, rc, cc],
+            values: [p, dr, dc],
+            heads: [ph, rh, ch],
+            next: [pn, rn],
+        };
+        (ix, close)
+    }
+
+    /// Close the nest `emit_move_nest` opened: the lane, row and panel steps.
+    fn emit_move_nest_close(&mut self, nest: MoveNest) {
+        let MoveNest {
+            counters: [pc, rc, cc],
+            values: [p, dr, dc],
+            heads: [ph, rh, ch],
+            next: [pn, rn],
+        } = nest;
+        for (v, c, head, after) in [
+            (dc, cc, ch, Some(rn)),
+            (dr, rc, rh, Some(pn)),
+            (p, pc, ph, None),
+        ] {
+            let v1 = self.tmp();
+            self.line(format!("{v1} = add i64 {v}, 1"));
+            self.line(format!("store i64 {v1}, ptr {c}"));
+            self.line(format!("br label %{head}"));
+            if let Some(after) = after {
+                self.label_line(&after);
+            }
+        }
     }
 
     pub(super) fn emit_fold(
@@ -708,6 +858,10 @@ impl<'a> FnEmit<'a> {
     /// Copy component `k` of aggregate `route` into object `to`'s slot
     /// (exit payload → exit object). No-op if erased.
     pub(crate) fn copy_component(&mut self, route: ObjectId, k: u32, to: ObjectId) {
+        // A carried-through output stays in its argument's buffer.
+        if self.carry_exit(route, k, to) {
+            return;
+        }
         if matches!(self.obj_ty(route).component_ty(k), Some(Ty::Array { .. })) {
             // S65 `by-ref`: a device carry's exit is filled on the device (the
             // host's state holds no bytes), and a host-carried one takes the
@@ -759,4 +913,14 @@ impl<'a> FnEmit<'a> {
     pub(crate) fn load_route_component(&mut self, route: ObjectId, k: u32) -> String {
         self.load_component(route, k).expect("route component").1
     }
+}
+
+/// cpu-track `move-nest`: the open loops of a move panel's nest (counter
+/// slots, their loaded values, loop heads, the blocks after the lane and row
+/// loops).
+pub(super) struct MoveNest {
+    counters: [String; 3],
+    values: [String; 3],
+    heads: [String; 3],
+    next: [String; 2],
 }

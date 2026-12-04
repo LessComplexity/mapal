@@ -93,10 +93,17 @@ def rungs(emit, src):
     return [n for n in m[1].split(', ') if n not in ('fma-regs', 'arch-select')] if m else []
 
 
+def programs(out):
+    """The bench programs in a gen_tiles.py output directory: every `.mapal` but the sources that only stand
+    beside a program — `<stem>_xabs` (ADR-0040 D2's magnitude oracle, run on the exact face for
+    `<stem>_xabs.expect`) and `<stem>_tfsrc` (bundle.sh's TF32 face of `<stem>`)."""
+    return {p.stem: p for p in Path(out).glob('*.mapal') if not p.stem.endswith(('_xabs', '_tfsrc'))}
+
+
 def tiles(gen, out):
     out.mkdir(parents=True, exist_ok=True)
     sh(sys.executable, str(gen), str(out))
-    return {p.stem: p for p in out.glob('*.mapal') if not p.stem.endswith(('_xabs', '_tfsrc'))}
+    return programs(out)
 
 
 def base_tree(ref, tmp):

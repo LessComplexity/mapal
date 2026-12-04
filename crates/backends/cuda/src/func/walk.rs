@@ -7,6 +7,23 @@ impl<'a> FnEmit<'a> {
 
     /// Emit the function: declarations, prologue, the topo walk, epilogue.
     pub fn emit(mut self) -> Result<String, EmitError> {
+        // ADR-0053 D9: an arm that acts (its token walk prints, reads the
+        // clock or a file, or calls an effectful function) is the LLVM
+        // backend's. This emitter keeps some gated sites strict (both arms
+        // computed), which would run an untaken arm's effects, so it refuses
+        // every acting site rather than emit a wrong order.
+        if let Some(site) = self
+            .ir
+            .guard_plan(self.f)
+            .into_iter()
+            .find(|s| s.on_true.effects || s.on_false.effects)
+        {
+            let loc = self.ir.morphism(site.phi).expect("phi resolves").loc;
+            return Err(EmitError::Unsupported {
+                feature: "a guard whose arm acts (ADR-0053; the LLVM backend emits it)".into(),
+                loc,
+            });
+        }
         let fd = self.ir.func(self.f).expect("func resolves");
         let in_ty = self.obj_ty(fd.input);
         let ret_ty = self.obj_ty(fd.output);
@@ -280,6 +297,12 @@ impl<'a> FnEmit<'a> {
                 self.store_obj(target, &format!("{f}({val})"));
             }
             Operation::Phi => {
+                // ADR-0053 D9: a target that lowers to no C type (the world
+                // token of a statement guard) stores nothing: the branch and
+                // the arms' own work in it are its meaning. `emit` refuses an
+                // acting site first, so only a hand-built triple reaches the
+                // strict select with one.
+                let erased = lower_ty(&self.obj_ty(target)).is_none();
                 if let Some(site) = self.gsites.get(m).cloned() {
                     // plan-s39: the condition picks the arm and only that
                     // arm's work runs. Each arm's own morphisms are emitted
@@ -293,15 +316,17 @@ impl<'a> FnEmit<'a> {
                         for &g in &arm.own {
                             self.emit_morphism(g)?;
                         }
-                        let (_, v) = self.component_expr(source, slot).expect("phi arm");
-                        self.store_obj(target, &v);
+                        if !erased {
+                            let (_, v) = self.component_expr(source, slot).expect("phi arm");
+                            self.store_obj(target, &v);
+                        }
                         self.indent -= 1;
                         if slot == 0 {
                             self.line("} else {");
                         }
                     }
                     self.line("}");
-                } else {
+                } else if !erased {
                     // Hand-built (non-builder) triple: strict select over both
                     // computed arms. The temps pin the llvm `select` shape; a
                     // ternary over the arm *expressions* would skip the untaken
@@ -456,6 +481,25 @@ impl<'a> FnEmit<'a> {
     }
 
     pub(super) fn emit_compare(&mut self, source: ObjectId, target: ObjectId, op: Operation) {
+        // String equality: a `Str` is a literal with a private global (I9s);
+        // equal lengths and equal bytes, as on the llvm backend.
+        if self.obj_ty(source).component_ty(0) == Some(&Ty::Str) {
+            let global = |k: u32| {
+                let s = self.pair_source(source, k).expect("str eq operand");
+                let g = self.strings.get(s).expect("str global");
+                (g.name.clone(), g.bytes.len())
+            };
+            let ((a, la), (b, lb)) = (global(0), global(1));
+            let eq = op == Operation::Eq;
+            let value = if la != lb {
+                (if eq { "false" } else { "true" }).to_string()
+            } else {
+                let rel = if eq { "==" } else { "!=" };
+                format!("__builtin_memcmp({a}, {b}, {la}) {rel} 0")
+            };
+            self.store_obj(target, &value);
+            return;
+        }
         let (_, a) = self.component_expr(source, 0).expect("cmp a");
         let (_, b) = self.component_expr(source, 1).expect("cmp b");
         // One C++ operator per op: signedness rides the operand types; float

@@ -45,17 +45,31 @@ pub(crate) struct FuncFacts {
     pub(crate) path_plan: OnceLock<PathPlan>,
     pub(crate) sccs: OnceLock<Vec<Vec<ObjectId>>>,
     pub(crate) topo_order: OnceLock<Vec<MorphismId>>,
+    /// ADR-0053 G2: each token-bearing `Phi`'s arm walks and their inputs.
+    pub(crate) token_arms: OnceLock<SecondaryMap<MorphismId, crate::algo::TokenArms>>,
+    /// ADR-0053 step 2b: each lowered guard's unused arm lines.
+    pub(crate) arm_lines: OnceLock<SecondaryMap<MorphismId, crate::algo::ArmLines>>,
+    /// ADR-0053 step 2b: the morphisms written in an arm that may trap
+    /// wherever they run ([`CategoryIr::arm_traps`]).
+    pub(crate) arm_traps: OnceLock<SecondaryMap<MorphismId, ()>>,
+    pub(crate) clock_epoch: OnceLock<SecondaryMap<MorphismId, u32>>,
     pub(crate) loop_structure: OnceLock<Vec<LoopScc>>,
     /// Every merge of [`CategoryIr::loop_structure`] with its plan; a merge
     /// outside every loop SCC has none by definition.
     pub(crate) loop_plans: OnceLock<Vec<(ObjectId, Option<LoopPlan>)>>,
     pub(crate) last_use_plan: OnceLock<LastUsePlan>,
     pub(crate) bounds_proof: OnceLock<BoundsProof>,
+    /// ADR-0053 G5: the proof with no guard arm's condition and no captured
+    /// range ([`CategoryIr::bounds_alone`]).
+    pub(crate) bounds_alone: OnceLock<BoundsProof>,
     pub(crate) write_delta: OnceLock<SecondaryMap<ObjectId, Delta>>,
     pub(crate) unchanged_plan: OnceLock<crate::algo::UnchangedPlan>,
     /// ADR-0048 D3: the compile-time fact.
     pub(crate) static_plan: OnceLock<crate::algo::StaticPlan>,
     pub(crate) call_keep: OnceLock<SecondaryMap<MorphismId, crate::algo::CallKeep>>,
+    /// The outputs that are an input array carried through the function's
+    /// loop ([`CategoryIr::carry_through`]).
+    pub(crate) carry_through: OnceLock<Vec<crate::algo::CarryThrough>>,
     pub(crate) guard_plan: OnceLock<Vec<GuardSite>>,
     pub(crate) guard_structure: OnceLock<Vec<GuardSite>>,
     pub(crate) trip_split: OnceLock<Vec<TripSplit>>,
@@ -169,6 +183,12 @@ impl Default for FactArms {
 pub(crate) struct Facts {
     per: SecondaryMap<FuncId, FuncFacts>,
     pub(crate) trap_capabilities: OnceLock<SecondaryMap<FuncId, bool>>,
+    /// ADR-0053 G5: whether each function may trap run anywhere
+    /// ([`CategoryIr::fn_trap_alone`]).
+    pub(crate) trap_alone: OnceLock<SecondaryMap<FuncId, bool>>,
+    /// clock-order: whether each function reads the clock
+    /// ([`CategoryIr::fn_reads_clock`]).
+    pub(crate) clock_reads: OnceLock<SecondaryMap<FuncId, bool>>,
     pub(crate) arms: FactArms,
 }
 
@@ -181,6 +201,8 @@ impl Facts {
         Facts {
             per,
             trap_capabilities: OnceLock::new(),
+            trap_alone: OnceLock::new(),
+            clock_reads: OnceLock::new(),
             arms: FactArms::default(),
         }
     }
@@ -213,6 +235,8 @@ impl CategoryIr {
             entry: self.entry,
             facts,
             precision: self.precision.clone(),
+            inlined_at: self.inlined_at.clone(),
+            stamps: self.stamps.clone(),
             data_dir: self.data_dir.clone(),
         }
     }

@@ -275,7 +275,7 @@ impl Names {
                 }
                 StageKind::MapFold { body, .. } => self.block(source, body),
                 StageKind::SeqBlock(b) | StageKind::StmtBlock(b) => self.block(source, b),
-                StageKind::Ret { .. } | StageKind::LoopJump | StageKind::Error(_) => {}
+                StageKind::Ret { .. } | StageKind::LoopJump { .. } | StageKind::Error(_) => {}
             }
         }
     }
@@ -394,7 +394,7 @@ pub fn collect(
                         names.push(text);
                     }
                 }
-                (StageKind::Ret { .. } | StageKind::LoopJump, _) => {
+                (StageKind::Ret { .. } | StageKind::LoopJump { .. }, _) => {
                     diags.push(diag(
                         LCode::TopStage,
                         st.span,

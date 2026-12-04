@@ -1,0 +1,20 @@
+fn main() {
+    [3, 1, 4, 1, 5, 9, 2, 6] -> digits: [i32; 8];
+
+    // A running total: start from 0. `sum` is the total so far, `d` the next item,
+    // and the body's result becomes the new `sum`.
+    (0, digits) -> fold {
+        sum, d -> sum + d
+    } -> total;
+    total -> println;
+
+    // Any way of combining works. Start from the first digit and keep the larger value
+    // at every step (the guard picks one of two values; guards get their own chapter).
+    (digits[0], digits) -> fold {
+        best, d -> (d > best) -> {
+            -true-> d;
+            -false-> best;
+        }
+    } -> largest;
+    largest -> println;
+}

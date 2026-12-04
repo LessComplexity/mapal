@@ -46,6 +46,47 @@ impl FnBuilder<'_> {
         self.b.objects[id].ty.clone()
     }
 
+    /// The value of a Constant object (`None` for any other object).
+    pub fn constant_value(&self, id: ObjectId) -> Option<&Value> {
+        let o = self.b.objects.get(id)?;
+        if o.kind == ObjectKind::Constant {
+            o.value.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// The module builder this function is built in, to declare and build
+    /// another function while this one is open (lowering outlines a loop that
+    /// exits to an enclosing label into its own function, ADR-0012). Every
+    /// function's state lives in the builder by its id, so this one resumes
+    /// unchanged once the other is finished.
+    pub fn module(&mut self) -> &mut IrBuilder {
+        self.b
+    }
+
+    /// Settle this function's output type while nothing writes its `Return`
+    /// and nothing calls it yet: a function whose result only its body
+    /// determines (lowering's outlined labeled loop returns the state its exit
+    /// leaves, values its body makes among them — ADR-0012). Intake as
+    /// [`IrBuilder::declare`] (I9); `RetTypeMismatch` once written or called.
+    pub fn settle_output_ty(&mut self, ty: Ty) -> Result<(), IrError> {
+        self.b.intake_ty(&ty)?;
+        let ret = self.output_id();
+        let written = self.b.in_edges.get(ret).is_some_and(|v| !v.is_empty());
+        let f = self.f;
+        let called = self
+            .b
+            .morphisms
+            .values()
+            .any(|m| matches!(m.op, Operation::Call(c) if c == f));
+        if written || called {
+            return Err(IrError::RetTypeMismatch);
+        }
+        self.b.objects[ret].ty = ty;
+        Ok(())
+    }
+
     /// A Constant source object (DESIGN §10); `ty := v.ty()` (I7).
     pub fn constant(&mut self, v: Value, loc: SourceLoc) -> Result<ObjectId, IrError> {
         let ty = v.ty();
@@ -405,8 +446,8 @@ impl FnBuilder<'_> {
                 lty.clone()
             }
             Operation::Eq | Operation::Neq => {
-                // A ∈ N ∪ {Bool}.
-                let ok = lty.is_numeric() || lty == Ty::Bool;
+                // A ∈ N ∪ {Bool, Str} (a string's equality: its bytes).
+                let ok = lty.is_numeric() || lty == Ty::Bool || lty == Ty::Str;
                 if !ok {
                     return Err(IrError::TypeMismatch {
                         expected: Ty::Bool,
@@ -460,9 +501,10 @@ impl FnBuilder<'_> {
             _ => return Err(IrError::NotBinary),
         };
 
-        // Str may never be a binop operand (I9s) — none of these accept Str
-        // anyway, but guard explicitly for nested cases.
-        if ty::ty_contains_str(&lty) || ty::ty_contains_str(&rty) {
+        // Str is a binop operand only of string equality (I9s: the `(Str,
+        // Str)` pair feeds `Eq` / `Neq` alone) — guard nested cases.
+        let str_eq = matches!(op, Operation::Eq | Operation::Neq) && lty == Ty::Str;
+        if !str_eq && (ty::ty_contains_str(&lty) || ty::ty_contains_str(&rty)) {
             return Err(IrError::StrOutsidePrint);
         }
 
@@ -492,7 +534,9 @@ impl FnBuilder<'_> {
         Ok(self.emit_to_dest(plan, pair, op, loc))
     }
 
-    /// `Phi` (DESIGN §5.1): `(T, T, Bool) → T`; `T` must not contain `IoToken`.
+    /// `Phi` (DESIGN §5.1): `(T, T, Bool) → T`. A token-bearing `T` is admitted
+    /// (ADR-0053 I1: a guard whose arms act); that the two slots are one token
+    /// fork's meet is seal's I4′ check (`TokenPhiNotJoin`, `TokenNotLinear`).
     pub fn phi(
         &mut self,
         t: ObjectId,
@@ -520,9 +564,6 @@ impl FnBuilder<'_> {
                 found: cty,
                 loc,
             });
-        }
-        if ty::ty_contains_token(&tty) {
-            return Err(IrError::TokenInPhi);
         }
         if ty::ty_contains_str(&tty) {
             return Err(IrError::StrOutsidePrint);

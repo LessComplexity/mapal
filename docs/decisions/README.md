@@ -102,6 +102,10 @@ ADR-NNNN-short-slug-candidate.md    while the decision is still open
 | [0049](ADR-0049-correctness-is-the-flow-and-the-bound.md) | Correctness is the flow and the bound — bit-identity is a development tool, not a language promise | 2026-11-26 | accepted |
 | [0050](ADR-0050-the-machine-model-placement-by-one-cost-model.md) | The machine model — hardware as abstract compute and placement facts; the dataflow placed on it by one cost model | 2026-11-26 | accepted |
 | [0051](ADR-0051-format-generics-to-and-widen.md) | Format generics — `to<target>` and `widen<target>`, format parameters, explicit arguments at a stage | 2026-11-26 | accepted |
+| [0052](ADR-0052-labeled-blocks-and-string-guards-in-core.md) | Labeled blocks and jumps, and string-literal guard arms, in Mapal-Core | 2026-12-02 | accepted |
+| [0053](ADR-0053-effectful-guard-arms.md) | Guard arms that act — effects in guard arms, statement guards and the one-line guard ([history](ADR-0053-history.md)) | 2026-12-02 | accepted for slice 1 (slice 1 landed) |
+| [0054](ADR-0054-per-task-cpu-placement.md) | Per-task CPU placement — homes on the ranked order, a descriptor per task | 2026-12-04 | proposed (implemented as the default, for review) |
+| [0055](ADR-0055-compilation-is-the-map-onto-the-machine-graph.md) | Compilation is the map of the category IR onto the machine graph — one graph for every kind of hardware (executors, places, reach edges, move edges), one map with laws, bound in stages so one executable serves a family of machines | 2026-12-05 | accepted; amends 0050 |
 
 Errata **E1–E5** predate the ADR numbering; ADR-0002 … ADR-0006 encode them one-for-one. The
 historical ledger — including which errata were patched back into the spec text — is the

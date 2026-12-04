@@ -154,6 +154,21 @@ fn static_name(
     "variable"
 }
 
+/// Whether the `:` at `i` is a label's sigil (ADR-0012): `:name {` where a
+/// statement starts, or `-> :name` (the formatter's rule).
+fn label_sigil(toks: &[Token], i: usize) -> bool {
+    let kind = |k: usize| toks.get(k).map(|t| t.kind);
+    if kind(i) != Some(TokenKind::Colon) || kind(i + 1) != Some(TokenKind::Ident) {
+        return false;
+    }
+    let prev = i.checked_sub(1).and_then(kind);
+    prev == Some(TokenKind::Arrow)
+        || (matches!(
+            prev,
+            None | Some(TokenKind::LBrace | TokenKind::Semi | TokenKind::RBrace)
+        ) && matches!(kind(i + 2), Some(TokenKind::LBrace | TokenKind::Colon)))
+}
+
 /// Every token of `src` with its class and its one-line class.
 fn rows(src: &str) -> Vec<Row> {
     assert!(
@@ -207,6 +222,10 @@ fn rows(src: &str) -> Vec<Row> {
                         TokenKind::KwFn | TokenKind::KwType | TokenKind::Arrow
                     )));
         match t.kind {
+            // A label's name: the lexer's sigil says so, no server class.
+            TokenKind::Ident if i > 0 && label_sigil(&toks, i - 1) => {
+                push(t.span.start, text, "label", "label")
+            }
             TokenKind::Ident => {
                 let class = named.get(&t.span.start).map_or(
                     if text == "_" {
@@ -262,10 +281,29 @@ fn rows(src: &str) -> Vec<Row> {
                     GuardKind::True | GuardKind::False => "guard-bool",
                     GuardKind::Default => "guard-default",
                     GuardKind::Int(_) => "guard-int",
+                    // A string arm's literal reads as a string, escapes and all.
+                    GuardKind::Str => "string",
                 };
-                push(t.span.start + 1, inner, class, class);
+                if g == GuardKind::Str {
+                    push(t.span.start + 1, "\"", class, class);
+                    let bytes = inner.as_bytes();
+                    let mut k = 1;
+                    while k + 1 < bytes.len() {
+                        if bytes[k] == b'\\' {
+                            let at = t.span.start + 1 + k as u32;
+                            push(at, &inner[k..k + 2], "escape", "escape");
+                            k += 2;
+                        } else {
+                            k += 1;
+                        }
+                    }
+                } else {
+                    push(t.span.start + 1, inner, class, class);
+                }
                 push(t.span.end - 2, "->", "guard", "guard");
             }
+            // ADR-0012: a label's sigil (`:outer {`, `-> :outer`).
+            TokenKind::Colon if label_sigil(&toks, i) => push(t.span.start, text, "label", "label"),
             TokenKind::Lt if opens_size => {
                 size_depth += 1;
                 push(t.span.start, text, "size-bracket", "size-bracket");

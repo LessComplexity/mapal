@@ -1,0 +1,8 @@
+fn inc(a: i32) -> i32 {
+    a + 1 -> ret;
+}
+
+fn main() {
+    inc -> f;
+    1 -> println;
+}

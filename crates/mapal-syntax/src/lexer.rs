@@ -420,7 +420,9 @@ impl<'a> Lexer<'a> {
     }
 
     /// Attempt the guard-arrow production `-D->` with zero interior whitespace,
-    /// gated on the previous-token context (`{`, `;`, `}`, or start of input).
+    /// gated on the previous-token context: an arm's arrow where a statement
+    /// starts (`{`, `;`, `}`, or start of input; ADR-0010), or a one-line
+    /// guard's arrow after an operand (ADR-0053 D10, [`Self::one_line_gate`]).
     ///
     /// Returns `true` and emits a `Guard` token on success, `false` if the
     /// production does not apply (the caller falls back to ordinary `-`/`->`).
@@ -430,7 +432,8 @@ impl<'a> Lexer<'a> {
             self.last_kind,
             None | Some(TokenKind::LBrace) | Some(TokenKind::Semi) | Some(TokenKind::RBrace)
         );
-        if !ctx_ok {
+        let one_line = !ctx_ok && self.one_line_gate();
+        if !ctx_ok && !one_line {
             return false;
         }
 
@@ -439,11 +442,21 @@ impl<'a> Lexer<'a> {
         // Position just after the leading '-'.
         let mut i = start + 1;
 
-        // Parse the discriminant D at byte offset i.
+        // Parse the discriminant D at byte offset i. A string discriminant
+        // (`-"a"->`) is scanned by the string-literal rules; its unknown
+        // escapes are reported (L0003) once the guard commits.
         let d_start = i;
-        let (kind, after_d) = match self.match_discriminant(i) {
-            Some(d) => d,
-            None => return false,
+        let mut unknown_escapes: Vec<(usize, usize)> = Vec::new();
+        let (kind, after_d) = if self.bytes.get(i).copied() == Some(b'"') {
+            match self.guard_string_end(i, &mut unknown_escapes) {
+                Some(end) => (GuardKind::Str, end),
+                None => return false,
+            }
+        } else {
+            match self.match_discriminant(i) {
+                Some(d) => d,
+                None => return false,
+            }
         };
         i = after_d;
 
@@ -455,6 +468,16 @@ impl<'a> Lexer<'a> {
             return false;
         }
         let end = i + 2;
+        // A one-line guard's block opens on its line: spaces or tabs, then `{`.
+        if one_line {
+            let mut j = end;
+            while matches!(self.bytes.get(j).copied(), Some(b' ' | b'\t')) {
+                j += 1;
+            }
+            if self.bytes.get(j).copied() != Some(b'{') {
+                return false;
+            }
+        }
 
         // Commit: emit the guard token spanning `start..end`.
         self.pos = end;
@@ -472,8 +495,61 @@ impl<'a> Lexer<'a> {
                 ));
             }
         }
+        for (a, b) in unknown_escapes {
+            let esc = self.span(a, b);
+            self.diagnostics.push(Diagnostic::error(
+                "L0003",
+                esc,
+                "unknown escape sequence; character taken literally",
+            ));
+        }
         self.push_token(TokenKind::Guard(kind), span);
         true
+    }
+
+    /// ADR-0053 D10, the one-line guard's half of the context gate: the
+    /// previous token ends an operand ([`TokenKind::ends_operand`]) and only
+    /// spaces or tabs — at least one, never a newline or a comment — separate
+    /// it from the `-`. With the tight `-D->` and the `{` after it (checked by
+    /// the caller), `s -3-> {` is a guard while `s-3->{`, `s -3-> x`,
+    /// `a - 3 -> {` and an arm on the next line keep their readings. The
+    /// statement-initial gate never fires after an operand, so no source the
+    /// first gate lexed reads differently.
+    fn one_line_gate(&self) -> bool {
+        let Some(prev) = self.tokens.last() else {
+            return false;
+        };
+        if !prev.kind.ends_operand() {
+            return false;
+        }
+        let gap = &self.bytes[prev.span.end as usize..self.pos];
+        !gap.is_empty() && gap.iter().all(|&b| b == b' ' || b == b'\t')
+    }
+
+    /// The end (just past the closing quote) of a string-literal guard
+    /// discriminant whose opening quote is at `at`, by the string-literal
+    /// rules of [`Self::scan_string`]: one line, escapes `\\ \" \n \t`, any
+    /// other escaped char taken literally (recorded in `unknown`). `None` when
+    /// the literal is unterminated on its line — then the input is no guard and
+    /// the string token reports L0002 itself.
+    fn guard_string_end(&self, at: usize, unknown: &mut Vec<(usize, usize)>) -> Option<usize> {
+        let mut j = at + 1;
+        loop {
+            match self.bytes.get(j).copied() {
+                None | Some(b'\n') => return None,
+                Some(b'"') => return Some(j + 1),
+                Some(b'\\') => match self.bytes.get(j + 1).copied() {
+                    Some(b'\\') | Some(b'"') | Some(b'n') | Some(b't') => j += 2,
+                    None | Some(b'\n') => return None,
+                    Some(_) => {
+                        let end = self.next_char_boundary(j + 1);
+                        unknown.push((j, end));
+                        j = end;
+                    }
+                },
+                Some(_) => j = self.next_char_boundary(j),
+            }
+        }
     }
 
     /// Match a guard discriminant `D ∈ { true, false, _, [0-9]+ }` at byte

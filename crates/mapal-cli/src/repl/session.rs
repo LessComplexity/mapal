@@ -13,7 +13,8 @@ impl Repl {
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
-        if first == "mut" || first == "loop" {
+        // A statement head: `mut`, `loop {`, a labeled block `:name {`.
+        if first == "mut" || first == "loop" || code.starts_with(':') {
             return Kind::Stmt { bound: None };
         }
         let semi = code.ends_with(';');

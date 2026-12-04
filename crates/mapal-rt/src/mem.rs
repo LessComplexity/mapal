@@ -72,7 +72,11 @@ pub extern "C" fn mapal_rt_alloc(bytes: i64, align: i64) -> *mut u8 {
     if ptr.is_null() {
         alloc::handle_alloc_error(layout);
     }
-    unsafe { reside(ptr, layout.size()) };
+    // ADR-0054: the frame's first touch in the anchor domain.
+    let at = ptr as usize;
+    crate::place::first_touch(layout.size(), || unsafe {
+        reside(at as *mut u8, layout.size())
+    });
     lock(&ARENA).push((ptr as usize, layout));
     ptr
 }
@@ -154,7 +158,10 @@ pub extern "C" fn mapal_rt_frame_alloc(bytes: i64, align: i64) -> *mut u8 {
     if ptr.is_null() {
         alloc::handle_alloc_error(layout);
     }
-    unsafe { reside(ptr, layout.size()) };
+    let at = ptr as usize;
+    crate::place::first_touch(layout.size(), || unsafe {
+        reside(at as *mut u8, layout.size())
+    });
     FRAME.with(|f| f.borrow_mut().push((ptr as usize, layout)));
     ptr
 }
@@ -168,4 +175,39 @@ pub extern "C" fn mapal_rt_frame_release(mark: i64) {
             unsafe { alloc::dealloc(addr as *mut u8, layout) };
         }
     });
+}
+
+thread_local! {
+    /// cpu-track `panel-split`: this thread's panel buffer (address, layout),
+    /// grown on demand and kept for the thread's life.
+    static LANE_BUF: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// cpu-track `panel-split`: a buffer of at least `bytes` owned by the calling
+/// thread, page-aligned and resident, kept across calls (a lane packs each
+/// panel it consumes into it, so the panel is written into and read from the
+/// same core's L2 — mojo-gaps CPU matrix multiply). Its contents are
+/// unspecified on entry; one slice uses it at a time (a slice never re-enters
+/// the runtime), so no two users ever share it.
+#[unsafe(no_mangle)]
+pub extern "C" fn mapal_rt_lane_buf(bytes: i64) -> *mut u8 {
+    let bytes = (bytes.max(1) as usize).next_multiple_of(4096);
+    LANE_BUF.with(|cell| {
+        let (addr, size) = cell.get();
+        if size >= bytes {
+            return addr as *mut u8;
+        }
+        if addr != 0 {
+            let old = Layout::from_size_align(size, 4096).expect("a layout it was made from");
+            unsafe { alloc::dealloc(addr as *mut u8, old) };
+        }
+        let layout = Layout::from_size_align(bytes, 4096).expect("page-aligned buffer layout");
+        let ptr = unsafe { alloc::alloc(layout) };
+        if ptr.is_null() {
+            alloc::handle_alloc_error(layout);
+        }
+        unsafe { reside(ptr, bytes) };
+        cell.set((ptr as usize, bytes));
+        ptr
+    })
 }

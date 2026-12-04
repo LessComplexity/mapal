@@ -1,0 +1,55 @@
+arch	stem	kernel	rung	check	expected	realized	status
+rtx-5080	pt_ew_4096	mapal_tile_350fe69cc0404c74	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ew_4096	mapal_tile_627c1290d90cc2a5	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ew_4096	-	devgen:on	the host launches every closed-form producer on the device	host.calls.gen >= dev.gen	host.calls.gen=2 dev.gen=2	ok
+rtx-5080	pt_ew_4096	-	arena:on	straight-line objects in one per-function arena	host.calls.arena > 0	host.calls.arena=1	ok
+rtx-5080	pt_ew_4096	-	preload:on	every kernel resolved at module load (init flag 8)	host.init_flags & 8 > 0	host.init_flags=9	ok
+rtx-5080	pt_ew_4096	-	entry-arena:on	the arena made in the entry block, nowhere else	host.arena_entry == host.calls.arena > 0	host.arena_entry=1 host.calls.arena=1	ok
+rtx-5080	pt_ew_4096	-	devmap:on	cell kernels launched over n pointers	host.calls.launchv > 0	host.calls.launchv=2	ok
+rtx-5080	pt_ew_4096	-	flow-host:off	no unit kernel	dev.flow == 0	dev.flow=0	ok
+rtx-5080	pt_ew_4096.off-clock-fence	mapal_tile_54c907b06810038d	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ew_4096.off-clock-fence	-	arena:on	straight-line objects in one per-function arena	host.calls.arena > 0	host.calls.arena=1	ok
+rtx-5080	pt_ew_4096.off-clock-fence	-	preload:on	every kernel resolved at module load (init flag 8)	host.init_flags & 8 > 0	host.init_flags=9	ok
+rtx-5080	pt_ew_4096.off-clock-fence	-	entry-arena:on	the arena made in the entry block, nowhere else	host.arena_entry == host.calls.arena > 0	host.arena_entry=1 host.calls.arena=1	ok
+rtx-5080	pt_ew_4096.off-clock-fence	-	devmap:on	cell kernels launched over n pointers	host.calls.launchv > 0	host.calls.launchv=1	ok
+rtx-5080	pt_ew_4096.off-clock-fence	-	flow-host:off	no unit kernel	dev.flow == 0	dev.flow=0	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window:on	no integer divide or remainder left: k÷div, k%div fold to induction variables	ptx.div_rem == 0	ptx.div_rem=0	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window:on	LLVM fully unrolled the constant-trip tap walk (loop-unroll FullyUnrolled), or no loop was emitted	plan.kind == 'window' or remarks.opt.full_unroll >= 1	plan.kind=window remarks.opt.full_unroll=0	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window:on	straight-line taps in SASS: one FFMA (or FMUL) per tap	sass.ffma + sass.fmul >= plan.k	sass.ffma=800 sass.fmul=0 plan.k=25	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window:on	the taps share their loads: FFMA (or FMUL) per global load at least 2 (one cell a thread: 0.5)	(sass.ffma + sass.fmul) >= 2 * sass.ldg	sass.ffma=800 sass.fmul=0 sass.ldg=31	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	FFMA (or FMUL) per global load at least 85 % of the schedule`s (`win_ffma_ldg`; one cell a thread: 0.5)	100 * (sass.hot.ffma + sass.hot.fmul) * plan.win_loads >= 85 * plan.win_r * plan.win_v * plan.k * sass.hot.ldg	sass.hot.ffma=800 sass.hot.fmul=0 plan.win_loads=31 plan.win_r=8 plan.win_v=4 plan.k=25 sass.hot.ldg=31	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	loads per cell as planned: at most `win_loads` a thread (LLVM may only merge them)	sass.hot.ldg <= plan.win_loads	sass.hot.ldg=31 plan.win_loads=31	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	the window by 16-byte loads (LDG.128)	sass.hot.ldg128 > 0	sass.hot.ldg128=30	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	every product unrolled: R*V*K FFMA (or FMUL) a thread	sass.ffma + sass.fmul >= plan.win_r * plan.win_v * plan.k	sass.ffma=800 sass.fmul=0 plan.win_r=8 plan.win_v=4 plan.k=25	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	no integer divide or remainder: every tap a constant offset of the block`s base	ptx.div_rem == 0	ptx.div_rem=0	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_af1d51de32c18395	window-tile:on	ptxas within the register file the geometry was sized for: its blocks an SM resident, no spill	occ.blocks_per_sm >= plan.blocks_per_sm and ptxas.spill_st == 0 and ptxas.spill_ld == 0	occ.blocks_per_sm=3 plan.blocks_per_sm=3 ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_ewconvew_2048_5	mapal_tile_dd1afd4a02851618	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ewconvew_2048_5	-	resident:on	no S52 round trip (mapal_gpu_tile)	host.calls.tile == 0	host.calls.tile=0	ok
+rtx-5080	pt_ewconvew_2048_5	-	devgen:on	the host launches every closed-form producer on the device	host.calls.gen >= dev.gen	host.calls.gen=2 dev.gen=2	ok
+rtx-5080	pt_ewconvew_2048_5	-	arena:on	straight-line objects in one per-function arena	host.calls.arena > 0	host.calls.arena=1	ok
+rtx-5080	pt_ewconvew_2048_5	-	preload:on	every kernel resolved at module load (init flag 8)	host.init_flags & 8 > 0	host.init_flags=9	ok
+rtx-5080	pt_ewconvew_2048_5	-	entry-arena:on	the arena made in the entry block, nowhere else	host.arena_entry == host.calls.arena > 0	host.arena_entry=1 host.calls.arena=1	ok
+rtx-5080	pt_ewconvew_2048_5	-	eager-init:on	one init, main's first call	host.calls.init == 1	host.calls.init=1	ok
+rtx-5080	pt_ewconvew_2048_5	-	epilogue:on	epilogue kernels launched over n pointers (launchv, or a site table)	host.calls.launchv + host.calls.site > 0	host.calls.launchv=2 host.calls.site=0	ok
+rtx-5080	pt_ewconvew_2048_5	-	devmap:on	cell kernels launched over n pointers	host.calls.launchv > 0	host.calls.launchv=2	ok
+rtx-5080	pt_ewconvew_2048_5	-	flow-host:off	no unit kernel	dev.flow == 0	dev.flow=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	module:on	every kernel in the device module is launched by the host	mod.launched > 0	mod.launched=1	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window:on	no integer divide or remainder left: k÷div, k%div fold to induction variables	ptx.div_rem == 0	ptx.div_rem=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window:on	LLVM fully unrolled the constant-trip tap walk (loop-unroll FullyUnrolled), or no loop was emitted	plan.kind == 'window' or remarks.opt.full_unroll >= 1	plan.kind=window remarks.opt.full_unroll=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window:on	straight-line taps in SASS: one FFMA (or FMUL) per tap	sass.ffma + sass.fmul >= plan.k	sass.ffma=800 sass.fmul=0 plan.k=25	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window:on	the taps share their loads: FFMA (or FMUL) per global load at least 2 (one cell a thread: 0.5)	(sass.ffma + sass.fmul) >= 2 * sass.ldg	sass.ffma=800 sass.fmul=0 sass.ldg=31	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	FFMA (or FMUL) per global load at least 85 % of the schedule`s (`win_ffma_ldg`; one cell a thread: 0.5)	100 * (sass.hot.ffma + sass.hot.fmul) * plan.win_loads >= 85 * plan.win_r * plan.win_v * plan.k * sass.hot.ldg	sass.hot.ffma=800 sass.hot.fmul=0 plan.win_loads=31 plan.win_r=8 plan.win_v=4 plan.k=25 sass.hot.ldg=31	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	loads per cell as planned: at most `win_loads` a thread (LLVM may only merge them)	sass.hot.ldg <= plan.win_loads	sass.hot.ldg=31 plan.win_loads=31	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	the window by 16-byte loads (LDG.128)	sass.hot.ldg128 > 0	sass.hot.ldg128=30	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	every product unrolled: R*V*K FFMA (or FMUL) a thread	sass.ffma + sass.fmul >= plan.win_r * plan.win_v * plan.k	sass.ffma=800 sass.fmul=0 plan.win_r=8 plan.win_v=4 plan.k=25	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	no integer divide or remainder: every tap a constant offset of the block`s base	ptx.div_rem == 0	ptx.div_rem=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	mapal_tile_a52dcfe6fe7d526f	window-tile:on	ptxas within the register file the geometry was sized for: its blocks an SM resident, no spill	occ.blocks_per_sm >= plan.blocks_per_sm and ptxas.spill_st == 0 and ptxas.spill_ld == 0	occ.blocks_per_sm=3 plan.blocks_per_sm=3 ptxas.spill_st=0 ptxas.spill_ld=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	resident:on	no S52 round trip (mapal_gpu_tile)	host.calls.tile == 0	host.calls.tile=0	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	devgen:on	the host launches every closed-form producer on the device	host.calls.gen >= dev.gen	host.calls.gen=2 dev.gen=2	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	arena:on	straight-line objects in one per-function arena	host.calls.arena > 0	host.calls.arena=1	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	preload:on	every kernel resolved at module load (init flag 8)	host.init_flags & 8 > 0	host.init_flags=9	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	entry-arena:on	the arena made in the entry block, nowhere else	host.arena_entry == host.calls.arena > 0	host.arena_entry=1 host.calls.arena=1	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	eager-init:on	one init, main's first call	host.calls.init == 1	host.calls.init=1	ok
+rtx-5080	pt_ewconvew_2048_5.off-clock-fence	-	epilogue:on	epilogue kernels launched over n pointers (launchv, or a site table)	host.calls.launchv + host.calls.site > 0	host.calls.launchv=1 host.calls.site=0	ok
+evidence: 53 checks, 0 mismatch, 0 n/a

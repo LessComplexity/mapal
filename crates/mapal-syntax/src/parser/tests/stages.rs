@@ -7,10 +7,11 @@ use super::*;
 // ======================================================================
 
 #[test]
-fn sigiled_labeled_block_p0110() {
-    // `:search { x -> y; }` statement ⇒ P0110, parsed as a custom-labeled loop.
+fn sigiled_labeled_block_is_core() {
+    // `:search { x -> y; }` statement: Mapal-Core (ADR-0012), no diagnostic,
+    // parsed as a custom-labeled block.
     let src = "fn m() { :search { x -> y; } }";
-    assert_eq!(pcodes(src), vec!["P0110"]);
+    assert!(pcodes(src).is_empty(), "{:?}", pcodes(src));
     let f = parse_one_fn(src);
     match &f.body.items[0] {
         BlockItem::Stmt(Stmt {
@@ -30,47 +31,48 @@ fn sigiled_labeled_block_p0110() {
             );
             assert_eq!(&src[span.start as usize..span.start as usize + 1], ":");
         }
-        other => panic!("expected a custom-labeled loop, got {other:?}"),
+        other => panic!("expected a custom-labeled block, got {other:?}"),
     }
 }
 
 #[test]
-fn sigiled_labeled_block_diag_covers_sigil() {
-    // The P0110 diagnostic span covers `:search` (sigil + ident).
-    let src = "fn m() { :search { x -> y; } }";
-    let out = parse(src);
-    let d = out
-        .diagnostics
-        .iter()
-        .find(|d| d.code.0 == "P0110")
-        .expect("a P0110");
-    assert_eq!(&src[d.span.start as usize..d.span.end as usize], ":search");
-}
-
-#[test]
-fn labeled_jump_p0110_chain_terminates() {
-    // `-> :search;` in a chain ⇒ one P0110; the `;` terminates the chain normally
-    // and the surrounding fn body keeps parsing.
+fn labeled_jump_chain_terminates() {
+    // `-> :search;` in a chain: a jump stage naming the label; the `;`
+    // terminates the chain normally and the fn body keeps parsing.
     let src = "fn m() { x -> :search; y -> ret; }";
-    assert_eq!(pcodes(src), vec!["P0110"]);
+    assert!(pcodes(src).is_empty(), "{:?}", pcodes(src));
     let f = parse_one_fn(src);
-    // Two statements survived: the jump chain and the `y -> ret;` chain.
     assert_eq!(f.body.items.len(), 2, "chain terminated, both stmts parsed");
-    // The jump stage is an Error stage; the `;` terminated the chain.
     let c = first_chain(&f);
-    assert!(matches!(c.stages.last().unwrap().kind, StageKind::Error(_)));
+    match &c.stages.last().unwrap().kind {
+        StageKind::LoopJump { label: Some(n) } => {
+            assert_eq!(&src[n.span.start as usize..n.span.end as usize], "search")
+        }
+        other => panic!("expected a labeled jump, got {other:?}"),
+    }
 }
 
 #[test]
-fn labeled_jump_diag_covers_sigil() {
+fn labeled_jump_stage_span_covers_sigil() {
+    // The jump stage's span covers its arrow and `:search` (sigil + ident);
+    // its label's span is the identifier alone.
     let src = "fn m() { x -> :search; }";
-    let out = parse(src);
-    let d = out
-        .diagnostics
-        .iter()
-        .find(|d| d.code.0 == "P0110")
-        .expect("a P0110");
-    assert_eq!(&src[d.span.start as usize..d.span.end as usize], ":search");
+    let f = parse_one_fn(src);
+    let stage = first_chain(&f).stages.last().unwrap().clone();
+    assert_eq!(
+        &src[stage.span.start as usize..stage.span.end as usize],
+        "-> :search"
+    );
+}
+
+#[test]
+fn keyword_jump_has_no_label() {
+    let src = "fn m() { -> loop; }";
+    let f = parse_one_fn(src);
+    assert!(matches!(
+        first_chain(&f).stages.last().unwrap().kind,
+        StageKind::LoopJump { label: None }
+    ));
 }
 
 #[test]
@@ -103,11 +105,11 @@ fn path_colons_after_arrow_not_a_label() {
 
 #[test]
 fn nested_labeled_blocks_and_jump() {
-    // `:outer { :inner { -> :inner; } }` — P0110 per labeled block (×2) plus
-    // P0110 per labeled jump (×1) = three, and no panic. The headless `-> :inner;`
-    // chain is the inner block's content.
-    let src = "fn m() { :outer { :inner { -> :inner; } } }";
-    assert_eq!(pcodes(src), vec!["P0110", "P0110", "P0110"]);
+    // `:outer { :inner { -> :outer; } }` — nested labeled blocks and a jump to
+    // the outer label parse clean (lowering resolves the label). The headless
+    // `-> :outer;` chain is the inner block's content.
+    let src = "fn m() { :outer { :inner { -> :outer; } } }";
+    assert!(pcodes(src).is_empty(), "{:?}", pcodes(src));
     assert_spans(src);
 }
 
@@ -279,7 +281,7 @@ fn loop_jump_stage() {
                 BlockItem::Stmt(Stmt {
                     kind: StmtKind::Chain(c),
                     ..
-                }) => assert!(matches!(c.stages[0].kind, StageKind::LoopJump)),
+                }) => assert!(matches!(c.stages[0].kind, StageKind::LoopJump { .. })),
                 other => panic!("expected `-> loop;` chain, got {other:?}"),
             }
         }

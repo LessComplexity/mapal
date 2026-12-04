@@ -41,25 +41,27 @@ pub mod narrow;
 pub mod read;
 mod residence;
 pub mod split;
+mod stamp;
 mod ty;
 mod unit;
 mod validate;
 
 pub use access::{AccessPlan, Hazard};
 pub use algo::{
-    ATTEMPT_WORK, Affine, AxisDigit, BoundsProof, BoxClass, CallKeep, CellRead, CellSite,
-    Checkpoint, Delta, DepLaw, Digit, EMBED_BYTES, EVAL_WORK, Edge, ElemPlan, ElemSrc,
-    EmissionClass, EmissionPlan, FinitePlan, FmaPair, FoldCombine, FoldCombinePlan, Footprint,
-    FootprintPlan, GuardArm, GuardBox, GuardEnv, GuardSide, GuardSite, LastUsePlan, LinearSite,
-    LoopPlan, LoopScc, MovePlan, MoveSite, NarrowStore, NoValues, Outside, PathPlan, PrecisionPlan,
-    RadixAddr, RadixForm, RadixTile, Reach, Realize, Regroup, RescaleArg, RowDep, RowFoldOp,
-    RowFoldSite, RowLoad, StaticPlan, StaticRoot, StepAlgebra, StepFlags, StreamGroup, StreamGuard,
+    ATTEMPT_WORK, Affine, ArmLines, AxisDigit, BoundsProof, BoxClass, CallKeep, CarryThrough,
+    CellRead, CellSite, Checkpoint, Delta, DepLaw, Digit, DistinctElems, EMBED_BYTES, EVAL_WORK,
+    Edge, ElemPlan, ElemSrc, EmissionClass, EmissionPlan, FaceValues, FinitePlan, FmaPair,
+    FoldCombine, FoldCombinePlan, Footprint, FootprintPlan, GuardArm, GuardBox, GuardEnv,
+    GuardSide, GuardSite, LastUsePlan, LinearSite, LoopPlan, LoopScc, MovePlan, MoveSite,
+    NarrowStore, NoValues, Outside, PathPlan, PathRepair, PrecisionPlan, RadixAddr, RadixForm,
+    RadixTile, Reach, ReadCoord, Realize, Regroup, RescaleArg, RowDep, RowFoldOp, RowFoldSite,
+    RowLoad, RowReuse, StaticPlan, StaticRoot, StepAlgebra, StepFlags, StreamGroup, StreamGuard,
     StreamLaw, StreamPlan, StreamRole, Tap, Task, TaskId, TaskKind, TensorAxis, TensorDim,
-    TensorForm, TileKSplit, TilePlan, TilePost, TileRead, TileSite, TripPhase, TripSplit,
-    UnchangedPlan, WaitEntry, bound_coef, bound_coef_unit, bound_coef_units, extreme_up, gamma,
-    ty_extent, uniform_at,
+    TensorForm, TileKSplit, TileOperand, TilePlan, TilePost, TileRead, TileSite, TokenArms,
+    TripPhase, TripSplit, UnchangedPlan, WaitEntry, bound_coef, bound_coef_unit, bound_coef_units,
+    distinct_of, extreme_up, face_admits, gamma, ty_extent, uniform_at,
 };
-pub use builder::{Dest, FnBuilder, IrBuilder, IrError, LoopHandle};
+pub use builder::{Dest, FnBuilder, InlineScope, IrBuilder, IrError, LoopHandle};
 pub use facts::FactArms;
 pub use graph::{
     CategoryIr, FuncDef, FuncId, FuncKind, Morphism, MorphismId, Object, ObjectId, ObjectKind,
@@ -71,6 +73,7 @@ pub use mermaid::lint_mermaid;
 pub use mermaid_diagram::{DEdge, DNode, Diagram, EdgeKind, NodeKind};
 pub use mermaid_flow::{FlowAnchor, FlowGraph};
 pub use residence::{Residence, ResidencePlan};
+pub use stamp::{ArmKey, Stamp};
 pub use ty::{MAX_TY_DEPTH, NarrowFloat, Ty, Value, ty_contains_token, ty_label};
 pub use unit::{RowMap, UnitGroup, UnitKind, UnitMember, UnitPlan, out_rows};
 pub use validate::{IrViolation, validate};

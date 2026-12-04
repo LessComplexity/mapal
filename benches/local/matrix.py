@@ -54,7 +54,7 @@ from pathlib import Path
 med = statistics.median
 PROBE = re.compile(r'^probe prog=(\S+) face=_default arm=(\S+) rep=\d+ .*?iter ms=\s*([-\d.eE+]+)')
 TORCH = re.compile(r'^torch prog=(\S+) mode=(\S+) n=\d+ min_ms=\S+ med_ms=([\d.]+) .*within=(\w+)')
-COMP = re.compile(r'^comp prog=(\S+) leg=(\S+) family=\S+ prec=\S+ n=\d+ min_ms=\S+ med_ms=([\d.]+) .*within=(\w+)')
+COMP = re.compile(r'^comp prog=(\S+) leg=(\S+) family=\S+ prec=(\S+) n=\d+ min_ms=\S+ med_ms=([\d.]+) .*within=(\w+)')
 COMP_MISSING = re.compile(r'^comp family=(\S+) unavailable')
 GEMM = re.compile(r'^gemm prog=(\S+) leg=(\S+) .*?\bmed_ms=([\d.]+) .*within=(\w+)')
 CHAIN = re.compile(r'^chain probe=(\S+) ((?:\w+=\S+ )*?)leg=(\S+) .*?(?:wall_med_ms|med_ms)=([\d.]+)')
@@ -76,10 +76,10 @@ CFAMS = [  # (key, title): the competitor families of the every-leg tables, in c
     ('vendor', 'vendor libs'), ('eager', 'torch eager'), ('compile', 'torch.compile'),
     ('cg', 'compile + CUDA graphs'), ('ro', 'reduce-overhead'), ('sdpa', 'SDPA'), ('fa', 'FlashAttention-2/3'),
     ('flashinfer', 'FlashInfer'), ('triton', 'hand Triton'), ('liger', 'Liger'), ('trtllm', 'TensorRT-LLM'),
-    ('cuda', 'hand CUDA'),
+    ('cuda', 'hand CUDA'), ('max', 'MAX graph (Mojo kernels)'), ('mojo', 'hand Mojo'),
 ]
 COMP_FAM = {'triton': 'triton', 'liger': 'liger', 'fa2': 'fa', 'fa3': 'fa', 'flashinfer': 'flashinfer',
-            'trtllm': 'trtllm'}
+            'trtllm': 'trtllm', 'max': 'max', 'mojo': 'mojo'}
 BASE_TORCH = {'eager', 'compile', 'eager-tf32', 'compile-tf32', 'sdpa', 'sdpa-tf32', 'sdpa-compile', 'bf16',
               'bf16-compile', 'naive', 'naive-compile'}
 
@@ -126,7 +126,11 @@ def twins(prog):
     return [t for t in (base + '_bf16w', base) if t != prog]
 
 
-def leg_prec(leg):
+def leg_prec(leg, entry=None):
+    """A leg's precision: the realized one its line prints (`prec=`, comp_bench: e.g. MAX's f32 matmuls run on TF32
+    tensor cores, so its `max` leg is a TF32 leg on a matmul row), else the leg name's."""
+    if entry is not None and len(entry) > 4 and entry[4]:
+        return 'bf16' if entry[4].startswith('bf16') else entry[4]
     return 'bf16' if leg.startswith('torch-bf16') or leg.endswith('-bf16') else 'tf32' if 'tf32' in leg else 'f32'
 
 
@@ -161,7 +165,7 @@ def parse(path):
             ok = m[4] == 'yes' and not skip
             legs[unpv(m[1])]['torch-' + m[2]] = (float(m[3]), ok, 'cg-skipped' if skip else '' if ok else 'gate')
         elif m := COMP.match(line):
-            legs[unpv(m[1])][m[2]] = (float(m[3]), m[4] == 'yes', '' if m[4] == 'yes' else 'gate')
+            legs[unpv(m[1])][m[2]] = (float(m[4]), m[5] == 'yes', '' if m[5] == 'yes' else 'gate', m[3])
         elif m := COMP_MISSING.match(line):
             missing.add(COMP_FAM.get(m[1], m[1]))
         elif m := GEMM.match(line):
@@ -189,8 +193,8 @@ def load_part(specs):
             if arms.get('on'):
                 progs[prog] = (arms, src)
         for stem, d in lg.items():
-            for leg, (ms, ok, note) in d.items():
-                legs[stem][leg] = (ms, ok, src, note)
+            for leg, (ms, ok, note, *prec) in d.items():
+                legs[stem][leg] = (ms, ok, src, note, *prec)
         for cell, d in cl.items():
             if d.get(cell):
                 cells[cell] = (d, src)
@@ -226,13 +230,14 @@ def rows_for(part, progs, legs, cells):
         prec = row_prec(w)
         lg = legs.get(prog, {})
         lf, src_legs = lg, None
-        if FAIR[prec] == 'bf16' and not any(leg_prec(k) == 'bf16' for k in lg):
+        if FAIR[prec] == 'bf16':  # the twins' bf16 legs are this row's computation too; the row's own legs beside them
             for t in twins(prog):
-                if any(leg_prec(k) == 'bf16' for k in legs.get(t, {})):
-                    lf, src_legs = legs[t], t
+                if any(leg_prec(k, v) == 'bf16' for k, v in legs.get(t, {}).items()):
+                    own = any(leg_prec(k, v) == 'bf16' for k, v in lg.items())
+                    lf, src_legs = {**legs[t], **lg}, None if own else t
                     break
-        fair = {k: v[0] / s for k, v in lf.items() if v[1] and leg_prec(k) == FAIR[prec]}
-        every = {k: (round(v[0] / s, 6), v[3]) for k, v in lf.items() if leg_prec(k) == FAIR[prec]}
+        fair = {k: v[0] / s for k, v in lf.items() if v[1] and leg_prec(k, v) == FAIR[prec]}
+        every = {k: (round(v[0] / s, 6), v[3]) for k, v in lf.items() if leg_prec(k, v) == FAIR[prec]}
         best, bleg = pick(fair)
         tf32 = 'tf32' in prog
         old = {k: v[0] / s for k, v in lg.items() if v[1] and (k.startswith('torch-') or k.startswith('chain-'))
@@ -240,7 +245,7 @@ def rows_for(part, progs, legs, cells):
         obest, oleg = pick(old)
         bf = {}
         for b in (prog, prog.removesuffix('_tf32'), prog.removesuffix('_tf32') + '_bf16w', *twins(prog)):
-            bf = bf or {k: v[0] / s for k, v in legs.get(b, {}).items() if v[1] and leg_prec(k) == 'bf16'}
+            bf = bf or {k: v[0] / s for k, v in legs.get(b, {}).items() if v[1] and leg_prec(k, v) == 'bf16'}
         bref, bfleg = pick(bf)
         out.append(row(part, w, prec, on, best, bleg, null, bref, bfleg, src, obest, oleg,
                        {k: round(v, 6) for k, v in sorted(fair.items(), key=lambda kv: kv[1])},
@@ -251,7 +256,7 @@ def rows_for(part, progs, legs, cells):
         libs = {CELL_LIBS[k]: g[k] for k in CELL_LIBS if k in g}
         every = {k: (round(v, 6), '') for k, v in libs.items()}
         for k, v in legs.get(cell, {}).items():  # comp_bench's legs of the cell (hand Triton)
-            if leg_prec(k) == 'f32':
+            if leg_prec(k, v) == 'f32':
                 every[k] = (round(v[0], 6), v[3])
                 if v[1]:
                     libs[k] = v[0]
@@ -341,7 +346,10 @@ def main(argv):
          f'Built {date.today().isoformat()} by `benches/local/matrix.py` from existing results files (command at the '
          'end). Cell: ratio Mapal ms / best ms (best leg); **ratio < 1 = Mapal faster**. Bold = win, `≈` = even '
          '(|ratio − 1| ≤ max(null, 5 %)), plain = loss; `±n%` = a null above 5 %; `-` = not timed on that part. '
-         'Decode rows of the LLM family are ms per step (16 steps / 16), every other row ms per program run.', '',
+         'Decode rows of the LLM family are ms per step (16 steps / 16), every other row ms per program run. Mapal\'s '
+         'time is its tuned arm as the harness tunes it: the runtime trial (`mapal_choice.h`), then each pick '
+         'confirmed in its program and a trial that kept candidate 0 challenged (`confirm_pick.py`); a program '
+         'tuned alone by `MAPAL_GPU_TUNE=1` keeps the trial\'s own picks.', '',
          '**Fairness:** f32 rows vs f32 legs, `_tf32` rows vs TF32 legs, `_bf16w` rows (bf16 weights, f32 '
          'activations), `_bf16kv` rows (weights and KV cache bf16, f32 compute) and `_bf16` rows (bf16 storage, '
          '`: bf16 | f32` products) vs the bf16 legs (bf16 throughout); a bf16-storage row without bf16 legs of its own '

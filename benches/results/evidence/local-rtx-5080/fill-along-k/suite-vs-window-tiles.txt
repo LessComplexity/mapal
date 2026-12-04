@@ -1,0 +1,35 @@
+pt_attn_1024_64                      now    0.0335 prev    0.0337 prev/now 1.005 [0.998, 1.064] p 0.12 null 1.016 [1.004, 1.045] 
+pt_causal_1024_256                   now   12.2346 prev   12.5832 prev/now 1.028 [1.024, 1.036] p 5.4e-05 null 0.993 [0.983, 1.008] NOW FASTER
+pt_conv_2048_5                       now    0.0184 prev    0.0188 prev/now 1.018 [0.997, 1.106] p 0.044 null 0.999 [0.988, 1.037] 
+pt_convmc_8_64_56_3                  now    0.0801 prev    0.0810 prev/now 1.012 [1.004, 1.030] p 0.00025 null 1.002 [0.997, 1.010] NOW FASTER
+pt_convmc_8_64_56_3_tf32             now    0.0802 prev    0.0801 prev/now 0.999 [0.993, 1.013] p 0.95 null 1.002 [0.994, 1.020] 
+pt_decode_1024_256                   now    6.9847 prev    8.6021 prev/now 1.232 [1.209, 1.250] p 2.9e-11 null 1.005 [0.981, 1.026] NOW FASTER
+pt_diamond_2048                      now    1.3737 prev    1.3732 prev/now 1.000 [0.998, 1.000] p 0.048 null 1.000 [0.999, 1.002] 
+pt_epi_4096                          now    3.5340 prev    3.5312 prev/now 0.999 [0.998, 1.000] p 0.002 null 1.000 [0.999, 1.001] NOW SLOWER
+pt_ew_4096                           now    0.4144 prev    0.4142 prev/now 0.999 [0.997, 1.002] p 0.58 null 0.999 [0.997, 1.001] 
+pt_ewconvew_2048_5                   now    0.0301 prev    0.0311 prev/now 1.032 [1.000, 1.060] p 0.015 null 1.008 [0.993, 1.043] 
+pt_fanout_2048                       now    0.9154 prev    0.9132 prev/now 0.998 [0.997, 0.999] p 0.0019 null 0.999 [0.998, 1.001] NOW SLOWER
+pt_fir_4194304_16                    now    0.0170 prev    0.0173 prev/now 1.019 [1.007, 1.123] p 0.00031 null 1.011 [0.998, 1.042] NOW FASTER
+pt_firew_rowsum_2048x2048_16         now    0.0238 prev    0.0245 prev/now 1.030 [0.962, 1.089] p 0.039 null 0.993 [0.933, 1.012] 
+pt_gen_1024_512_256                  now    6.0025 prev    6.4256 prev/now 1.070 [1.062, 1.082] p 2.1e-10 null 0.996 [0.987, 1.003] NOW FASTER
+pt_indep_2048                        now    0.9386 prev    0.9372 prev/now 0.998 [0.997, 1.000] p 0.02 null 1.000 [0.998, 1.002] 
+pt_indep_512                         now    0.0419 prev    0.0420 prev/now 1.002 [0.961, 1.039] p 0.82 null 0.998 [0.961, 1.025] 
+pt_loop_4096                         now   26.9667 prev   26.8832 prev/now 0.997 [0.997, 0.998] p 7.3e-07 null 1.000 [1.000, 1.001] NOW SLOWER
+pt_loopmm_1024_8                     now    0.6115 prev    0.6092 prev/now 0.996 [0.994, 0.998] p 0.00026 null 0.998 [0.996, 1.001] NOW SLOWER
+pt_mlp2_2048                         now    1.8197 prev    1.8180 prev/now 0.999 [0.998, 1.000] p 0.033 null 0.999 [0.998, 1.000] 
+pt_mlp2_2048_tf32                    now    1.5696 prev    1.5713 prev/now 1.001 [1.000, 1.002] p 0.003 null 1.000 [1.000, 1.001] NOW FASTER
+pt_mlp_2048                          now    0.8820 prev    0.8807 prev/now 0.998 [0.997, 0.999] p 0.00048 null 1.000 [0.999, 1.001] NOW SLOWER
+pt_mlp_2048_tf32                     now    0.7847 prev    0.7853 prev/now 1.001 [1.000, 1.002] p 0.12 null 0.999 [0.999, 1.000] 
+pt_mlp_512                           now    0.0377 prev    0.0379 prev/now 1.004 [0.993, 1.036] p 0.2 null 1.005 [0.991, 1.018] 
+pt_pj_m16_n18432_k7168               now    0.5980 prev    0.5987 prev/now 1.001 [0.998, 1.004] p 0.44 null 1.001 [0.997, 1.006] 
+pt_pj_m16_n2048_k7168                now    0.0344 prev    0.0344 prev/now 0.999 [0.987, 1.070] p 0.96 null 0.989 [0.975, 1.003] 
+pt_pj_m1_n18432_k7168                now    0.5836 prev    0.5835 prev/now 1.000 [0.993, 1.005] p 0.54 null 0.995 [0.990, 1.003] 
+pt_pj_m1_n2048_k7168                 now    0.0240 prev    0.0246 prev/now 1.024 [0.989, 1.126] p 0.0046 null 1.009 [0.973, 1.035] 
+pt_prefill_1024_512_256              now    6.2187 prev    6.4799 prev/now 1.042 [1.029, 1.052] p 9.4e-08 null 0.994 [0.973, 1.012] NOW FASTER
+pt_rowsum_2048                       now    0.4538 prev    0.4528 prev/now 0.998 [0.995, 1.000] p 0.00039 null 1.001 [0.998, 1.002] NOW SLOWER
+pt_rowsum_4096                       now    3.7357 prev    3.7274 prev/now 0.998 [0.996, 1.000] p 0.0097 null 0.999 [0.997, 1.001] NOW SLOWER
+pt_rt_mlp2_1024                      now    2.5579 prev    2.5553 prev/now 0.999 [0.998, 0.999] p 3.7e-05 null 1.000 [1.000, 1.001] NOW SLOWER
+pt_rt_mlp2_2048                      now   14.7038 prev   14.6570 prev/now 0.997 [0.996, 0.997] p 2.7e-10 null 1.000 [0.999, 1.000] NOW SLOWER
+pt_smlp_4096_256_1024                now    0.1575 prev    0.1567 prev/now 0.995 [0.987, 1.001] p 0.025 null 1.007 [0.995, 1.013] 
+pt_softmax_rows_4096                 now    3.7957 prev    3.7946 prev/now 1.000 [0.997, 1.001] p 0.23 null 1.000 [0.998, 1.002] 
+pt_twin_2048                         now    0.9250 prev    0.9237 prev/now 0.999 [0.997, 1.000] p 0.081 null 0.999 [0.998, 1.001] 

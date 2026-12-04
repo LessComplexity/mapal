@@ -224,6 +224,16 @@ fn candidate_zero_is_the_pre_sprint_emission() {
             // a unit's lanes by shuffles (4 rows); off, the one before
             // (`mma-fly` and `kvec-swizzle` move none of these rows).
             "--gpu-off=iota-law,stream-ld,shfl-tree",
+            // fill-along-k: `k-groups` cuts an under-filled one-cell
+            // kernel's fold inside the block (decode's retained K / V rows:
+            // 2 rows); off, the one before.
+            "--gpu-off=k-groups",
+            // cpu-track: the host's frame layout (`line-align`: arrays on
+            // cache lines), its `/` `%` by proven-non-negative dividends
+            // (`unsigned-div`, host and device), the move-panel nest, the
+            // FIR window's SSA accumulators and the panel-split tile change
+            // the host and device text by design; off, the one before.
+            "--gpu-off=line-align,unsigned-div,move-nest,window-ssa,panel-split,pack-deps,core-lanes",
         ]
         .iter()
         .chain(face_flags)

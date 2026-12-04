@@ -1,0 +1,10 @@
+fn count(n: i32) -> i32 {
+    (n > 0) -> {
+        -true-> n - 1 -> count;
+        -false-> 0;
+    } -> ret;
+}
+
+fn main() {
+    3 -> count -> println;
+}

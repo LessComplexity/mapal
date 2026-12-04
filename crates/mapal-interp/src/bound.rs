@@ -43,14 +43,63 @@
 //! (per-operation running error analysis counts 16 Newton steps 16 times).
 //! First order: a float comparison whose operands lie within their bound of
 //! each other may flip its arm; the bound assumes it does not.
+//!
+//! **Past the range** (ADR-0040 D2 assumes no overflow): a special value (an
+//! infinity, `NaN`) absorbs every finite deviation of its operands and has
+//! none of its own — the same on every face (an operand read as is, an
+//! overflow no deviation reaches, an infinity passing through exact steps).
+//! A value is `past` where a deviation may decide an overflow: an operation
+//! with a realization choice (an fma pair, a regrouped fold, a member
+//! rounding, a builtin's contract) or a deviating operand whose magnitudes —
+//! D2's `M` of the finite terms, an overflowed product's exact `|a·b|` where
+//! a fused step skips its rounding — reach the format's overflow threshold
+//! within their deviation (a single rounding: on both sides of it), a narrow
+//! rounding whose operand may round either side of its format's threshold,
+//! or an infinity meeting an operand a deviation may take to zero; and every
+//! value computed from a `past` one. There a value's realizations may take
+//! the values its [`FaceValues`] encloses (`values.rs`: each operation's
+//! transfer on its operands' values — a finite interval and the special
+//! values —, a regrouped fold's in any order; a value no realization takes
+//! below zero — a square, a sum of such, `exp`, `sqrt` — none there). Those
+//! whose path stayed inside the range and off every singular step are within
+//! `total` of the exact value; `Bound::past` holds the rest (`past.rs`, by
+//! the node whose leaving the range they follow: two reads of one value
+//! stay one value): which infinity, or `NaN`, or a finite value a fused
+//! step keeps inside the range where the exact face overflows.
+//! A comparison reading a `past` value decides its bool on the exact face
+//! only where its operands' values compare either way (`guard.rs`); a guard
+//! on such a bool may pick either arm, so the value it selects may be either
+//! arm's — the join of both arms' values: the arm the condition did not pick
+//! runs aside for the bound (a gated arm's work too — an arm has no effect,
+//! no token crosses a `Phi`; any value where it traps or runs long). Beyond
+//! that the flip assumption above stands: an integer or a bool a decided
+//! guard selects is the exact face's (a realization taking the other arm
+//! prints the other arm's: a known false reject), as is a loop's trip
+//! count.
 
 use std::cell::RefCell;
 
-use mapal_ir::math::MathFn;
-use mapal_ir::{CategoryIr, FuncId, MorphismId, NarrowFloat, Operation, RowFoldOp, Value};
+use mapal_ir::{CategoryIr, FaceValues, FuncId, MorphismId, Operation, RowFoldOp, Value};
 use slotmap::SecondaryMap;
 
 use crate::value::RValue;
+
+mod fold;
+mod grid;
+mod guard;
+mod past;
+mod range;
+mod unary;
+mod values;
+
+pub(crate) use fold::fold_end;
+use fold::{regroup_prod, regroup_step};
+use grid::{Tie, member_delta, member_tie, unit_of};
+pub(crate) use guard::{DECIDED, compared, selected};
+use past::Vals;
+use range::{may_zero, scale, straddles, top_of};
+pub(crate) use unary::{math, narrow, neg, printed, widen};
+use values::{Fmt, FoldProd, FoldSum};
 
 /// No operand.
 const NONE: u32 = u32::MAX;
@@ -77,6 +126,16 @@ pub struct Bound {
     pub flip: f64,
     /// Math builtins' contracts.
     pub math: f64,
+    /// A deviation reaching the value may decide an overflow it depends on
+    /// (the module's "past the range"): the values its realizations may
+    /// take beyond `total` — whether it is finite, which infinity, or `NaN`,
+    /// is the realization's (`mapal_ir::face_admits`) —, each finite end
+    /// widened by the print's own rounding (a print read back); where no
+    /// realization is within a first-order bound (an exact value past the
+    /// range, a singular step, a guard's selection, or a value read from
+    /// one) every value, and `total` 0. `None`: a non-finite value is the
+    /// same special value on every face.
+    pub past: Option<FaceValues>,
 }
 
 /// Where a node's own deviation comes from.
@@ -99,11 +158,71 @@ struct Node {
     /// Its own deviation's magnitude.
     nu: f64,
     src: Src,
-    /// `M`: the magnitudes a chain of additions adds (ADR-0040 D2),
-    /// `|value|` past any other operation.
+    /// `M` (ADR-0040 D2) over finite terms, in `f64`: a chain of additions
+    /// adds its operands', a product / quotient of finite operands is their
+    /// exact `|a·b|` / `|a/b|`, `|value|` past any other operation; a
+    /// special value counts 0 (no realization rounds it), except an
+    /// overflowed product a fused step may keep (its exact magnitude).
     m: f64,
-    /// Some deviation reaches it (its own or an operand's).
-    noisy: bool,
+    /// The deviations reaching it, operation by operation (first order, no
+    /// cancellation: at least the sweep's) — the range test's margin only.
+    e: f64,
+    /// [`NOISY`], [`PAST`], [`CHAIN`], [`NONNEG`].
+    flags: u8,
+    /// Its [`Ext`] in `Tape::exts` (`NONE`: none): its values past the
+    /// range, or its regrouped fold's terms.
+    ext: u32,
+}
+
+/// Some deviation reaches it (its own or an operand's).
+const NOISY: u8 = 1;
+/// Past the range (the module's doc): its own range test, or an operand's.
+const PAST: u8 = 2;
+/// A regrouped fold's accumulator over exact operands: a leaf carrying the
+/// chain's `m`, grown in place step by step (the step is the accumulator's
+/// only reader, `fold_tree_step`).
+const CHAIN: u8 = 4;
+/// No realization is below zero (`−∞` included; `NaN` aside): a square, a
+/// sum, product or quotient of such, `exp`, `sqrt` — a margin past zero is
+/// no value it takes (`past::clamp`).
+const NONNEG: u8 = 8;
+
+/// A node without operands, deviation or flags.
+const BLANK: Node = Node {
+    a: NONE,
+    da: 0.0,
+    b: NONE,
+    db: 0.0,
+    nu: 0.0,
+    src: Src::None,
+    m: 0.0,
+    e: 0.0,
+    flags: 0,
+    ext: NONE,
+};
+
+impl Node {
+    fn is(&self, f: u8) -> bool {
+        self.flags & f != 0
+    }
+}
+
+/// `f` where `on`.
+fn flag(on: bool, f: u8) -> u8 {
+    if on { f } else { 0 }
+}
+
+/// What a node keeps beyond its first-order parts.
+#[derive(Clone, Copy)]
+enum Ext {
+    /// The values a node past the range may take (a product a fused step
+    /// may keep: its real value too), and those beyond its bound.
+    Values(Vals),
+    /// A regrouped fold step's terms so far, one per fold (its steps share
+    /// it, grown in place).
+    Sum(FoldSum),
+    /// A regrouped product fold step's factors so far, the same way.
+    Prod(FoldProd),
 }
 
 /// A multiplicand rounded at one execution: the product's node, its
@@ -137,10 +256,17 @@ struct FnInfo {
     regroup: Option<(MorphismId, RowFoldOp)>,
     /// Each fma pair's add / sub: the slot of its product.
     fma: SecondaryMap<MorphismId, u32>,
+    /// Each fma pair's product: a fused step skips its rounding.
+    fused: SecondaryMap<MorphismId, ()>,
     /// A product of the body admits a reduced member (a tensor core's
     /// accumulator may sum it, `u_a = 2⁻²³`).
     member: bool,
 }
+
+/// A print: its float's node (`None`: exact on every face), its text where
+/// it is not a float, whether it ends a line, and its own rounding read back
+/// `(u, abs)` (`unary::printed`).
+type Print = (Option<u32>, Option<String>, bool, (f64, f64));
 
 #[derive(Default)]
 struct Tape {
@@ -155,10 +281,9 @@ struct Tape {
     /// `(product, slot)` → its event key.
     keys: SecondaryMap<MorphismId, [u32; 2]>,
     nkeys: u32,
-    /// Each print: its float's node (`None`: exact on every face), its text
-    /// where it is not a float, and whether it ends a line.
-    printed: Vec<(Option<u32>, Option<String>, bool)>,
+    printed: Vec<Print>,
     info: SecondaryMap<FuncId, FnInfo>,
+    exts: Vec<Ext>,
 }
 
 thread_local! {
@@ -178,10 +303,15 @@ pub(crate) fn record<R>(f: impl FnOnce() -> R) -> (R, Vec<Bound>) {
     let bounds = tape
         .printed
         .iter()
-        .map(|(p, text, newline)| Bound {
-            text: text.clone(),
-            newline: *newline,
-            ..p.map_or_else(Bound::default, |r| sweep(&tape, r, &mut buf))
+        .map(|(p, text, newline, (u, abs))| {
+            let mut b = p.map_or_else(Bound::default, |r| sweep(&tape, r, &mut buf));
+            // A print read back: within its own rounding of the value.
+            b.past = b.past.map(|v| v.printed(*u, *abs));
+            Bound {
+                text: text.clone(),
+                newline: *newline,
+                ..b
+            }
         })
         .collect();
     (r, bounds)
@@ -258,18 +388,22 @@ fn sweep(tape: &Tape, r: u32, buf: &mut Buf) -> Bound {
             continue;
         }
         let n = tape.nodes[i];
-        let own = g.abs() * n.nu;
-        match n.src {
-            Src::None => {}
-            Src::Member => b.member += own,
-            Src::Order => b.order += own,
-            Src::Fma => b.fma += own,
-            Src::Math => b.math += own,
+        // A zero deviation or derivative stays zero under an infinite
+        // adjoint (`sqrt` at 0), never `0·inf`.
+        if n.nu > 0.0 {
+            let own = g.abs() * n.nu;
+            match n.src {
+                Src::None => {}
+                Src::Member => b.member += own,
+                Src::Order => b.order += own,
+                Src::Fma => b.fma += own,
+                Src::Math => b.math += own,
+            }
         }
-        if n.a != NONE {
+        if n.a != NONE && n.da != 0.0 {
             adj[n.a as usize] += g * n.da;
         }
-        if n.b != NONE {
+        if n.b != NONE && n.db != 0.0 {
             adj[n.b as usize] += g * n.db;
         }
     }
@@ -305,8 +439,37 @@ fn sweep(tape: &Tape, r: u32, buf: &mut Buf) -> Bound {
             neg -= x
         }
     }
-    b.total = unsigned + far + f64::max(pos, neg);
+    // A `NaN` part (adjoints of both infinite signs meeting) leaves the
+    // total `NaN` — a defect the gates see — never dropped by the max.
+    let signed = if pos.is_nan() || neg.is_nan() {
+        f64::NAN
+    } else {
+        f64::max(pos, neg)
+    };
+    b.total = unsigned + far + signed;
+    // Past the range: the values beyond the bound (`past.rs`); where no
+    // realization is within it (`Vals::whole`: first order says nothing
+    // there), those values alone — the bound 0.
+    let n = tape.nodes[r as usize];
+    if n.is(PAST) {
+        let (v, whole) = match tape.exts.get(n.ext as usize) {
+            Some(Ext::Values(v)) => (v.out, v.whole),
+            Some(Ext::Sum(s)) => (s.values(n.e), true),
+            Some(Ext::Prod(p)) => (p.values(), true),
+            None => (FaceValues::ANY, true),
+        };
+        b.past = Some(past::clamp(v, n.is(NONNEG)));
+        if whole {
+            b.total = 0.0;
+        }
+    }
     b
+}
+
+/// An operand's values: every value its realizations may take
+/// ([`past::part`]).
+fn values_of(tape: &Tape, x: &RValue) -> FaceValues {
+    past::part(tape, x).all
 }
 
 pub(crate) fn on() -> bool {
@@ -323,15 +486,49 @@ fn num(v: &Value) -> Option<f64> {
     }
 }
 
-/// `x`'s node, its `M` and whether a deviation reaches it.
-fn leaf(tape: &Tape, x: &RValue) -> (u32, f64, bool) {
+/// An operand as the tape sees it: its node (`NONE`: a plain value), `M`,
+/// deviation margin, and whether a deviation reaches it or it is past the
+/// range.
+#[derive(Clone, Copy)]
+struct Leaf {
+    i: u32,
+    m: f64,
+    e: f64,
+    noisy: bool,
+    past: bool,
+    /// No realization below zero ([`NONNEG`]; a plain value `≥ 0`).
+    nonneg: bool,
+}
+
+fn leaf(tape: &Tape, x: &RValue) -> Leaf {
     match x {
         RValue::Tracked(_, i) => {
             let n = tape.nodes[*i as usize];
-            (*i, n.m, n.noisy)
+            Leaf {
+                i: *i,
+                m: n.m,
+                e: n.e,
+                noisy: n.is(NOISY),
+                past: n.is(PAST),
+                nonneg: n.is(NONNEG),
+            }
         }
-        RValue::Scalar(v) => (NONE, num(v).map_or(0.0, f64::abs), false),
-        _ => (NONE, 0.0, false),
+        RValue::Scalar(v) => Leaf {
+            i: NONE,
+            m: num(v).filter(|x| x.is_finite()).map_or(0.0, f64::abs),
+            e: 0.0,
+            noisy: false,
+            past: false,
+            nonneg: num(v).is_some_and(|x| x >= 0.0),
+        },
+        _ => Leaf {
+            i: NONE,
+            m: 0.0,
+            e: 0.0,
+            noisy: false,
+            past: false,
+            nonneg: false,
+        },
     }
 }
 
@@ -343,32 +540,89 @@ struct Own {
     src: Src,
     /// Its multiplicands' roundings deviate it (events follow).
     rounds: bool,
+    /// Its own range test: a realization may round it past the format's
+    /// range where another does not (the module's "past the range").
+    past: bool,
+    /// A node even where exact over plain operands: an overflowed product a
+    /// fused step may keep (its `M`), a regrouped step's chain.
+    keep: bool,
+    /// Deviations beyond `nu` and the operands' (a member's roundings, a
+    /// grid step): the range test's margin.
+    extra: f64,
+    /// Its range test is a singular step's (a divisor, a `sqrt` operand, an
+    /// infinity's other multiplicand a deviation may take to zero): first
+    /// order says nothing there, so none of its values is within the bound
+    /// (`past.rs`).
+    singular: bool,
+    /// No realization below zero ([`NONNEG`]).
+    nonneg: bool,
 }
 
 const EXACT: Own = Own {
     nu: 0.0,
     src: Src::None,
     rounds: false,
+    past: false,
+    keep: false,
+    extra: 0.0,
+    singular: false,
+    nonneg: false,
 };
 
 /// Appends a node (operands `(x, ∂)`), or the plain value where the
-/// operation is exact on every face and its operands are.
-fn push(tape: &mut Tape, y: Value, ops: [(&RValue, f64); 2], own: Own, m: f64) -> RValue {
-    let (a, _, na) = leaf(tape, ops[0].0);
-    let (b, _, nb) = leaf(tape, ops[1].0);
-    if a == NONE && b == NONE && own.nu == 0.0 && !own.rounds {
+/// operation is exact on every face and its operands are. A special value
+/// (an infinity, `NaN`) absorbs its operands' finite deviations and has none
+/// of its own: a plain value unless it is past the range or kept. A node
+/// past the range or kept keeps its values: `vals` of its operands' (the
+/// operation's transfer, `values.rs`; `None`: the caller keeps its own),
+/// and those beyond its bound ([`past::derive`]).
+fn push(
+    tape: &mut Tape,
+    y: Value,
+    ops: [(&RValue, f64); 2],
+    own: Own,
+    m: f64,
+    vals: impl Fn(FaceValues, FaceValues) -> Option<FaceValues>,
+) -> RValue {
+    let (x, z) = (leaf(tape, ops[0].0), leaf(tape, ops[1].0));
+    let special = num(&y).is_some_and(|v| !v.is_finite());
+    let past = own.past || x.past || z.past;
+    let plain = x.i == NONE && z.i == NONE && own.nu == 0.0 && !own.rounds;
+    if !past && !own.keep && (special || plain) {
         return RValue::Scalar(y);
     }
+    let (da, db, nu) = if special {
+        (0.0, 0.0, 0.0)
+    } else {
+        (ops[0].1, ops[1].1, own.nu)
+    };
     let i = tape.nodes.len() as u32;
+    let ext = if past || own.keep {
+        let (pa, pb) = (past::part(tape, ops[0].0), past::part(tape, ops[1].0));
+        let yv = num(&y).unwrap_or(f64::NAN);
+        past::derive(i, yv, special || own.singular, &pa, &pb, vals).map_or(NONE, |v| {
+            tape.exts.push(Ext::Values(v));
+            tape.exts.len() as u32 - 1
+        })
+    } else {
+        NONE
+    };
+    let noisy = !special && (nu > 0.0 || own.rounds || x.noisy || z.noisy);
     tape.nodes.push(Node {
-        a,
-        da: ops[0].1,
-        b,
-        db: ops[1].1,
-        nu: own.nu,
+        a: x.i,
+        da,
+        b: z.i,
+        db,
+        nu,
         src: own.src,
-        m,
-        noisy: own.nu > 0.0 || own.rounds || na || nb,
+        m: if special && !own.keep { 0.0 } else { m },
+        e: if special {
+            0.0
+        } else {
+            scale(da, x.e) + scale(db, z.e) + nu + own.extra
+        },
+        flags: flag(noisy, NOISY) | flag(past, PAST) | flag(own.nonneg, NONNEG),
+        ext,
     });
     RValue::Tracked(y, i)
 }
@@ -390,96 +644,12 @@ fn info<'t>(tape: &'t mut Tape, ir: &CategoryIr, f: FuncId) -> &'t FnInfo {
         for (add, pair) in &alg.fma {
             i.fma.insert(add, pair.slot);
         }
+        for (mul, _) in &alg.fused_mul {
+            i.fused.insert(mul, ());
+        }
         tape.info.insert(f, i);
     }
     &tape.info[f]
-}
-
-/// The unit roundoff of a float width.
-fn unit_of(v: &Value) -> f64 {
-    match v {
-        Value::F64(_) => 2f64.powi(-53),
-        _ => 2f64.powi(-24),
-    }
-}
-
-/// `member(x) − x` for the member a product admits (0 on its grid: a
-/// widened narrow value, an exact constant; or where it admits none).
-fn member_delta(p: mapal_ir::Precision, x: f64) -> f64 {
-    if !x.is_finite() {
-        return 0.0;
-    }
-    let r = match (p.half(), p.admits_tf32()) {
-        (Some(n), _) => f64::from(mapal_ir::narrow::widen(n, mapal_ir::narrow::round(n, x))),
-        (None, true) => f64::from(crate::eval::round_tf32(x as f32)),
-        (None, false) => x,
-    };
-    r - x
-}
-
-/// `x`'s distance to the nearest tie of a grid of `p` significand bits
-/// (least normal exponent `emin`) and the grid's step there.
-/// `x` against the grid it rounds on (to `r`): the near tie's distance and
-/// the rounded value's signed step across it, the far tie's distance, and
-/// the larger step.
-#[derive(Clone, Copy)]
-struct Tie {
-    near: f64,
-    step: f64,
-    far: f64,
-    ulp: f64,
-}
-
-/// [`Tie`] on a grid of `p` significand bits, least normal exponent `emin`.
-fn tie(x: f64, p: i32, emin: i32, r: f64) -> Tie {
-    let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let (x, r) = (x.abs(), r.abs());
-    let e = if r > 0.0 {
-        (r.log2().floor() as i32).max(emin)
-    } else {
-        emin
-    };
-    let up = 2f64.powi(e - p + 1);
-    let down = if r == 2f64.powi(e) && e > emin {
-        up / 2.0
-    } else {
-        up
-    };
-    let (hi, lo) = (
-        ((r + up / 2.0) - x).max(0.0),
-        (x - (r - down / 2.0)).max(0.0),
-    );
-    if hi <= lo {
-        Tie {
-            near: hi,
-            step: sign * up,
-            far: lo,
-            ulp: up,
-        }
-    } else {
-        Tie {
-            near: lo,
-            step: -sign * down,
-            far: hi,
-            ulp: up,
-        }
-    }
-}
-
-/// `x` on the member grid a product rounds to.
-fn member_tie(p: mapal_ir::Precision, x: f64) -> Option<Tie> {
-    if !x.is_finite() {
-        return None;
-    }
-    let r = x + member_delta(p, x);
-    match (p.half(), p.admits_tf32()) {
-        (Some(n), _) => {
-            let f = mapal_ir::narrow::NarrowForm::of(n);
-            Some(tie(x, f.precision as i32, f.emin, r))
-        }
-        (None, true) => Some(tie(x, 11, -126, r)),
-        (None, false) => None,
-    }
 }
 
 /// `a op b = y` of morphism `m` in `f` (`Add` / `Sub` / `Mul` / `Div` /
@@ -501,40 +671,126 @@ pub(crate) fn arith(
         return RValue::Scalar(y);
     };
     let u = unit_of(&y);
+    let top = top_of(&y);
+    let fmt = Fmt::of(&y);
     TAPE.with(|t| {
         let mut t = t.borrow_mut();
         let tape = t.as_mut().expect("recording");
         let fi = info(tape, ir, f);
-        let step = fi.regroup.is_some_and(|(st, _)| st == m);
+        let step = fi.regroup.filter(|&(st, _)| st == m).map(|(_, op)| op);
         let fma = fi.fma.get(m).copied();
-        let (_, ma, _) = leaf(tape, a);
-        let (_, mb, _) = leaf(tape, b);
+        let fused = fi.fused.contains_key(m);
+        let (la, lb) = (leaf(tape, a), leaf(tape, b));
+        let finite = x0.is_finite() && x1.is_finite();
         match op {
             Operation::Add | Operation::Sub => {
                 let s = if op == Operation::Sub { -1.0 } else { 1.0 };
-                // A regroup step's roundings are its fold's (`fold_end`); an
-                // fma pair's add may skip its product's rounding.
-                let own = match fma {
-                    Some(slot) if !step => Own {
-                        nu: 2.0 * u * ((if slot == 0 { x0 } else { x1 }).abs() + yv.abs()),
-                        src: Src::Fma,
-                        rounds: false,
-                    },
-                    _ => EXACT,
+                // A regroup step's roundings are its fold's (`fold_end`).
+                if let Some(op) = step {
+                    return regroup_step(tape, y, [(a, la), (b, lb)], s, op);
+                }
+                // An fma pair's add may skip its product's rounding:
+                // `2u·(|a·b| + |y|)`. Where the exact sum overflows, its own
+                // rounding is the infinity's, but the product's still decides
+                // the side of the threshold (`fl(a·b) + c` at it, `a·b + c`
+                // short of it): `2u·|a·b|`, the values' margin (a node's own
+                // deviation is 0 at a special value, `push`).
+                let nu = match fma {
+                    Some(slot) => {
+                        let p = (if slot == 0 { x0 } else { x1 }).abs();
+                        if yv.is_finite() {
+                            2.0 * u * (p + yv.abs())
+                        } else if p.is_finite() {
+                            2.0 * u * p
+                        } else {
+                            // An overflowed product: a fused step keeps it
+                            // (its node's values, the product's `keep`).
+                            0.0
+                        }
+                    }
+                    None => 0.0,
                 };
-                push(tape, y, [(a, 1.0), (b, s)], own, ma + mb)
+                // Past the range: a sum's magnitudes (a fused product's
+                // exact one among them) reach the threshold where a fused
+                // step or a deviating operand decides the overflow.
+                let m = la.m + lb.m;
+                let choice = fma.is_some() || la.noisy || lb.noisy;
+                let own = Own {
+                    nu,
+                    src: if fma.is_some() { Src::Fma } else { Src::None },
+                    past: choice && m + la.e + lb.e + nu >= top,
+                    // A sum of values never below zero (a fused product's
+                    // exact value has the rounded one's sign).
+                    nonneg: s > 0.0 && la.nonneg && lb.nonneg,
+                    ..EXACT
+                };
+                push(tape, y, [(a, 1.0), (b, s)], own, m, |va, vb| {
+                    let vb = if s < 0.0 { values::neg(vb) } else { vb };
+                    Some(values::add(va, vb, nu, fmt))
+                })
             }
             Operation::Mul => {
                 let p = ir.precision(m);
+                let v = (x0 * x1).abs();
+                // A regrouped product fold's step: its roundings are its
+                // fold's (`fold_end`), its partials its factors' (any order).
+                if let Some(op) = step
+                    && !p.reduced()
+                {
+                    let m = if finite { v } else { 0.0 };
+                    return regroup_prod(tape, y, [(a, la), (b, lb)], [x1, x0], m, op);
+                }
                 let (d0, d1) = (member_delta(p, x0), member_delta(p, x1));
+                // The margin: the members' roundings, a grid step of a
+                // deviating multiplicand's.
+                let steps: f64 = [(la, x0, x1), (lb, x1, x0)]
+                    .iter()
+                    .filter(|(l, ..)| l.noisy && p.reduced())
+                    .filter_map(|&(_, x, o)| member_tie(p, x).map(|t| t.ulp * o.abs()))
+                    .sum();
+                let extra = if yv.is_finite() {
+                    (d0 * x1).abs() + (d1 * x0).abs() + steps
+                } else {
+                    0.0
+                };
+                let e = scale(x1, la.e) + scale(x0, lb.e) + (d0 * d1).abs() + extra;
+                let choice = la.noisy || lb.noisy || d0 != 0.0 || d1 != 0.0;
+                // Past the range: finite multiplicands whose product a
+                // deviation rounds either side of the threshold; an infinity
+                // whose other multiplicand a deviation may take to zero.
+                let past = if finite {
+                    choice && straddles(v, e, top)
+                } else {
+                    (!x0.is_finite() && may_zero(x1, &lb, d1))
+                        || (!x1.is_finite() && may_zero(x0, &la, d0))
+                };
+                // A square (one value read twice: a member's rounding keeps
+                // each slot's sign) or a product of values never below zero.
+                let square = la.i != NONE && la.i == lb.i;
                 let own = Own {
                     nu: (d0 * d1).abs(),
                     src: Src::Member,
                     rounds: d0 != 0.0 || d1 != 0.0,
+                    past,
+                    // An overflow a fused step skips: its exact magnitude is
+                    // the step's term.
+                    keep: fused && finite && !yv.is_finite(),
+                    extra,
+                    singular: past && !finite,
+                    nonneg: square || (la.nonneg && lb.nonneg),
                 };
-                let r = push(tape, y, [(a, x1), (b, x0)], own, yv.abs());
+                let w = own.nu + own.extra;
+                let r = push(
+                    tape,
+                    y,
+                    [(a, x1), (b, x0)],
+                    own,
+                    if finite { v } else { 0.0 },
+                    |va, vb| Some(values::mul(va, vb, w, fused, fmt)),
+                );
                 if let RValue::Tracked(_, i) = r
                     && p.reduced()
+                    && yv.is_finite()
                 {
                     let keys = match tape.keys.get(m) {
                         Some(k) => *k,
@@ -545,7 +801,7 @@ pub(crate) fn arith(
                             k
                         }
                     };
-                    for (slot, x, xv, other, d) in [(0, a, x0, x1, d0), (1, b, x1, x0, d1)] {
+                    for (slot, l, xv, other, d) in [(0, la, x0, x1, d0), (1, lb, x1, x0, d1)] {
                         if d != 0.0 {
                             tape.events.push(Event {
                                 node: i,
@@ -553,10 +809,11 @@ pub(crate) fn arith(
                                 d: d * other,
                             });
                         }
-                        let (xn, _, noisy) = leaf(tape, x);
-                        if noisy && let Some(tie) = member_tie(p, xv) {
+                        if l.noisy
+                            && let Some(tie) = member_tie(p, xv)
+                        {
                             tape.reads.push(Read {
-                                x: xn,
+                                x: l.i,
                                 at: i,
                                 tie,
                                 other: Some((keys[slot], other)),
@@ -566,142 +823,50 @@ pub(crate) fn arith(
                 }
                 r
             }
-            Operation::Div => push(tape, y, [(a, 1.0 / x1), (b, -yv / x1)], EXACT, yv.abs()),
-            _ => push(
-                tape,
-                y,
-                [(a, 1.0), (b, -(x0 / x1).trunc())],
-                EXACT,
-                yv.abs(),
-            ),
+            Operation::Div => {
+                // Past the range: a divisor a deviation may take to zero (or
+                // across it); a zero dividend of a zero divisor a deviation
+                // may move (`NaN` against an infinity); a finite quotient a
+                // deviation rounds either side of the threshold.
+                let singular =
+                    may_zero(x1, &lb, 0.0) || (finite && x1 == 0.0 && may_zero(x0, &la, 0.0));
+                let past = singular
+                    || (finite && x1 != 0.0 && {
+                        let e = scale(1.0 / x1, la.e) + scale(yv / x1, lb.e);
+                        straddles((x0 / x1).abs(), e, top)
+                    });
+                let m = if finite { (x0 / x1).abs() } else { 0.0 };
+                let own = Own {
+                    past,
+                    singular,
+                    nonneg: la.nonneg && lb.nonneg,
+                    ..EXACT
+                };
+                push(tape, y, [(a, 1.0 / x1), (b, -yv / x1)], own, m, |va, vb| {
+                    Some(values::div(va, vb, fmt))
+                })
+            }
+            _ => {
+                // A divisor a deviation may take to zero: `NaN` in one
+                // realization only.
+                let own = Own {
+                    past: may_zero(x1, &lb, 0.0),
+                    singular: may_zero(x1, &lb, 0.0),
+                    ..EXACT
+                };
+                let m = if yv.is_finite() { yv.abs() } else { 0.0 };
+                push(
+                    tape,
+                    y,
+                    [(a, 1.0), (b, -(x0 / x1).trunc())],
+                    own,
+                    m,
+                    |va, vb| Some(values::rem(va, vb)),
+                )
+            }
         }
     })
 }
 
-/// `-x`.
-pub(crate) fn neg(x: &RValue, y: Value) -> RValue {
-    TAPE.with(|t| {
-        let mut t = t.borrow_mut();
-        let tape = t.as_mut().expect("recording");
-        let m = num(&y).map_or(0.0, f64::abs);
-        push(tape, y, [(x, -1.0), (&UNIT, 0.0)], EXACT, m)
-    })
-}
-
-/// An exact widening: the operand's node, the wider value.
-pub(crate) fn widen(x: &RValue, y: Value) -> RValue {
-    match x {
-        RValue::Tracked(_, i) if num(&y).is_some() => RValue::Tracked(y, *i),
-        _ => RValue::Scalar(y),
-    }
-}
-
-/// `x -> to_<n>` (ADR-0043 D3): exact where `x` is; else the operand's
-/// deviation passes, and a tie may flip — `2·(u·|x| + abs)`.
-pub(crate) fn narrow(x: &RValue, n: NarrowFloat, y: Value) -> RValue {
-    TAPE.with(|t| {
-        let mut t = t.borrow_mut();
-        let tape = t.as_mut().expect("recording");
-        let (xn, _, noisy) = leaf(tape, x);
-        let xs = num(crate::eval::scalar(x)).unwrap_or(0.0);
-        let r = push(tape, y.clone(), [(x, 1.0), (&UNIT, 0.0)], EXACT, xs.abs());
-        if noisy
-            && xs.is_finite()
-            && let (RValue::Tracked(_, at), Some(yv)) = (&r, num(&y))
-        {
-            let f = mapal_ir::narrow::NarrowForm::of(n);
-            tape.reads.push(Read {
-                x: xn,
-                at: *at,
-                tie: tie(xs, f.precision as i32, f.emin, yv),
-                other: None,
-            });
-        }
-        r
-    })
-}
-
-/// A math builtin `y = f(x)` at width `bits`: its contract on each face.
-pub(crate) fn math(fun: MathFn, bits: u32, x: &RValue, y: Value) -> RValue {
-    let (Some(xv), Some(yv)) = (num(crate::eval::scalar(x)), num(&y)) else {
-        return RValue::Scalar(y);
-    };
-    let Some(c) = mapal_ir::math::contract(fun, bits) else {
-        return RValue::Scalar(y);
-    };
-    let d = match fun {
-        MathFn::Exp => yv,
-        MathFn::Sqrt => 0.5 / yv,
-        MathFn::Sin => xv.cos(),
-        MathFn::Cos => -xv.sin(),
-    };
-    TAPE.with(|t| {
-        let mut t = t.borrow_mut();
-        let tape = t.as_mut().expect("recording");
-        let own = Own {
-            nu: 2.0 * (c.rel * yv.abs() + c.abs),
-            src: Src::Math,
-            rounds: false,
-        };
-        push(tape, y, [(x, d), (&UNIT, 0.0)], own, yv.abs())
-    })
-}
-
-/// A fold of body `body` over `k` elements produced `total`: where its step
-/// regroups, any order (ADR-0040 D2: `γ_{K+1}(u_acc)·M` per face, `M` the
-/// chain's magnitudes — a product fold's `|total|`; a running max / min
-/// regroups exactly).
-pub(crate) fn fold_end(ir: &CategoryIr, body: FuncId, k: usize, total: RValue) -> RValue {
-    TAPE.with(|t| {
-        let mut t = t.borrow_mut();
-        let tape = t.as_mut().expect("recording");
-        let fi = info(tape, ir, body);
-        let (regroup, member) = (fi.regroup, fi.member);
-        let Some((_, op)) = regroup else {
-            return total;
-        };
-        let y = crate::eval::scalar(&total).clone();
-        let Some(v) = num(&y).map(f64::abs) else {
-            return total;
-        };
-        let u = match (&y, member) {
-            (Value::F64(_), _) => 2f64.powi(-53),
-            (_, true) => 2f64.powi(-23),
-            _ => 2f64.powi(-24),
-        };
-        let (_, m, _) = leaf(tape, &total);
-        let mag = match op {
-            RowFoldOp::Arith {
-                op: Operation::Add | Operation::Sub,
-                ..
-            } => m,
-            RowFoldOp::Arith { .. } => v,
-            RowFoldOp::Select { .. } => return total,
-        };
-        let own = Own {
-            nu: 2.0 * mapal_ir::gamma(k as u64 + 1, u) * mag,
-            src: Src::Order,
-            rounds: false,
-        };
-        push(tape, y, [(&total, 1.0), (&UNIT, 0.0)], own, m)
-    })
-}
-
-/// A printed scalar (`newline`: the print ends its line).
-pub(crate) fn printed(x: &RValue, newline: bool) {
-    TAPE.with(|t| {
-        if let Some(tape) = t.borrow_mut().as_mut() {
-            let v = crate::eval::scalar(x);
-            let text = match v {
-                Value::F32(_) | Value::F64(_) | Value::Narrow(..) => None,
-                Value::Str(s) => Some(s.clone()),
-                _ => Some("0e0".to_string()),
-            };
-            let node = match x {
-                RValue::Tracked(_, i) => Some(*i),
-                _ => None,
-            };
-            tape.printed.push((node, text, newline));
-        }
-    });
-}
+#[cfg(test)]
+mod tests;

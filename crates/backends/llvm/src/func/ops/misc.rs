@@ -84,6 +84,10 @@ impl<'a> FnEmit<'a> {
             .component_ty(0)
             .cloned()
             .expect("cmp ty");
+        if opty == Ty::Str {
+            self.emit_str_eq(source, target, op);
+            return;
+        }
         let (llt, a) = self.load_component(source, 0).expect("cmp a");
         let (_, b) = self.load_component(source, 1).expect("cmp b");
         let r = self.tmp();
@@ -111,6 +115,34 @@ impl<'a> FnEmit<'a> {
             };
             self.line(format!("{r} = icmp {pred} {llt} {a}, {b}"));
         }
+        self.store_obj(target, "i1", &r);
+    }
+
+    /// String equality (`Eq` / `Neq` over `(Str, Str)`): equal lengths and
+    /// equal bytes. A `Str` is a literal with a private global (I9s), so each
+    /// operand is its global's address and length; the bytes are compared by
+    /// `memcmp` (LLVM folds it over two constant globals), strings of unequal
+    /// length are unequal outright.
+    fn emit_str_eq(&mut self, source: ObjectId, target: ObjectId, op: Operation) {
+        let global = |k: u32| {
+            let s = self.pair_source(source, k).expect("str eq operand");
+            let g = self.strings.get(s).expect("str global");
+            (g.name.clone(), g.bytes.len())
+        };
+        let ((a, la), (b, lb)) = (global(0), global(1));
+        let eq = op == Operation::Eq;
+        let r = if la != lb {
+            (if eq { "false" } else { "true" }).to_string()
+        } else {
+            let c = self.tmp();
+            self.line(format!(
+                "{c} = call i32 @memcmp(ptr {a}, ptr {b}, i64 {la})"
+            ));
+            let r = self.tmp();
+            let pred = if eq { "eq" } else { "ne" };
+            self.line(format!("{r} = icmp {pred} i32 {c}, 0"));
+            r
+        };
         self.store_obj(target, "i1", &r);
     }
 
@@ -168,16 +200,74 @@ impl<'a> FnEmit<'a> {
         if g != self.ir.entry() && out_by_ptr(&out_ty) {
             // structure: the callee writes its output into this storage.
             let llt = lower_ty(&out_ty).expect("an output of arrays lowers");
+            let carries = self.call_carries(target, g);
+            // A result that is the argument written in place has no storage
+            // of its own: `%out` is never written (`frame/carry.rs`).
+            let whole = carries
+                .iter()
+                .find(|(c, arr)| c.out.is_empty() && arr.is_some())
+                .map(|(c, _)| c.slot);
             let direct = self.slot_paths(target).is_empty();
-            let dst = match self.slot(target) {
-                Some(s) if direct => s,
+            let dst = match (whole, self.slot(target)) {
+                (Some(slot), _) => self
+                    .array_operand_ptr(source, slot)
+                    .expect("a carried-through argument's address"),
+                (None, Some(s)) if direct => s,
                 _ => self.scratch(&llt),
             };
+            let mut arg = arg;
+            let mut skip: Vec<Vec<u32>> = Vec::new();
+            for (c, arr) in &carries {
+                let at = match c.out.first() {
+                    Some(q) => q.to_string(),
+                    None => "-".into(),
+                };
+                if let Some(arr) = arr {
+                    // In place: the holder shares the argument's storage.
+                    self.line(format!("; mapal.call @{callee} carry={at}:inplace"));
+                    skip.push(c.out.clone());
+                    if c.out.is_empty() {
+                        let slot = self.slot(*arr).expect("carried-through array slot");
+                        self.slots.insert(target, slot);
+                    }
+                    continue;
+                }
+                // A copy: the output's own storage, filled with the argument
+                // and passed as it — the callee works there.
+                self.line(format!("; mapal.call @{callee} carry={at}:copy"));
+                let (aty, to) = match c.out.first() {
+                    Some(&q) => (
+                        out_ty.component_ty(q).cloned().expect("carried position"),
+                        self.field_ptr(&dst, &out_ty, &llt, q)
+                            .expect("carried position's field"),
+                    ),
+                    None => (out_ty.clone(), dst.clone()),
+                };
+                let from = self
+                    .array_operand_ptr(source, c.slot)
+                    .expect("a carried-through argument's address");
+                let allt = lower_ty(&aty).expect("array lowers");
+                self.emit_memcpy(&to, &from, &allt);
+                // The argument's slot takes that storage's address: the one
+                // pointer the ABI passes, or its field of the argument.
+                arg = match (c.slot, arg.rsplit_once(' ')) {
+                    (Some(p), Some((t, v))) if t != "ptr" => {
+                        let idx = erased_index(&in_ty, p).expect("a carried-through slot");
+                        let w = self.tmp();
+                        self.line(format!("{w} = insertvalue {t} {v}, ptr {to}, {idx}"));
+                        format!("{t} {w}")
+                    }
+                    _ => format!("ptr {to}"),
+                };
+            }
             let sep = if arg.is_empty() { "" } else { ", " };
             self.line(format!("call void @{callee}({arg}{sep}ptr {dst})"));
-            if !direct && let Some(t) = self.slot(target) {
+            if whole.is_none()
+                && !direct
+                && let Some(t) = self.slot(target)
+            {
                 let tp = self.slot_paths(target);
-                self.copy_layout(&out_ty, &t, &tp, &dst, &[]);
+                self.copy_layout_skip(&out_ty, &t, &tp, &dst, &[], &skip);
             }
             return;
         }
@@ -256,6 +346,21 @@ impl<'a> FnEmit<'a> {
         let r = self.tmp();
         self.line(format!("{r} = call double @mapal_time_ms()"));
         self.store_obj(target, "double", &r);
+    }
+
+    /// window-tiles `clock-fence`, clock-order: whether one launch may run
+    /// `ms` together. A launch runs its members at one place, so members on
+    /// two sides of a clock read would move one's work across it (a `flow`
+    /// unit at its first member, an epilogue chain at its site, a linear
+    /// site table at its latest term): under the rung, only work of one
+    /// clock epoch ([`mapal_ir::CategoryIr::clock_epoch`]) shares a launch.
+    pub(in crate::func) fn one_epoch(&self, ms: &[MorphismId]) -> bool {
+        if ms.len() < 2 || !gpu::host_rungs(self.profile, self.contract, self.gpu_arms).clock_fence
+        {
+            return true;
+        }
+        let ep = self.ir.clock_epoch(self.f);
+        ms.windows(2).all(|w| ep.get(w[0]) == ep.get(w[1]))
     }
 
     /// `read` (ADR-0045): one call into the runtime, which resolves the path
@@ -340,9 +445,13 @@ impl<'a> FnEmit<'a> {
     /// same legality it runs in place over the interval ([`Self::range_map`]).
     pub(in crate::func) fn in_place_source(&self, m: MorphismId) -> Option<ObjectId> {
         let morph = self.ir.morphism(m).expect("morphism resolves");
-        let arr = match morph.op {
-            Operation::Update => self.pair_source(morph.source, 0)?,
-            Operation::Map { .. } => self.pair_source(morph.source, self.range_map(m)?.slot)?,
+        // The morphism that writes, and the array it writes: an `Update`, a
+        // range map, or a call whose callee carries the array through (the
+        // result's holder is `m`'s target, `frame/carry.rs`).
+        let (m, arr) = match morph.op {
+            Operation::Update => (m, self.pair_source(morph.source, 0)?),
+            Operation::Map { .. } => (m, self.pair_source(morph.source, self.range_map(m)?.slot)?),
+            Operation::Call(_) | Operation::Proj { .. } => self.call_in_place(m)?,
             _ => return None,
         };
         if self.ir.object(arr).expect("object resolves").kind == ObjectKind::Constant {

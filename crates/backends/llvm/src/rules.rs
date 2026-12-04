@@ -160,20 +160,31 @@ pub const ROW_SPLIT_OPS: u64 = 2;
 /// The unsplit pass is one SM streaming the row's `row_bytes` (its `k · c`
 /// operand, L2-resident: [`crate::profile::DeviceCost::sm_bytes_per_ns`]);
 /// split, the part's DRAM rate streams it; the split adds [`ROW_SPLIT_OPS`]
-/// dependent launches ([`crate::profile::DeviceCost::dep_launch_ns`]).
-/// Unmeasured (either rate or the launch 0): not priced — the property rule
-/// ([`DRAM_PER_SM`]) alone. The H100 SXM's decode rows (256 × 256 floats,
-/// 1.7 µs a pass alone) against 3.4 µs of launches lost 0.81–0.87; the
-/// H100 PCIe's 1.41–1.56 wins predate the merged grids and its launches
-/// are unmeasured.
-pub fn row_split_pays(g: &Gpu, row_bytes: u64) -> bool {
+/// dependent launches ([`crate::profile::DeviceCost::dep_launch_ns`]) — with
+/// `issue` (host-issue), each one the host issues
+/// ([`crate::profile::DeviceCost::host_launch_ns`]: the zero pass behind an
+/// op that hides none of its issue, the split behind the zero pass's
+/// `zero_ns`). Unmeasured (either rate or the launch 0): not priced — the
+/// property rule ([`DRAM_PER_SM`]) alone. The H100 SXM's decode rows
+/// (256 × 256 floats, 1.7 µs a pass alone) against 3.4 µs of launches lost
+/// 0.81–0.87; the H100 PCIe's 1.41–1.56 wins predate the merged grids and
+/// its launches are unmeasured. The RTX 4090's decode rows (3.1 µs saved
+/// against 2.9 µs of device boundaries, but 4.7 µs of host issue) lost 2.9
+/// µs a site a step (`fill-along-k.md`): the host's issue is what the split
+/// adds there.
+pub fn row_split_pays(g: &Gpu, row_bytes: u64, issue: bool) -> bool {
     let d = g.cost.unwrap_or(crate::profile::NO_PLAN);
     if d.sm_bytes_per_ns == 0 || d.dep_launch_ns == 0 {
         return true;
     }
     let all = d.dram_bytes_per_ns.max(g.dram_peak_bytes_per_ns()).max(1);
     let saved = (row_bytes / d.sm_bytes_per_ns).saturating_sub(row_bytes / all);
-    saved > ROW_SPLIT_OPS * d.dep_launch_ns
+    let dep = d.dep_launch_ns as f64;
+    let added = match issue {
+        true => d.host_launch_ns(dep, 0.0) + d.host_launch_ns(dep, d.zero_ns as f64),
+        false => (ROW_SPLIT_OPS * d.dep_launch_ns) as f64,
+    };
+    saved as f64 > added
 }
 
 /// **cross-arch `pdl`: whether a module's launches form a chain a
@@ -492,3 +503,46 @@ pub fn stream_ld_pays(g: &Gpu, read_once_bytes: u64) -> bool {
 /// it across reads. Measured: shares 0.27–0.65 win on the RTX 5080, 0.03–0.11
 /// null or lose on the RTX 3090.
 pub const STREAM_KEEP_SHARE: u64 = 4;
+
+/// endcheck-regressions `sm-share`: whether a grid of `blocks` loads the
+/// part's SMs unevenly — more blocks than SMs and not a multiple of them, so
+/// some SMs run one block more than the rest (in one wave, or over the waves
+/// the block scheduler refills). Such a grid, bound by the DRAM, ends on its
+/// busiest SMs' tail ([`sm_share_ns`]).
+pub fn sm_share_tail(g: &Gpu, blocks: u64) -> bool {
+    blocks > g.sms && !blocks.is_multiple_of(g.sms.max(1))
+}
+
+/// endcheck-regressions `sm-share`: the time of a grid of `blocks` over
+/// `sms` SMs bound by the DRAM (the level measured: the stream prices it only
+/// where its DRAM-resident bytes bind — an L2-bound uneven grid, unmeasured,
+/// keeps `mem`; the split realization's tile kernels keep theirs, open in
+/// endcheck-regressions.md). A saturated DRAM serves each SM one share
+/// whatever its blocks — phase timing (`%globaltimer` around each
+/// block's window loop) of the RTX 5080's decode stream, 256 blocks of
+/// `b4xkb16:rt1g16t64` in one wave over 84 SMs: a block on the 4 SMs carrying
+/// 4 ran 6.11 µs a window against 4.57 on the 80 carrying 3 (1.34 ≈ 4 / 3,
+/// every SM the same bytes a ns), the 80 ended at 595 µs and the 4 at 641,
+/// their last quarter at 1.55 µs a window alone. So the SMs running a block
+/// fewer (`⌊blocks / sms⌋`, in one wave or over the scheduler's refills)
+/// finish their bytes at one share each (`mem` is the level's time were
+/// every block served alike: all finishing together), then the busiest run
+/// their last block's worth at the longer of their share among themselves
+/// and their own pace (`own`: the busiest SM's time for its `⌈blocks / sms⌉`
+/// blocks at its issue and its own path). Priced at L2048: 644 µs against the
+/// 647.6 measured (CUPTI, `phase2/lsweep2/s1`; L1024 323 / 325.7, L4096
+/// 1287 / 1270.2; `mem` alone 605); the same windows split in two (512
+/// blocks, two waves) 619 against 614.9.
+/// Equal to `mem` where the blocks divide over the SMs, where they are at
+/// most the SMs, and where the busiest SMs still share the level.
+pub fn sm_share_ns(sms: u64, blocks: u64, mem: f64, own: f64) -> f64 {
+    let busiest = blocks.div_ceil(sms.max(1));
+    if busiest < 2 {
+        return mem;
+    }
+    let lo = busiest - 1;
+    let hi = blocks - lo * sms;
+    let t1 = (lo * sms) as f64 * mem / blocks as f64;
+    let t2 = (hi as f64 * mem / blocks as f64).max(own / busiest as f64);
+    t1 + t2
+}

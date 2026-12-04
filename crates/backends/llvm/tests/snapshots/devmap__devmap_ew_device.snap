@@ -129,7 +129,7 @@ entry:
   %t23 = load i32, ptr %t22
   %t24 = getelementptr { i32, i32 }, ptr %o6, i32 0, i32 1
   %t25 = load i32, ptr %t24
-  %t26 = srem i32 %t23, %t25
+  %t26 = urem i32 %t23, %t25
   store i32 %t26, ptr %o7
   %t27 = load i32, ptr %o7
   %t28 = getelementptr { i32, i32 }, ptr %o8, i32 0, i32 0
@@ -222,7 +222,7 @@ entry:
   %t20 = load i32, ptr %t19
   %t21 = getelementptr { i32, i32 }, ptr %o6, i32 0, i32 1
   %t22 = load i32, ptr %t21
-  %t23 = srem i32 %t20, %t22
+  %t23 = urem i32 %t20, %t22
   store i32 %t23, ptr %o7
   %t24 = load i32, ptr %o7
   %t25 = getelementptr { i32, i32 }, ptr %o8, i32 0, i32 0

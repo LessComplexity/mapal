@@ -7,7 +7,7 @@
 //! generated programs; the rule's prices on the parts' measured properties.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -96,19 +96,13 @@ fn field<'l>(line: &'l str, key: &str) -> &'l str {
         .unwrap_or("")
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), past)
 }
 
 /// The emulator modes every sliced build runs under: free threads, each
@@ -171,7 +165,8 @@ fn sliced_softmax_values_and_phases() {
     for (rows, len) in [(3, 1024), (1, 2048)] {
         let src = softmax(rows, len);
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         for s in [2u64, 4, 8] {
             let on = emission(&ir, "rtx-5080", EmitOpts::default(), s, &[]);
@@ -193,7 +188,7 @@ fn sliced_softmax_values_and_phases() {
             for mode in MODES {
                 let (got, _) = ex.run(&mode);
                 assert!(
-                    within(&got, &rr.output),
+                    within(&got, &rr.output, &rr_past),
                     "rows={rows} s={s} {mode:?}: {got:?} vs {:?}",
                     rr.output
                 );
@@ -208,7 +203,11 @@ fn sliced_softmax_values_and_phases() {
             assert!(slice_lines(&em).is_empty());
             assert!(!em.text.contains("launch_coop"));
             let got = emu::run_emulated(&clang, &em.text, em.device.as_deref().unwrap());
-            assert!(within(&got, &rr.output), "{got:?} vs {:?}", rr.output);
+            assert!(
+                within(&got, &rr.output, &rr_past),
+                "{got:?} vs {:?}",
+                rr.output
+            );
         }
     }
 }
@@ -286,7 +285,8 @@ fn laws_drop_phases() {
     for (body, laws, phases) in cases {
         let src = format!("{head}{body}    y[7] -> println;\n{tail}");
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         let on = emission(&ir, "rtx-5080", EmitOpts::default(), 4, &[]);
         let lines = slice_lines(&on);
@@ -302,7 +302,7 @@ fn laws_drop_phases() {
         for mode in MODES {
             let (got, _) = ex.run(&mode);
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{laws} {mode:?}: {got:?} vs {:?}\n{src}",
                 rr.output
             );
@@ -366,7 +366,8 @@ fn row_slices_on_generated_long_rows() {
 fn check_long_row(clang: &str, p: &testgen::LongRow) -> Vec<(&'static str, u64)> {
     let src = testgen::long_row_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     if !matches!(rr.outcome, Outcome::Done(_)) {
         return Vec::new();
     }
@@ -375,7 +376,7 @@ fn check_long_row(clang: &str, p: &testgen::LongRow) -> Vec<(&'static str, u64)>
     assert!(slice_lines(&off).is_empty());
     let got = emu::run_emulated(clang, &off.text, off.device.as_deref().unwrap_or(""));
     assert!(
-        within(&got, &rr.output),
+        within(&got, &rr.output, &rr_past),
         "OFF: {got:?} vs {:?}\n{src}",
         rr.output
     );
@@ -436,7 +437,7 @@ fn check_long_row(clang: &str, p: &testgen::LongRow) -> Vec<(&'static str, u64)>
         let modes = [MODES[0], MODES[2], MODES[4]];
         for (mode, (got, _)) in modes.iter().zip(ex.run_each(&modes)) {
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "s={s} {mode:?}: {got:?} vs {:?}\n{src}",
                 rr.output
             );

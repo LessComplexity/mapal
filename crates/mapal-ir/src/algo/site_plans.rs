@@ -401,6 +401,44 @@ impl CategoryIr {
                 None
             }
         };
+        // The continue condition `t op C`, seen through a `Not` (a `-false->`
+        // jump continues while `!(t >= C)`) and with `t != C` (a unit step
+        // from `lo < C` makes the trips of `t < C`).
+        let cont = |o: ObjectId, is_x: &dyn Fn(ObjectId) -> bool| -> Option<(Operation, i64)> {
+            let m = self.morphisms.get(*self.in_edges(o).first()?)?;
+            let (o, negate) = if m.op == Operation::Not {
+                (m.source, true)
+            } else {
+                (o, false)
+            };
+            let m = self.morphisms.get(*self.in_edges(o).first()?)?;
+            let (op, c) = if matches!(m.op, Operation::Eq | Operation::Neq) {
+                let (l, r) = (
+                    self.pair_slot_source(m.source, 0)?,
+                    self.pair_slot_source(m.source, 1)?,
+                );
+                let c = if is_x(l) {
+                    int_const(r)?
+                } else if is_x(r) {
+                    int_const(l)?
+                } else {
+                    return None;
+                };
+                (m.op, c)
+            } else {
+                compare(o, is_x)?
+            };
+            let op = match (op, negate) {
+                (op, false) => op,
+                (Operation::Lt, true) => Operation::Ge,
+                (Operation::Le, true) => Operation::Gt,
+                (Operation::Gt, true) => Operation::Le,
+                (Operation::Ge, true) => Operation::Lt,
+                (Operation::Eq, true) => Operation::Neq,
+                (_, true) => Operation::Eq,
+            };
+            Some((op, c))
+        };
         // The counter: an int slot from a constant, `t + 1`, continued while `t < hi`.
         let (counter, lo, hi) = (0..parts.len() as u32).find_map(|k| {
             if !matches!(parts[k as usize], Ty::Int { .. }) {
@@ -417,8 +455,8 @@ impl CategoryIr {
             let step_one = add.op == Operation::Add
                 && ((vk.contains(&a) && int_const(b) == Some(1))
                     || (vk.contains(&b) && int_const(a) == Some(1)));
-            let hi = match compare(cond, &|o| vk.contains(&o))? {
-                (Operation::Lt, c) => c,
+            let hi = match cont(cond, &|o| vk.contains(&o))? {
+                (Operation::Lt | Operation::Neq, c) => c,
                 (Operation::Le, c) => c.checked_add(1)?,
                 _ => return None,
             };

@@ -326,10 +326,23 @@ fn history_file() -> Option<PathBuf> {
     Some(base.join("mapal").join("repl_history"))
 }
 
+/// A `:` line is a command — unless it opens a labeled block (`:outer {`,
+/// `:acc: bf16 | f32 {`, ADR-0012), which is source like `loop {`.
+fn is_command(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix(':') else {
+        return false;
+    };
+    let name = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    let after = rest[name..].trim_start();
+    name == 0 || !(after.starts_with('{') || after.starts_with(':'))
+}
+
 /// Add a line to the pending input; evaluate it when it is complete.
 /// `false` when the session should end.
 fn feed(repl: &mut Repl, pending: &mut String, line: &str) -> bool {
-    if pending.is_empty() && line.trim_start().starts_with(':') {
+    if pending.is_empty() && is_command(line) {
         return repl.command(line.trim());
     }
     // `exit` / `quit` leave too, the words a newcomer types first.

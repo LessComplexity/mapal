@@ -39,6 +39,13 @@ pub(super) fn inline_call(
     local.insert(def.input, arg);
     let mut done: SecondaryMap<ObjectId, bool> = SecondaryMap::new();
 
+    // clock-order: the body's copies run at the call site — the call's
+    // sites followed by its own position ([`CategoryIr::inlined_at`]); the
+    // callee's own call sites (an earlier round's inlining) after those.
+    // ADR-0053 step 2b: and in the call's arms, a copy of their own.
+    let scope = fb.inline_scope();
+    fb.enter_call(morph.loc.start);
+
     // Phase A — body objects, exactly as `replay_fn` (loop quartets included).
     for &o in &obj_order {
         if done.get(o).copied().unwrap_or(false) {
@@ -51,9 +58,11 @@ pub(super) fn inline_call(
     }
 
     // Phase B — the callee's Return writers, redirected.
-    inline_return(
+    let out = inline_return(
         fb, ir, plan, fmap, fused, lifted, &local, m, ret_obj, ret_dest, arg,
-    )
+    );
+    fb.set_inline_scope(scope);
+    out
 }
 
 /// Phase B of an inlined call: wire the callee's Return writers per `ret_dest`
@@ -105,6 +114,7 @@ pub(super) fn inline_return(
             }
             RetDest::Own => {
                 for &w in writers {
+                    fb.copying(ir.stamp(w));
                     let mo = ir.morphism(w).expect("ret writer");
                     let Operation::Pair { slot, .. } = mo.op else {
                         unreachable!("inline: mixed Return writers")
@@ -123,6 +133,7 @@ pub(super) fn inline_return(
         "inline: callee Return has a non-canonical writer set"
     );
     let mo = ir.morphism(writers[0]).expect("ret writer");
+    fb.copying(ir.stamp(writers[0]));
     match mo.op {
         // Emitted by the loop quartet with the redirect dest; the Fresh case
         // recorded the exit object as the Return value (`reconstruct_loop`).

@@ -1,0 +1,9 @@
+// Deliberately invalid probe (rejected by the parser today), so it is exempt from `mapal fmt`, which refuses invalid input.
+enum Shape {
+    Circle(f32),
+    Square(f32),
+}
+
+fn main() {
+    1 -> println;
+}

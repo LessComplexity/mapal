@@ -58,6 +58,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from mapal_lexer import OPERATORS, Tok, lex  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs" / "language-exposition.html"
 CLASSES = ROOT / "editors" / "test" / "classes.tsv"
@@ -137,6 +140,7 @@ PALETTE = {
     "Constant": ("#ff9e64", "#a95800", ""),  # orange, day adjusted
     "Keyword": ("#7dcfff", "#007197", "font-style:italic"),  # cyan
     "Statement": ("#bb9af7", "#8b3fef", ""),  # magenta, day adjusted
+    "Label": ("#bb9af7", "#8b3fef", ""),  # -> Statement (tokyonight leaves Label to Vim's default link)
     "Operator": ("#89ddff", "#006a83", ""),  # blue5
     "Error": ("#de5c5c", "#c43d3d", "text-decoration:underline wavy"),  # red1, both adjusted
     "Function": ("#7aa2f7", "#1769da", ""),  # blue, day adjusted
@@ -225,162 +229,6 @@ def css_region() -> str:
 
 
 # ---------------------------------------------------------------------------------------------
-# The lexer: a port of crates/mapal-syntax/src/lexer.rs (token kinds and boundaries only).
-# Offsets are Python string indices (code points); every decision the lexer makes is on ASCII.
-# ---------------------------------------------------------------------------------------------
-
-SINGLE = {
-    "+": "plus", "*": "star", "/": "slash", "%": "percent", "(": "lparen", ")": "rparen",
-    "{": "lbrace", "}": "rbrace", "[": "lbracket", "]": "rbracket", ",": "comma", ":": "colon",
-    ";": "semi", "?": "question", "@": "at",
-}
-KNOWN = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789\"-<>=!&|.+*/%(){}[],:;?@ \t\r\n")
-OPERATORS = {"plus", "minus", "star", "slash", "percent", "eqeq", "bangeq", "lt", "gt", "le", "ge",
-             "ampamp", "pipepipe", "bang"}
-
-
-def is_digit(c: str) -> bool:
-    return "0" <= c <= "9"
-
-
-def is_word(c: str) -> bool:
-    return c.isascii() and (c.isalnum() or c == "_")
-
-
-class Tok:
-    __slots__ = ("kind", "start", "end", "guard")
-
-    def __init__(self, kind: str, start: int, end: int, guard: str | None = None):
-        self.kind, self.start, self.end, self.guard = kind, start, end, guard
-
-
-def lex(src: str, keywords: set[str]) -> tuple[list[Tok], list[tuple[int, int]]]:
-    """Tokens (no Eof) and line comments `(start, end)` -- trivia to the lexer."""
-    toks: list[Tok] = []
-    comments: list[tuple[int, int]] = []
-    n = len(src)
-    i = 0
-
-    def at(k: int) -> str:
-        return src[k] if k < n else ""
-
-    def push(kind: str, s: int, e: int, guard: str | None = None) -> None:
-        toks.append(Tok(kind, s, e, guard))
-
-    while i < n:
-        c = src[i]
-        if c in " \t\r\n":
-            i += 1
-            continue
-        if c == "/" and at(i + 1) == "/":
-            j = src.find("\n", i)
-            j = n if j < 0 else j
-            comments.append((i, j))
-            i = j
-            continue
-        if c == "/" and at(i + 1) == "*":
-            # Not Mapal syntax (L0007); skipped as trivia -- no class of its own.
-            j = src.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-            continue
-        if c.isascii() and (c.isalpha() or c == "_"):
-            j = i + 1
-            while j < n and is_word(src[j]):
-                j += 1
-            push("kw" if src[i:j] in keywords else "ident", i, j)
-            i = j
-        elif is_digit(c):
-            j = i
-            while j < n and is_digit(src[j]):
-                j += 1
-            if at(j) == "." and is_digit(at(j + 1)):
-                j += 1
-                while j < n and is_digit(src[j]):
-                    j += 1
-                push("float", i, j)
-            else:
-                push("int", i, j)
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n:
-                ch = src[j]
-                if ch == "\n":
-                    break
-                if ch == '"':
-                    j += 1
-                    break
-                if ch == "\\":
-                    if j + 1 >= n or src[j + 1] == "\n":
-                        j += 1
-                        break
-                    j += 2
-                    continue
-                j += 1
-            push("str", i, j)
-            i = j
-        elif c == "-":
-            guard = None
-            last = toks[-1].kind if toks else None
-            if last in (None, "lbrace", "semi", "rbrace"):
-                k = i + 1
-                if is_digit(at(k)):
-                    while is_digit(at(k)):
-                        k += 1
-                    guard = "int"
-                elif at(k) == "_" and at(k + 1) == "-":
-                    guard, k = "default", k + 1
-                elif src.startswith("true", k) and at(k + 4) == "-":
-                    guard, k = "true", k + 4
-                elif src.startswith("false", k) and at(k + 5) == "-":
-                    guard, k = "false", k + 5
-                if guard and not (at(k) == "-" and at(k + 1) == ">"):
-                    guard = None
-            if guard:
-                push("guard", i, k + 2, guard)
-                i = k + 2
-            elif at(i + 1) == ">":
-                push("arrow", i, i + 2)
-                i += 2
-            else:
-                push("minus", i, i + 1)
-                i += 1
-        elif c == "<":
-            kind = {"-": "backarrow", "=": "le"}.get(at(i + 1), "lt")
-            w = 1 if kind == "lt" else 2
-            push(kind, i, i + w)
-            i += w
-        elif c == ">":
-            kind = "ge" if at(i + 1) == "=" else "gt"
-            w = 2 if kind == "ge" else 1
-            push(kind, i, i + w)
-            i += w
-        elif c in "=!&|":
-            pair = {"=": "eqeq", "!": "bangeq", "&": "ampamp", "|": "pipepipe"}[c]
-            second = "&" if c == "&" else "|" if c == "|" else "="
-            if at(i + 1) == second:
-                push(pair, i, i + 2)
-                i += 2
-            else:
-                push("bang" if c == "!" else "error", i, i + 1)
-                i += 1
-        elif c == ".":
-            w = 3 if src.startswith("...", i) else 1
-            push("dotdotdot" if w == 3 else "dot", i, i + w)
-            i += w
-        elif c in SINGLE:
-            push(SINGLE[c], i, i + 1)
-            i += 1
-        else:
-            j = i + 1
-            while j < n and src[j] not in KNOWN:
-                j += 1
-            push("error", i, j)
-            i = j
-    return toks, comments
-
-
-# ---------------------------------------------------------------------------------------------
 # Classification: highlight.rs `rows` (the lexer's classes) with the server's names, and
 # `static_name` where the server is silent.
 # ---------------------------------------------------------------------------------------------
@@ -430,6 +278,9 @@ def static_name(src: str, toks: list[Tok], i: int, lines: Lines, in_size: bool,
         return "default-field"
     if kind(-1) == "kw:fn":
         return "function-declaration"
+    # ADR-0051 D1: a kind word after the colon of a declared parameter.
+    if in_size and w in ("float", "narrow", "int", "number") and kind(-1) == "colon":
+        return "primitive"
     if in_size:
         return "size"
     if "A" <= w[0] <= "Z":
@@ -451,6 +302,18 @@ def kw_kind(src: str, t: Tok) -> str:
     return f"kw:{src[t.start:t.end]}" if t.kind == "kw" else t.kind
 
 
+def label_sigil(toks: list[Tok], i: int) -> bool:
+    """ADR-0012: the `:` of a label -- `-> :outer`, or `:outer {` / `:outer: f32 {` where a statement
+    starts (crates/mapal-lsp/tests/highlight.rs `label_sigil`)."""
+    def kind(k: int) -> str | None:
+        return toks[k].kind if 0 <= k < len(toks) else None
+
+    if kind(i) != "colon" or kind(i + 1) != "ident":
+        return False
+    prev = kind(i - 1)
+    return prev == "arrow" or (prev in (None, "lbrace", "semi", "rbrace") and kind(i + 2) in ("lbrace", "colon"))
+
+
 # A segment: (start, end, class, [(start, end, class)] nested inside it).
 Segment = tuple[int, int, str, list[tuple[int, int, str]]]
 
@@ -468,7 +331,11 @@ def classify(src: str, server: dict[int, tuple[int, str]], names: tuple) -> tupl
     for i, t in enumerate(toks):
         text = src[t.start : t.end]
         k = t.kind
-        if k == "ident":
+        if k == "ident" and i > 0 and label_sigil(toks, i - 1):
+            segs.append((t.start, t.end, "label", []))  # the sigil says so: no server class
+        elif k == "colon" and label_sigil(toks, i):
+            segs.append((t.start, t.end, "label", []))
+        elif k == "ident":
             hit = server.get(t.start)
             if hit and hit[0] == t.end:
                 cls = hit[1]
@@ -500,13 +367,23 @@ def classify(src: str, server: dict[int, tuple[int, str]], names: tuple) -> tupl
         elif k in ("arrow", "backarrow"):
             segs.append((t.start, t.end, "arrow", []))
         elif k == "guard":
-            inner = {"true": "guard-bool", "false": "guard-bool", "default": "guard-default", "int": "guard-int"}[t.guard]
+            inner = {"true": "guard-bool", "false": "guard-bool", "default": "guard-default", "int": "guard-int",
+                     "str": "string"}[t.guard]
+            esc = []
+            j = t.start + 2
+            while t.guard == "str" and j + 1 < t.end - 3:  # a string arm's literal: escapes and all
+                if src[j] == "\\":
+                    esc.append((j, j + 2, "escape"))
+                    j += 2
+                else:
+                    j += 1
             segs.append((t.start, t.start + 1, "guard", []))
-            segs.append((t.start + 1, t.end - 2, inner, []))
+            segs.append((t.start + 1, t.end - 2, inner, esc))
             segs.append((t.end - 2, t.end, "guard", []))
         elif k == "lt" and i >= 1 and toks[i - 1].kind == "ident" and (
             "A" <= src[toks[i - 1].start] <= "Z"
-            or (i >= 2 and kw_kind(src, toks[i - 2]) in ("kw:fn", "kw:type"))
+            # after `fn name` / `type Name`, or a stage name behind an arrow (`-> to<bf16>`, ADR-0051 D2)
+            or (i >= 2 and kw_kind(src, toks[i - 2]) in ("kw:fn", "kw:type", "arrow"))
         ):
             size_depth += 1
             segs.append((t.start, t.end, "size-bracket", []))

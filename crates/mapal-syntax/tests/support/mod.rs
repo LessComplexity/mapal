@@ -68,6 +68,7 @@ fn kind_str(kind: TokenKind) -> String {
         Guard(GuardKind::False) => "Guard(False)".into(),
         Guard(GuardKind::Default) => "Guard(Default)".into(),
         Guard(GuardKind::Int(n)) => format!("Guard(Int {n})"),
+        Guard(GuardKind::Str) => "Guard(Str)".into(),
         Question => "Question".into(),
         At => "At".into(),
         Error => "Error".into(),
@@ -484,7 +485,11 @@ impl<'a> TreeWriter<'a> {
                 };
                 self.line(d, st.span, &format!("-> Ret{p}"));
             }
-            StageKind::LoopJump => self.line(d, st.span, "-> LoopJump"),
+            StageKind::LoopJump { label: None } => self.line(d, st.span, "-> LoopJump"),
+            StageKind::LoopJump { label: Some(l) } => {
+                let text = &self.source[l.span.start as usize..l.span.end as usize];
+                self.line(d, st.span, &format!("-> LoopJump :{text}"))
+            }
             StageKind::OpShorthand { expr } => {
                 self.line(d, st.span, "-> OpShorthand");
                 self.expr(d + 1, expr);
@@ -532,6 +537,9 @@ impl<'a> TreeWriter<'a> {
             GuardDiscr::False => "false".to_string(),
             GuardDiscr::Default => "_".to_string(),
             GuardDiscr::Int(n) => format!("{n}"),
+            GuardDiscr::Str(lit) => {
+                mapal_syntax::unescape_string(&self.source[lit.start as usize..lit.end as usize])
+            }
             GuardDiscr::OutOfCore => "pattern".to_string(),
         };
         // `arm ‹-true->›` form: show the discriminant source lexeme.

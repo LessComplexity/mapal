@@ -195,7 +195,7 @@ impl Walk<'_> {
                 // Ret/LoopJump/OpShorthand carry no call site; map/fold bodies and
                 // anonymous stmt-blocks are token-free / rejected upstream (§4).
                 StageKind::Ret { .. }
-                | StageKind::LoopJump
+                | StageKind::LoopJump { .. }
                 | StageKind::OpShorthand { .. }
                 | StageKind::MapFold { .. }
                 | StageKind::StmtBlock(_)

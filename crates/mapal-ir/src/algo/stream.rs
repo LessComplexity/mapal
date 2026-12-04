@@ -524,8 +524,12 @@ impl CategoryIr {
         let n = ms.len();
         let wide = |k: usize| ms[k].w == axis;
         // Does `mb` read its source `p`'s row `i` at cell `j` for step `j`?
+        // mojo-gaps `lane-stream`: a one-row group's row is `i = 0` — its
+        // row stride is no part of any address (a decode step's one query
+        // row: `P·V` reads `s[r]`, stride 0).
+        let one_row = g.rows == 1;
         let along = |ci: u64, ck: u64, base: u64, clane: u64| {
-            ck == 1 && base == 0 && ci == axis && clane == 0
+            ck == 1 && base == 0 && (ci == axis || one_row) && clane == 0
         };
         let mut roles: Vec<StreamRole> = Vec::with_capacity(n);
         for (k, mb) in ms.iter().enumerate() {

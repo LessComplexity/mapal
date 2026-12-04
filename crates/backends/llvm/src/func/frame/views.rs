@@ -127,7 +127,13 @@ impl<'a> FnEmit<'a> {
                 Operation::Phi => &[&[0], &[1]],
                 _ => &[],
             };
-            for q in nested(t) {
+            // structure: a loop's exit into the caller's storage (`%out`)
+            // copies there field by field (`emit_loop_route`): the output
+            // holds bytes whatever the exit route holds, so the route — and
+            // the products of the trip behind it — stay pointers. (Joined,
+            // every trip packed the exit payload's arrays by value.)
+            let into_out = mo.op == Operation::LoopExit && t == fd.output && self.out_ptr;
+            for q in nested(t).filter(|_| !into_out) {
                 eq.extend(pres.iter().map(|pre| ((t, q.clone()), (s, ext(pre, &q)))));
             }
             // A consumer reading a product position as anything but an
@@ -228,6 +234,14 @@ impl<'a> FnEmit<'a> {
                         }
                         None => Root::Other,
                     },
+                    // A carried-through result written in place in its
+                    // argument's buffer (`frame/carry.rs`): its own bytes,
+                    // as an in-place `Update`'s target.
+                    Operation::Proj { .. } | Operation::Call(_)
+                        if p.is_empty() && self.update_aliases.contains_key(o) =>
+                    {
+                        Root::Obj(o)
+                    }
                     Operation::Proj { index } => {
                         stack.push((mo.source, up(index)));
                         continue;

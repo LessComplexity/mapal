@@ -208,43 +208,43 @@ pub(crate) fn required_trip_copies(ir: &CategoryIr, f: mapal_ir::FuncId) -> usiz
         .map(|(m, _)| m)
         .collect();
     updates.sort_by_key(|&m| lup.position(m));
-    // The parallel entry (`generic` is a CPU profile: a multi-path, acyclic
-    // plan runs as tasks): a read before the write in another task must be
+    // The parallel entry (`generic` is a CPU profile: a multi-path plan runs
+    // as tasks — the backend takes the plan as the fact gives it, a DAG on
+    // every build, path-dag): a read before the write in another task must be
     // one the plan orders before it.
-    let par: Option<(HashMap<mapal_ir::MorphismId, usize>, Vec<Vec<bool>>)> =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ir.path_plan(f)))
-            .ok()
-            .filter(|p| !p.is_single_path())
-            .and_then(|p| {
-                let n = p.tasks.len();
-                let mut task = HashMap::new();
-                let mut before = vec![vec![false; n]; n];
-                for (t, tk) in p.tasks.iter().enumerate() {
-                    match &tk.kind {
-                        mapal_ir::TaskKind::Split { site, .. } => {
-                            task.insert(*site, t);
-                        }
-                        mapal_ir::TaskKind::Seq { morphisms } => {
-                            for &m in morphisms {
-                                task.insert(m, t);
-                            }
-                        }
+    let par: Option<(HashMap<mapal_ir::MorphismId, usize>, Vec<Vec<bool>>)> = Some(ir.path_plan(f))
+        .filter(|p| !p.is_single_path())
+        .map(|p| {
+            let n = p.tasks.len();
+            let mut task = HashMap::new();
+            let mut before = vec![vec![false; n]; n];
+            for (t, tk) in p.tasks.iter().enumerate() {
+                match &tk.kind {
+                    mapal_ir::TaskKind::Split { site, .. } => {
+                        task.insert(*site, t);
                     }
-                    for &d in &tk.deps {
-                        before[d][t] = true;
-                    }
-                }
-                for k in 0..n {
-                    for i in 0..n {
-                        for j in 0..n {
-                            if before[i][k] && before[k][j] {
-                                before[i][j] = true;
-                            }
+                    mapal_ir::TaskKind::Seq { morphisms } => {
+                        for &m in morphisms {
+                            task.insert(m, t);
                         }
                     }
                 }
-                (0..n).all(|i| !before[i][i]).then_some((task, before))
-            });
+                for &d in &tk.deps {
+                    before[d][t] = true;
+                }
+            }
+            for k in 0..n {
+                for i in 0..n {
+                    for j in 0..n {
+                        if before[i][k] && before[k][j] {
+                            before[i][j] = true;
+                        }
+                    }
+                }
+            }
+            assert!((0..n).all(|i| !before[i][i]), "a cyclic path plan");
+            (task, before)
+        });
     let ordered = |hs: &[mapal_ir::ObjectId], u: mapal_ir::MorphismId| {
         let Some((task, before)) = &par else {
             return true;

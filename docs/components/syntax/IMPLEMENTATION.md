@@ -137,3 +137,12 @@ vice versa.
   **P0013** `mut` on an indexed target, **P0014** type annotation on one, **P0015** a nested
   `c[i][j]` target (recovered to a clean one-dimensional bind). The desugar to `Update` is
   lower's job (lower §8 / IMPLEMENTATION `element update` row), not syntax's.
+
+## Added 2026-12-05 — one-line and chained guards, string arms
+
+| Morphism | Signature | Realizing code | State |
+| --- | --- | --- | --- |
+| second guard-arrow gate | a `-x->` arrow on one line is read as a one-line guard where the previous token ends an operand | `crates/mapal-syntax/src/lexer.rs:one_line_gate`, `crates/mapal-syntax/src/token.rs:ends_operand` | built |
+| one-line guard stage | chained arrows on the `}` line form one statement guard; P0016, P0004 hints | `crates/mapal-syntax/src/parser/guards.rs:parse_one_line_guard`, `crates/mapal-syntax/src/ast.rs:is_one_line_guard`, `crates/mapal-syntax/src/parser/guards.rs:stray_after_brace_hint` | built |
+| stray arrow / unclosed string arm | the block right after a stray guard arrow that drew P0004 skips P0115; an unclosed string arm literal reports L0002 alone | `crates/mapal-syntax/src/parser/guards.rs:after_stray_arrow`, `crates/mapal-syntax/src/parser/guards.rs:broken_string_arm` | built |
+| arrow back after a guard | a chain ends at an arrow back that follows a guard's closing brace | `crates/mapal-syntax/src/parser/chains.rs:arrow_back_after_guard` | built |

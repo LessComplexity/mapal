@@ -18,9 +18,18 @@ mod effects;
 mod emit;
 mod formats;
 mod globals;
+mod labels;
+mod live;
+mod normal;
+mod one_line;
 mod scope;
 mod sizes;
 mod typing;
+
+/// Whether a guard arm's control ends in a jump (`-> loop`, `-> :label`, also
+/// through a trailing labeled block, ADR-0012) — the rule lowering routes
+/// loops by; editor tooling reads it instead of keeping its own.
+pub use typing::arm_is_routing;
 mod tys;
 
 use std::cell::RefCell;
@@ -446,12 +455,28 @@ fn lower_with(
                         ));
                     }
                 }
+                // ADR-0012: every jump targets an enclosing label (L1505 /
+                // L1506), and one ending a guard's arm routes a loop (L1409).
+                let before = diags.len();
+                // ADR-0053 D3: a one-line guard's L1412 / L1409 / L1411 first,
+                // so the routing checks never read one as a loop's guard.
+                one_line::check(source, fd, &mut diags);
+                if diags.len() == before {
+                    labels::check(source, fd, &mut diags);
+                }
+                if diags.len() == before {
+                    labels::check_routing(source, fd, &mut diags);
+                }
             }
         }
     }
     if !has_main {
         diags.push(diag(LCode::NoMain, program.span, "no `fn main`"));
     }
+    // drift-map D8.4: the steps after a block's deciding guard move into its
+    // arms (`normal`), after the checks above read the program as written.
+    let normalized = normal::normal_program(source, program);
+    let program = normalized.as_ref().unwrap_or(program);
     // ADR-0047 D1 / ADR-0051 D1: the generic functions' declarations.
     let mut generics: Generics = BTreeMap::new();
     for item in &program.items {

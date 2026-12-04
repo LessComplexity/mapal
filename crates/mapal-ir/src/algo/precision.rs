@@ -593,6 +593,10 @@ impl CategoryIr {
             if let Some(&p) = self.precision.get(x) {
                 self.precision.insert(n, p);
             }
+            if let Some(at) = self.inlined_at.get(x).cloned() {
+                self.inlined_at.insert(n, at);
+            }
+            self.copy_stamp(x, n);
             ms.insert(x, n);
             list.push(n);
         }
@@ -651,6 +655,14 @@ impl CategoryIr {
             op,
             loc,
         });
+        // clock-order: the edge runs where `after` does.
+        if let Some(at) = self.inlined_at.get(after).cloned() {
+            self.inlined_at.insert(m, at);
+        }
+        // ADR-0053 step 2b: and in `after`'s arm (never closing its site).
+        if let Some(a) = self.stamps.arm_at.get(after).cloned() {
+            self.stamps.arm_at.insert(m, a);
+        }
         let ms = &mut self.funcs[f].morphisms;
         let at = ms
             .iter()

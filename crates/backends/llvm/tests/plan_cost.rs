@@ -5,7 +5,7 @@
 //! interpreter within ADR-0040's bound through the GPU emulator.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -60,18 +60,13 @@ fn programs(chains: usize, geoms: usize) -> Vec<String> {
     out
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter()
-            .zip(&w)
-            .all(|(a, b)| match (a.parse::<f64>(), b.parse::<f64>()) {
-                (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                _ => a == b,
-            })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), past)
 }
 
 /// D8: a part without plan rates keeps today's picks — the `plan-cost` ON
@@ -118,7 +113,8 @@ fn calibrated_parts_values_within_the_bound() {
     let (mut checked, mut moved, mut picks) = (0, 0, 0);
     for (z, src) in programs(96, 0).iter().enumerate() {
         let ir = lower(src);
-        let rr = run(&ir, 400_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         let target = if z % 2 == 0 { "rtx-4090" } else { "rtx-5090" };
         let on = emission(&ir, target, &[], EmitOpts::default());
@@ -133,7 +129,7 @@ fn calibrated_parts_values_within_the_bound() {
         moved += usize::from(on.text != off.text || on.device != off.device);
         let got = emu::run_emulated(&clang, &on.text, dev);
         assert!(
-            within(&got, &rr.output),
+            within(&got, &rr.output, &rr_past),
             "#{z} {target}: {got:?} != {:?}\n{src}",
             rr.output
         );
@@ -214,7 +210,8 @@ fn site_tables_launch_once_and_keep_the_values() {
         let src = sum_src(m, n, k, t, share);
         let ir = lower(&src);
         assert_eq!(ir.linear_plan(ir.entry()).len(), 1, "{src}");
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         let target = if z % 2 == 0 { "rtx-4090" } else { "rtx-5090" };
         let on = emission(&ir, target, &[], EmitOpts::default());
@@ -230,7 +227,7 @@ fn site_tables_launch_once_and_keep_the_values() {
         for (arm, e) in [("on", &on), ("off", &off)] {
             let got = emu::run_emulated(&clang, &e.text, e.device.as_ref().expect("device"));
             assert!(
-                within(&got, &rr.output),
+                within(&got, &rr.output, &rr_past),
                 "{arm} {target}: {got:?} != {:?}\n{src}",
                 rr.output
             );

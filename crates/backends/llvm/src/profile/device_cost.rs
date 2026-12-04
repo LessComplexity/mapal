@@ -350,6 +350,18 @@ impl DeviceCost {
         Some(base + self.coop_launch_ns.saturating_sub(self.dep_launch_ns) as f64)
     }
 
+    /// host-issue (mojo-gaps root cause 3, gaps-disasm C1): **the time one
+    /// more launch the host issues adds to a stream** — the longer of its
+    /// device `boundary` ([`Self::launch_at`], [`Self::dep_launch_at`]) and
+    /// the host's issue of it ([`Self::issue_ns`], the runtime's enqueue of
+    /// one launch back to back) that the op before it (`prev` ns of device
+    /// time) leaves uncovered. A launch decision prices the launches it adds
+    /// with this, as [`crate::profile::TargetProfile::op_ns`] prices a site's
+    /// ops. `issue_ns` 0 (not measured): the boundary alone.
+    pub fn host_launch_ns(&self, boundary: f64, prev: f64) -> f64 {
+        boundary.max(self.issue_ns as f64 - prev)
+    }
+
     /// [`Self::dep_launch_at`] as the runtime issues it: a programmatic
     /// dependent launch (`pdl`) where measured.
     pub fn launch_at(&self, blocks: u64, sms: u64, pdl: bool) -> Option<f64> {

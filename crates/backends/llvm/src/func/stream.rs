@@ -38,6 +38,11 @@ mod body;
 mod choice;
 #[path = "stream/guard.rs"]
 mod guard;
+#[path = "stream/lanes.rs"]
+mod lanes;
+// The replay test re-prices the admission (`rules::tests`, `lanes=`).
+#[cfg(test)]
+pub(crate) use choice::lane_form;
 #[path = "stream/mma.rs"]
 mod mma;
 #[path = "stream/stage.rs"]
@@ -62,6 +67,11 @@ pub(crate) struct Stream {
     pub cp: bool,
     /// The model's `(streamed, split)` ns; `(0, 0)` when forced.
     pub ns: (u64, u64),
+    /// endcheck-regressions `sm-share`: the busiest SMs' tail the price
+    /// added past the grid's other terms (ns; 0: none, or forced) — a DRAM-
+    /// bound grid whose blocks do not divide over the SMs (intent.py
+    /// `sm-share`: such a tail is the launched grid's).
+    pub tail: u64,
     /// R3 split-KV: each row block's windows over `s` blocks, each a
     /// contiguous `nb ÷ s` of them; the row block's last block to finish
     /// combines the partial states by their laws (a ticket). `1`: one block.
@@ -77,7 +87,42 @@ pub(crate) struct Stream {
     /// product's format (`m16n8k16`, the accumulator's fragment layout);
     /// `None`: FFMA.
     pub mma: Option<crate::profile::MmaFmt>,
+    /// stream-regs: the planned unroll of the FFMA loops — the producer's
+    /// `d` steps (`v` of `d` each) and the consumer's window steps (4 keys
+    /// each) a trip issues together, emitted as `llvm.loop.unroll.count`
+    /// ([`Self::plan_regs`]): the operands they keep in flight are what
+    /// [`Self::regs`] counts. `(0, 0)`: LLVM's own choice (the rung off, a
+    /// matrix-product stream).
+    pub unroll: (u64, u64),
+    /// mojo-gaps `lane-stream`: a block of few rows whose threads outnumber
+    /// its row groups' — the producer's products run `lanes` threads a key
+    /// along its own `k` (a butterfly of `lanes` partials, the scores
+    /// through shared memory), the cells and folds in the row-group layout
+    /// (`rt = 1`, `g = kb`: a lane a key) [`Self::rep`] times over (each
+    /// copy the same values), each copy's consumer folding its own
+    /// `kb ÷ rep` keys of the window, the copies' accumulators summed after
+    /// the last window. `0`: the row-group layout.
+    pub lanes: u64,
 }
+
+/// stream-regs: the producer's `d` steps a trip where its count is not
+/// planned — LLVM's partial unroll of that loop, read off the PTX (the
+/// decode stream `b4xkb16:rt1g16t64`: 8 `ld.shared.v4` a trip, the `q` and
+/// `K` rows of 4 steps).
+const STREAM_P_UNROLL: u64 = 4;
+
+/// stream-regs: the registers a planned stream's realization holds past
+/// [`Stream::regs`]'s count — the most `ptxas` used above it over 144
+/// forced geometries of four programs (decode and attention, `d` 64 and
+/// 128, the sweep in `benches/results/evidence/local-rtx-5080/stream-regs`:
+/// 25, the decode stream `b4xkb32:rt1g32t128` with its whole window in
+/// flight) and over the generated streams of the test
+/// `stream_regs_fit_their_residency` (33: a 4-row block of 128 threads
+/// unrolled once, its window copies' addresses and the `exp` path live
+/// beside the products — what the count leaves out), so the planned count
+/// bounds the realized one. An estimate's margin (LLVM's and `ptxas`'s
+/// scheduling, not a part's property); the test asserts it holds.
+const STREAM_REG_SLACK: u64 = 40;
 
 /// `m16n8k16`'s `m` / `n` / `k`: the fragment geometry `stream-mma` lays the
 /// threads out by ([`crate::profile::MMA_SYNC_16`]).
@@ -148,6 +193,11 @@ pub(crate) struct Layout {
     pub k: Vec<Option<(u64, u64)>>,
     pub v: Vec<Option<(u64, u64)>>,
     pub a: Vec<Option<(u64, u64)>>,
+    /// `lane-stream`: a producer's window of scores (`b` rows of `kb`) and
+    /// a consumer's copies' accumulators (`rep` copies of `b` rows of the
+    /// thread columns, `g · oc` a row) summed after the last window.
+    pub s: Vec<Option<(u64, u64)>>,
+    pub red: Vec<Option<(u64, u64)>>,
     /// A 16-byte slot copies of rows past the axis land in (then zeroed in
     /// place): every copy is issued, none branches.
     pub dump: u64,
@@ -160,6 +210,15 @@ impl Stream {
     /// Window columns a lane holds.
     pub fn ct(&self) -> u64 {
         self.kb / self.g
+    }
+
+    /// `lane-stream`: the copies of the row-group layout the block's
+    /// threads hold (`1`: the row-group layout itself).
+    pub fn rep(&self) -> u64 {
+        match self.lanes {
+            0 => 1,
+            _ => self.threads / (self.b / self.rt * self.g),
+        }
     }
 
     /// F5/F6: the mask whose wholly masked windows the block skips.
@@ -206,9 +265,24 @@ impl Stream {
                     class != mapal_ir::BoxClass::Masked
                 })
                 .collect();
-            seen += match (vis.first(), vis.last()) {
+            let band = match (vis.first(), vis.last()) {
                 (Some(a), Some(z)) => z + 1 - a,
                 _ => nb,
+            };
+            // `split-skip`: each slice walks its share of the band — and a
+            // slice past it all of its windows (its own states vote on none
+            // of them absorbed: a causal prefill's early row blocks).
+            seen += match self.s {
+                1 => band,
+                s => {
+                    let per = nb / s;
+                    (0..s)
+                        .map(|z| match band.saturating_sub(z * per).min(per) {
+                            0 => per,
+                            v => v,
+                        })
+                        .sum()
+                }
             };
         }
         seen as f64 / (blocks * nb) as f64
@@ -231,6 +305,8 @@ impl Stream {
             k: vec![None; n],
             v: vec![None; n],
             a: vec![None; n],
+            s: vec![None; n],
+            red: vec![None; n],
             ..Layout::default()
         };
         let mut off = 0u64;
@@ -255,6 +331,20 @@ impl Stream {
                     let ap = self.kb + 4;
                     lay.a[k] = Some((take(self.b * ap * 4), ap));
                 }
+                _ => {}
+            }
+            // `lane-stream`: the scores' window, the copies' sums.
+            match (&self.group.roles[k], self.lanes > 0) {
+                (StreamRole::Produce, true) => {
+                    lay.s[k] = Some((take(self.b * self.kb * 4), self.kb));
+                }
+                (StreamRole::Consume { .. }, true) if self.rep() > 1 => {
+                    let row = self.g * self.oc(site.c).0;
+                    lay.red[k] = Some((take(self.rep() * self.b * row * 4), row));
+                }
+                _ => {}
+            }
+            match (&self.group.roles[k], self.mma.is_some()) {
                 // `stream-mma`: the row operand's fragments live in registers
                 // (no panel, no row window). A window row `≡ 8 (mod 16)`
                 // words apart: a half-warp's 8-byte `b` fragment loads (rows
@@ -289,9 +379,18 @@ impl Stream {
     /// Registers a thread's state and operands take, estimated: each
     /// producer's `rt × ct` window, each consumer's `rt × oc` accumulators,
     /// the row's fold states, the 16-byte operand vectors, the addresses.
+    /// stream-regs ([`Self::unroll`] planned): and the operands the FFMA
+    /// loops keep in flight — the producer's `up` steps of its `rt` row and
+    /// `ct` window vectors (`v` elements each), or the consumer's `uc` steps
+    /// of `rt` row vectors and four window rows of `oc` (one loop at a time:
+    /// the larger); LLVM issues a trip's loads ahead of its products (the
+    /// decode stream's 40 `ld.shared.v4` before 131 FFMA).
     pub fn regs(&self, members: &[UMember]) -> u64 {
         let ct = self.ct();
-        let mut r = 4 * (self.rt + ct) + crate::profile::FMA_ADDR_REGS;
+        let (up, uc) = self.unroll;
+        let planned = up > 0 && self.mma.is_none();
+        let mut r = crate::profile::FMA_ADDR_REGS;
+        let mut fly = 4 * (self.rt + ct);
         for (k, mb) in members.iter().enumerate() {
             r += match (&self.group.roles[k], &mb.kind) {
                 // `stream-mma`: and the row operand's `a` fragments, four
@@ -299,14 +398,49 @@ impl Stream {
                 (StreamRole::Produce, UKind::Tile { site }) if self.mma.is_some() => {
                     self.rt * ct + 4 * site.k / MMA_K
                 }
+                // `lane-stream`: a thread's `b` rows' partials, each step's
+                // `b` row vectors and its key's.
+                (StreamRole::Produce, UKind::Tile { site }) if self.lanes > 0 => {
+                    let v = if site.k.is_multiple_of(4) { 4 } else { 1 };
+                    fly = fly.max(up.max(1) * v * (self.b + 1));
+                    self.rt * ct + self.b
+                }
+                (StreamRole::Produce, UKind::Tile { site }) if planned => {
+                    let v = if site.k.is_multiple_of(4) { 4 } else { 1 };
+                    fly = fly.max(up * v * (self.rt + ct));
+                    self.rt * ct
+                }
                 (StreamRole::Produce, _) => self.rt * ct,
                 (StreamRole::Cell { .. }, _) => self.rt * ct / 2,
-                (StreamRole::Consume { .. }, UKind::Tile { site }) => self.rt * self.oc(site.c).0,
+                (StreamRole::Consume { .. }, UKind::Tile { site }) => {
+                    let oc = self.oc(site.c).0;
+                    if planned {
+                        fly = fly.max(uc * 4 * (self.rt + oc));
+                    }
+                    self.rt * oc
+                }
                 (StreamRole::Fold { .. }, _) => 2 * self.rt,
                 _ => 0,
             };
         }
-        r
+        // R3: the row block's last block reads every slice's partial states
+        // back (each consumer's columns, each fold's row value) — `s` of
+        // each in flight, after the window loop's operands.
+        if self.s > 1 && planned {
+            let state: u64 = members
+                .iter()
+                .enumerate()
+                .map(|(k, mb)| match (&self.group.roles[k], &mb.kind) {
+                    (StreamRole::Consume { .. }, UKind::Tile { site }) => {
+                        self.rt * self.oc(site.c).0
+                    }
+                    (StreamRole::Fold { .. }, _) => self.rt,
+                    _ => 0,
+                })
+                .sum();
+            fly = fly.max(self.s * state);
+        }
+        r + fly + if planned { STREAM_REG_SLACK } else { 0 }
     }
 
     /// The blocks an SM holds at this geometry — its threads, shared memory
@@ -315,25 +449,102 @@ impl Stream {
     /// (sweep-attention: without it ptxas, not knowing the launch's dynamic
     /// shared memory, capped a 76 KB block at 128 registers for a second
     /// block that never fits — 8 bytes spilled; declared, 168 and none).
+    /// stream-regs (planned): the registers as `ptxas` caps them at a
+    /// residency ([`crate::profile::Gpu::reg_cap`], the register file per
+    /// scheduler), not the whole file over the block's threads.
     pub fn per_sm(&self, gpu: &crate::profile::Gpu, members: &[UMember], smem: u64) -> u64 {
         let regs = self.regs(members).max(32);
+        let by_regs = match self.unroll.0 > 0 && self.mma.is_none() {
+            true => gpu.blocks_for_regs(self.threads, regs),
+            false => gpu.regs_per_sm / (self.threads * regs),
+        };
+        self.fit_sm(gpu, smem).min(by_regs).max(1)
+    }
+
+    /// The blocks an SM holds by its threads, shared memory and block slots
+    /// alone.
+    fn fit_sm(&self, gpu: &crate::profile::Gpu, smem: u64) -> u64 {
         (gpu.max_threads_per_sm / self.threads)
             .min(gpu.smem_per_sm / smem.max(1))
-            .min(gpu.regs_per_sm / (self.threads * regs))
             .min(gpu.max_blocks_per_sm)
             .max(1)
+    }
+
+    /// **stream-regs: the FFMA loops' unroll, planned against the register
+    /// file** — the residency the block's threads and shared memory allow
+    /// first (the latency the window loop's barriers need hidden), then each
+    /// loop's steps a trip: the most (a power of two dividing its trips, the
+    /// producer's at most [`STREAM_P_UNROLL`], the consumer's its whole
+    /// window) whose operands in flight [`Self::regs`] fits the cap that
+    /// residency leaves a thread ([`crate::profile::Gpu::reg_cap`]); where
+    /// one step each does not fit, the residency [`Self::per_sm`] derives
+    /// from them. `false`: no residency holds even one step (more than a
+    /// thread's registers) — not admitted. A matrix-product stream keeps
+    /// LLVM's unroll (its count unplanned).
+    pub fn plan_regs(&mut self, gpu: &crate::profile::Gpu, members: &[UMember], smem: u64) -> bool {
+        if self.mma.is_some() {
+            self.unroll = (0, 0);
+            return true;
+        }
+        let cap = gpu.reg_cap(self.threads, self.fit_sm(gpu, smem));
+        let d = members
+            .iter()
+            .zip(&self.group.roles)
+            .find_map(|(mb, r)| match (r, &mb.kind) {
+                (StreamRole::Produce, UKind::Tile { site }) => Some(site.k),
+                _ => None,
+            })
+            .unwrap_or(4);
+        // `lane-stream`: a lane's steps are its `1 ÷ lanes` of them; its
+        // consumer copy's window `kb ÷ rep` keys.
+        let ptrips = d / if d.is_multiple_of(4) { 4 } else { 1 } / self.lanes.max(1);
+        let steps = |n: u64, most: u64| {
+            let mut u = 1u64;
+            while u * 2 <= most.min(n) && n.is_multiple_of(u * 2) {
+                u *= 2;
+            }
+            u
+        };
+        let ckeys = self.kb / self.rep() / 4;
+        let (mut up, mut uc) = (steps(ptrips, STREAM_P_UNROLL), steps(ckeys, ckeys));
+        loop {
+            self.unroll = (up, uc);
+            if self.regs(members) <= cap || (up == 1 && uc == 1) {
+                break;
+            }
+            // Halve the loop whose operands in flight bind.
+            let ct = self.ct();
+            let oc = members
+                .iter()
+                .zip(&self.group.roles)
+                .find_map(|(mb, r)| match (r, &mb.kind) {
+                    (StreamRole::Consume { .. }, UKind::Tile { site }) => Some(self.oc(site.c).0),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if uc > 1 && (up == 1 || uc * (self.rt + oc) >= up * (self.rt + ct)) {
+                uc /= 2;
+            } else {
+                up /= 2;
+            }
+        }
+        gpu.blocks_for_regs(self.threads, self.regs(members)) > 0
     }
 
     /// The intent fields:
     /// `stream=b<b>xkb<kb>:rt<rt>g<g>t<threads>[:mma][:cp][:s<s>]`.
     pub fn label(&self) -> String {
         format!(
-            "b{}xkb{}:rt{}g{}t{}{}{}{}",
+            "b{}xkb{}:rt{}g{}t{}{}{}{}{}",
             self.b,
             self.kb,
             self.rt,
             self.g,
             self.threads,
+            match self.lanes {
+                0 => String::new(),
+                l => format!(":ln{l}"),
+            },
             if self.mma.is_some() { ":mma" } else { "" },
             if self.cp { ":cp" } else { "" },
             match self.s {

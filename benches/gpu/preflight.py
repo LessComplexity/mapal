@@ -80,7 +80,8 @@ def check(bundle, prof):
         if b.startswith(('mm_', 'e2e_', 'loop_mm_')):
             continue
         if b.startswith('pt_'):
-            if '.' not in b and not b.endswith(('_c', '_x')):
+            # box_run.sh's probes: no face, arm or magnitude oracle (`_xabs`, which an older bundle.sh built)
+            if '.' not in b and not b.endswith(('_c', '_x', '_xabs')):
                 probes.add(b)
             continue
         base = stem.removesuffix('_c')

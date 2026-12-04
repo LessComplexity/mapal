@@ -6,6 +6,13 @@ Spec references: category-ir.md §4 (lowering rules, as corrected by ERRATA LC-4
 plans/plan-time-builtin.md (the `time` stage builtin — model, composition rules, work items); user-guide §3/§5; lower/DESIGN.md §0.1 pins 1–5 (binding).
 Depends on: syntax, ir Depended on by: check, interp, rewrite, backend-llvm, backend-cuda, backend-verilog, cli
 
+## 2026-12-05 update (reconcile)
+
+- Effects in guard arms and one-line guards lower (ADR-0053): an arm's statements run only on match, arm membership is lexical, an enclosing `mut` may be written inside an arm, and the arrow back is legal in a one-arm guard. Steps after a one-arm deciding guard move into its arms (`normal.rs`), so the routing-guard loop is the same IR as its two-arm twin.
+- An exit arm ending in a loop or a run-once block runs after its loop (`defer_after_loop`); a pure loop may `-> ret` from an effectful function. L1505 now covers every `-> loop` outside a keyword loop; L1411, L1412 and L1409 for one-liners are a pre-pass (`one_line.rs`).
+- An unused value in an arm is the warning L1414, not an error (user decision, 2026-12-04); the line runs on match like any arm line.
+- Open: a loop may not `-> ret` from a flag-form loop (L1405); calls in guard arms of flag-form loops; an arm that both acts and gives the guard's value (L1404, slice 2).
+
 ## What works
 
 `pub fn lower(source, &Program) -> Result<CategoryIr, Vec<Diagnostic>>` — the full

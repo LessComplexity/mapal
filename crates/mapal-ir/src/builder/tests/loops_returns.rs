@@ -211,6 +211,76 @@ fn token_not_escaping() {
     ));
 }
 
+/// A loop threading the token (it prints its counter), then a pure loop over
+/// its exit value; the function returns the token with the second loop's
+/// value (that loop's exit payload is the value alone).
+fn print_then_pure() -> Result<CategoryIr, IrError> {
+    let mut b = IrBuilder::new();
+    let out = Ty::Tuple(vec![Ty::IoToken, Ty::i32()]);
+    let f = b
+        .declare(FuncKind::Named, "main", Ty::IoToken, out, L)
+        .unwrap();
+    {
+        let mut fb = b.build_fn(f).unwrap();
+        let t0 = fb.input();
+        let zero = fb.constant(Value::I32(0), L).unwrap();
+        let two = fb.constant(Value::I32(2), L).unwrap();
+        let one = fb.constant(Value::I32(1), L).unwrap();
+        // Loop 1: (tok, i) — prints i, counts to 2, exits with (tok, i).
+        let init = fb.pack(&[t0, zero], Dest::Fresh(None), L).unwrap();
+        let lh = fb.begin_loop(init, L).unwrap();
+        let merge = fb.merge_of(&lh);
+        let tok = fb.proj(merge, 0, Dest::Fresh(None), L).unwrap();
+        let i = fb.proj(merge, 1, Dest::Fresh(None), L).unwrap();
+        let go = fb
+            .binop(Operation::Lt, i, two, Dest::Fresh(None), L)
+            .unwrap();
+        let t1 = fb.println(tok, i, L).unwrap();
+        let i2 = fb
+            .binop(Operation::Add, i, one, Dest::Fresh(None), L)
+            .unwrap();
+        let next = fb.pack(&[t1, i2], Dest::Fresh(None), L).unwrap();
+        fb.loop_back(&lh, next, go, L).unwrap();
+        let ex = fb.pack(&[tok, i], Dest::Fresh(None), L).unwrap();
+        let first = fb.loop_exit(&lh, ex, go, Dest::Fresh(None), L).unwrap();
+        fb.end_loop(lh).unwrap();
+        let tok1 = fb.proj(first, 0, Dest::Fresh(None), L).unwrap();
+        let v1 = fb.proj(first, 1, Dest::Fresh(None), L).unwrap();
+        // Loop 2: (j, s) from s = v1 — pure, exits with s alone.
+        let init2 = fb.pack(&[zero, v1], Dest::Fresh(None), L).unwrap();
+        let lh2 = fb.begin_loop(init2, L).unwrap();
+        let m2 = fb.merge_of(&lh2);
+        let j = fb.proj(m2, 0, Dest::Fresh(None), L).unwrap();
+        let s = fb.proj(m2, 1, Dest::Fresh(None), L).unwrap();
+        let go2 = fb
+            .binop(Operation::Lt, j, two, Dest::Fresh(None), L)
+            .unwrap();
+        let j2 = fb
+            .binop(Operation::Add, j, one, Dest::Fresh(None), L)
+            .unwrap();
+        let s2 = fb
+            .binop(Operation::Add, s, s, Dest::Fresh(None), L)
+            .unwrap();
+        let next2 = fb.pack(&[j2, s2], Dest::Fresh(None), L).unwrap();
+        fb.loop_back(&lh2, next2, go2, L).unwrap();
+        let v2 = fb.loop_exit(&lh2, s, go2, Dest::Fresh(None), L).unwrap();
+        fb.end_loop(lh2).unwrap();
+        fb.pack(&[tok1, v2], Dest::Ret { slot: None }, L).unwrap();
+        fb.finish().unwrap();
+    }
+    b.seal(f)
+}
+
+#[test]
+fn a_pure_loop_after_a_token_loop_keeps_its_own_exit() {
+    use crate::validate::validate;
+    // The second loop's exit is reachable from the first loop's merge only
+    // through the first loop's own `LoopExit`: it is no exit of the first loop,
+    // so the first loop's token-in ⇒ token-out rule does not reach it.
+    let ir = print_then_pure().unwrap();
+    assert!(validate(&ir).is_empty(), "{:?}", validate(&ir));
+}
+
 // --- a clean end-to-end build validates -----------------------------------
 
 #[test]

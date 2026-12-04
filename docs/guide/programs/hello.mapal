@@ -1,0 +1,5 @@
+// Every program starts at `main`.
+fn main() {
+    // A piece of text flows into println, which prints it on a line of its own.
+    "Hello, Mapal!" -> println;
+}

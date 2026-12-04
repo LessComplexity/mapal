@@ -32,6 +32,11 @@ pub fn analyze_lift(ir: &CategoryIr) -> RewritePlan {
                 continue;
             };
             if let Some(spec) = analyze_loop(ir, &lp) {
+                // Gated arm work the body now holds has no reader left
+                // outside the loop: never replayed there.
+                for &o in &spec.moved {
+                    plan.drop.insert(o, ());
+                }
                 plan.lift.insert(merge, spec);
             }
         }
@@ -127,13 +132,14 @@ fn analyze_fold(
     result: ObjectId,
     count: i32,
 ) -> Option<LiftSpec> {
-    let (captures, body_objects) = body_cone(ir, lp, result, &[counter, accumulator], &[])?;
+    let (captures, body_objects, moved) = body_cone(ir, lp, result, &[counter, accumulator], &[])?;
     Some(LiftSpec {
         kind: LiftKind::Fold { accumulator, seed },
         counter,
         count,
         captures,
         body_objects,
+        moved,
         body_result: result,
     })
 }
@@ -163,13 +169,14 @@ fn analyze_map(
         return None;
     }
     let result = args[2];
-    let (captures, body_objects) = body_cone(ir, lp, result, &[counter], &[collection])?;
+    let (captures, body_objects, moved) = body_cone(ir, lp, result, &[counter], &[collection])?;
     Some(LiftSpec {
         kind: LiftKind::Map,
         counter,
         count,
         captures,
         body_objects,
+        moved,
         body_result: result,
     })
 }
@@ -184,7 +191,7 @@ fn body_cone(
     root: ObjectId,
     special: &[ObjectId],
     forbidden: &[ObjectId],
-) -> Option<(Vec<ObjectId>, Vec<ObjectId>)> {
+) -> Option<(Vec<ObjectId>, Vec<ObjectId>, Vec<ObjectId>)> {
     let mut in_scc: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
     for &o in &lp.scc_objects {
         in_scc.insert(o, ());
@@ -194,8 +201,18 @@ fn body_cone(
         advance.insert(m, ());
     }
 
+    let (gated, gated_phi) = body_gated_work(ir, lp, &in_scc)?;
+    // ADR-0053 step 2b: a body site's `Phi` fires its arms' unused lines;
+    // they go into the body with it.
+    let lines = ir
+        .try_owner(lp.merge)
+        .map(|f| ir.arm_lines(f))
+        .unwrap_or_default();
+
     let mut seen: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
     let mut captured: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+    let mut moved: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+    let mut cloned: Vec<ObjectId> = Vec::new();
     let mut stack = vec![root];
     while let Some(o) = stack.pop() {
         if seen.contains_key(o) {
@@ -212,6 +229,41 @@ fn body_cone(
         if special.contains(&o) || obj.kind == ObjectKind::Constant {
             continue;
         }
+        // Only a site the body holds (per-trip work, a gated arm's): one
+        // outside it is a capture, its lines stay where they run.
+        if in_scc.contains_key(o) || gated.contains_key(o) {
+            for &m in ir.in_edges(o) {
+                for &d in lines
+                    .get(m)
+                    .into_iter()
+                    .flat_map(|l| l.dead.iter().flatten())
+                {
+                    stack.extend(ir.morphism(d).map(|x| x.target));
+                }
+            }
+        }
+        if !in_scc.contains_key(o) && gated.contains_key(o) {
+            // Invariant work a gated arm of a body site owns runs only when
+            // that arm is taken: it goes into the body with its site, never
+            // a capture the lifted op computes before the first trip.
+            moved.insert(o, ());
+            for &m in ir.in_edges(o) {
+                let morph = ir.morphism(m)?;
+                if matches!(
+                    morph.op,
+                    Operation::Print { .. }
+                        | Operation::Read
+                        | Operation::TimeMs
+                        | Operation::LoopEnter
+                        | Operation::LoopBack
+                        | Operation::LoopExit
+                ) {
+                    return None;
+                }
+                stack.push(morph.source);
+            }
+            continue;
+        }
         if !in_scc.contains_key(o) {
             let ins = ir.in_edges(o);
             if obj.kind == ObjectKind::Parameter
@@ -219,11 +271,16 @@ fn body_cone(
                 || !ins.iter().all(|&m| {
                     ir.morphism(m)
                         .is_some_and(|morph| cloneable_invariant(ir, morph))
+                        // A gated site's `Phi` outside the loop is a value
+                        // (captured): cloned, its arms' work would be
+                        // captures computed whichever arm is taken.
+                        && !gated_phi.contains_key(m)
                 })
             {
                 captured.insert(o, ());
                 continue;
             }
+            cloned.push(o);
             for &m in ins {
                 stack.push(ir.morphism(m)?.source);
             }
@@ -255,6 +312,37 @@ fn body_cone(
         }
     }
 
+    // Invariant work the body clones that only the loop reads is dead once
+    // the loop is replaced: dropped outside like the gated work above.
+    // Left there, a dead copy keeps reading what an enclosing arm computes,
+    // so the arm no longer owns that work and it runs whether or not the arm
+    // is taken (a generated program: a total nested site G1's limit left in
+    // the body, its condition reading the arm's `100 / d`).
+    loop {
+        let inside = |c: MorphismId| {
+            ir.morphism(c)
+                .is_some_and(|mm| in_scc.contains_key(mm.target) || moved.contains_key(mm.target))
+        };
+        let dead: Vec<ObjectId> = cloned
+            .iter()
+            .copied()
+            .filter(|&o| {
+                !moved.contains_key(o)
+                    && ir
+                        .object(o)
+                        .is_some_and(|ob| ob.kind == ObjectKind::Temporary)
+                    && !ir.out_edges(o).is_empty()
+                    && ir.out_edges(o).iter().all(|&c| inside(c))
+            })
+            .collect();
+        if dead.is_empty() {
+            break;
+        }
+        for o in dead {
+            moved.insert(o, ());
+        }
+    }
+
     let body_objects: Vec<_> = ir
         .objects()
         .filter_map(|(o, _)| seen.contains_key(o).then_some(o))
@@ -264,7 +352,67 @@ fn body_cone(
         .copied()
         .filter(|&o| captured.contains_key(o))
         .collect();
-    Some((captures, body_objects))
+    let moved = body_objects
+        .iter()
+        .copied()
+        .filter(|&o| moved.contains_key(o))
+        .collect();
+    Some((captures, body_objects, moved))
+}
+
+/// The objects the gated arms of the loop body's sites own, transitively
+/// (nested sites' work and the members of loops an arm owns included): work
+/// that runs on a trip only when its arm is taken, loop-invariant or not.
+/// `None` when such an arm owns a loop: its exit would be a capture, the
+/// loop run before the first trip. Second: every gated site's `Phi`.
+#[allow(clippy::type_complexity)]
+fn body_gated_work(
+    ir: &CategoryIr,
+    lp: &LoopPlan,
+    in_scc: &SecondaryMap<ObjectId, ()>,
+) -> Option<(SecondaryMap<ObjectId, ()>, SecondaryMap<MorphismId, ()>)> {
+    let mut out: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+    let mut phis: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+    let Some(f) = ir.try_owner(lp.merge) else {
+        return Some((out, phis));
+    };
+    let sites = ir.guard_plan(f);
+    if sites.is_empty() {
+        return Some((out, phis));
+    }
+    for s in sites.iter().filter(|s| s.gated()) {
+        phis.insert(s.phi, ());
+    }
+    let phi_site: SecondaryMap<MorphismId, usize> =
+        sites.iter().enumerate().map(|(i, s)| (s.phi, i)).collect();
+    let mut stack: Vec<usize> = sites
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            s.gated()
+                && ir
+                    .morphism(s.phi)
+                    .is_some_and(|m| in_scc.contains_key(m.target))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut seen = vec![false; sites.len()];
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        for &m in sites[i].on_true.own.iter().chain(&sites[i].on_false.own) {
+            let morph = ir.morphism(m)?;
+            if morph.op == Operation::LoopEnter {
+                return None;
+            }
+            out.insert(morph.target, ());
+            if let Some(&j) = phi_site.get(m) {
+                stack.push(j);
+            }
+        }
+    }
+    Some((out, phis))
 }
 
 /// Loop-invariant scalar/structural derivations that are safe to copy into the

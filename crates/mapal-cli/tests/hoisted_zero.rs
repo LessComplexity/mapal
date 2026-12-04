@@ -33,6 +33,12 @@ fn mapal(args: &[&str]) -> Output {
         .expect("spawn mapal")
 }
 
+/// The default face's printed text against the oracle's, value by value:
+/// [`mapal_ir::face_admits`] (the gate every default-face check shares) with a
+/// relative `1e-3` as its proxy of D2's bound and no `past` — this fixture's
+/// values stay inside the range, and a `--bound` run of its whole program on
+/// the tape is too large to record here; a non-finite oracle value is then
+/// demanded exactly (strict D2: never a false admit). Other text equal.
 fn close(got: &str, want: &str) -> bool {
     let (g, w): (Vec<&str>, Vec<&str>) = (
         got.split_whitespace().collect(),
@@ -42,7 +48,7 @@ fn close(got: &str, want: &str) -> bool {
         && g.iter()
             .zip(&w)
             .all(|(a, b)| match (a.parse::<f64>(), b.parse::<f64>()) {
-                (Ok(x), Ok(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0),
+                (Ok(x), Ok(y)) => mapal_ir::face_admits(x, y, 1e-3 * y.abs().max(1.0), None),
                 _ => a == b,
             })
 }

@@ -35,7 +35,7 @@ mod sigs;
 mod walk;
 mod walk_core;
 
-pub(crate) use self::captures::block_reads;
+pub(crate) use self::captures::{block_reads, body_reads, expr_reads};
 pub use self::returns::{arm_is_routing, check_return_completeness};
 pub use self::sigs::{build_fn_sigs, no_generic_args, removed_conversion};
 use self::{captures::*, returns::*, sigs::*};

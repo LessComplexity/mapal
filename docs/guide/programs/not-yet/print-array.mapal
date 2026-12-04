@@ -1,0 +1,5 @@
+// Printing a whole array.
+fn main() {
+    [1, 2, 3] -> numbers: [i32; 3];
+    numbers -> println;
+}

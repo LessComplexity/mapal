@@ -588,3 +588,68 @@ fn examples_zero_diagnostics() {
         assert_eq!(out.tokens.last().map(|t| t.kind), Some(Eof));
     }
 }
+
+// ---- string-literal guard discriminants (`-"a"->`) -------------------
+
+#[test]
+fn string_guard_after_brace() {
+    assert_eq!(
+        kinds("{ -\"a\"-> 10;"),
+        vec![LBrace, Guard(GuardKind::Str), Int, Semi]
+    );
+    assert!(codes("{ -\"a\"-> 10;").is_empty());
+}
+
+#[test]
+fn string_guard_lexeme_keeps_escapes_and_arrows() {
+    // The literal is scanned by the string rules: an escaped quote and a `->`
+    // inside it do not end the discriminant.
+    let src = "{ -\"x->\\\"y\\t\"-> 1;";
+    let out = lex(src);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let g = out.tokens[1];
+    assert_eq!(g.kind, Guard(GuardKind::Str));
+    assert_eq!(lexeme(src, &g), "-\"x->\\\"y\\t\"->");
+    assert_eq!(
+        crate::token::unescape_string(&lexeme(src, &g)[1..lexeme(src, &g).len() - 2]),
+        "x->\"y\t"
+    );
+}
+
+#[test]
+fn empty_string_guard() {
+    assert_eq!(kinds("{ -\"\"-> 1;")[1], Guard(GuardKind::Str));
+}
+
+#[test]
+fn string_guard_unknown_escape_reports_l0003() {
+    // As in any string literal: the char is taken literally, L0003 reported,
+    // the guard still lexes.
+    let src = "{ -\"\\q\"-> 1;";
+    assert_eq!(kinds(src)[1], Guard(GuardKind::Str));
+    assert_eq!(codes(src), vec!["L0003"]);
+}
+
+#[test]
+fn unterminated_string_is_no_guard() {
+    // No closing quote on the line: not a guard — `-` then the string token
+    // reports L0002 itself.
+    let src = "{ -\"a-> 1;\n}";
+    let ks = kinds(src);
+    assert_eq!(&ks[..3], &[LBrace, Minus, Str]);
+    assert!(codes(src).contains(&"L0002"));
+}
+
+#[test]
+fn string_guard_needs_adjacent_arrow_and_context() {
+    // A space before the arrow, or a value context, is no guard: `-"a" -> x`
+    // stays `Minus Str Arrow`.
+    assert_eq!(
+        kinds("{ -\"a\" -> x;"),
+        vec![LBrace, Minus, Str, Arrow, Ident, Semi]
+    );
+    assert_eq!(
+        kinds("y -\"a\"-> x;"),
+        vec![Ident, Minus, Str, Arrow, Ident, Semi]
+    );
+}

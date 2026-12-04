@@ -6,7 +6,7 @@ use super::*;
 // The indexed bind is a *rebind* (wiring point a). No new L-codes: a non-array
 // target reuses L1204 (index on non-array), an element-ty clash reuses L1201/
 // L1203 (width-unification), a non-`mut` target reuses L1104, and an assignment
-// in a Phi arm reuses L1408 (wiring point c).
+// in an arm writes the enclosing `mut` (drift-map D8.2; wiring point c).
 
 #[test]
 fn array_update_non_mut_is_l1104() {
@@ -56,10 +56,10 @@ fn array_update_elem_ty_clash_is_l1201() {
 }
 
 #[test]
-fn array_update_in_phi_arm_is_l1408() {
-    // `c[0] <- 1` inside a Phi-position arm rebinds an enclosing `mut`
-    // unconditionally → L1408 (wiring point c: scan_stmt records the indexed
-    // bind's target).
+fn an_array_update_in_an_arm_writes_the_enclosing_mut() {
+    // `c[0] <- 1` inside an arm rebinds an enclosing `mut`: legal (drift-map
+    // D8.2; before, L1408) — after the guard `c` is the merge of the updated
+    // array and the one before.
     let src = r#"fn main() {
     mut c: [i32; 4] <- [0, 0, 0, 0];
     5 -> x: i32;
@@ -70,7 +70,7 @@ fn array_update_in_phi_arm_is_l1408() {
     r -> println;
 }
 "#;
-    assert_rejects(src, "L1408");
+    lower_ok(src);
 }
 
 #[test]

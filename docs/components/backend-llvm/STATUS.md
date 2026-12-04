@@ -9,6 +9,12 @@ Last updated: 2026-08-10 · **S51 — the B pack is O(N²) against an O(N³) mat
 Spec references: ADR-0020 (backend emission contract) > category-ir.md §8.1 (`F_LLVM`) + §8.5 (piecewise correctness). Binding model: DESIGN.md (L1–L4, §2–§4, BL1–BL8). Supporting: ADR-0016 (guard-first loops), ADR-0021 (Update), architecture.md §4.1.
 Depends on: ir, interp (dev), rewrite (dev), mapal-rt Depended on by: cli
 
+## 2026-12-05 update (reconcile)
+
+- Clock-order and G5: a gated arm's work is keyed at its `Phi` (`ParOrder::fired_at`), a pinned task runs at `PathPlan::run_at`, and a shared trap-recording body stores the running site (`@mapal_site`). Carry-through calls leave a carried array in the argument's buffer (`func/frame/carry.rs`). Rung `sm-share` prices a DRAM-bound stream's busiest-SM tail.
+- Per-task CPU placement (ADR-0054, proposed): the emitter passes a descriptor per task (`task_desc`, rung `place-desc`) to `mapal_par_place`.
+- Open: a per-process GPU state (one b1 kernel 15.6% slower in about half the processes) defeats process-pair confirmation of 1% picks; the split's price; per-SM share drift at long L. An acting guard site is `Unsupported` in the CUDA C++ crate only.
+
 ## What works
 
 **P5/M2 complete (S13).** Text emitter `emit(&CategoryIr) -> Result<String, EmitError>` (`src/lib.rs`) realizing `F_LLVM` as a `.ll` String, plus the shared `crates/mapal-rt` runtime (7 print externs + `mapal_trap` exit-101) it links against.

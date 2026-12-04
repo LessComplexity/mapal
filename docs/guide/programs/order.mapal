@@ -1,0 +1,14 @@
+// Order comes from what each value needs, not from the order of the lines.
+fn main() {
+    // Neither of these needs the other: they may be made in either order, or at once.
+    [3.0, 1.0, 4.0, 1.0, 5.0] -> prices: [f32; 5];
+    1.25 -> tax;
+
+    // A chain is ordered: each step needs the value before it.
+    (0.0, prices) -> fold {
+        sum, p -> sum + p
+    } -> subtotal;
+    subtotal * tax -> total;
+
+    total -> println;
+}

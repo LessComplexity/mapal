@@ -10,7 +10,7 @@
 //!
 //! See DESIGN §15 for the type catalogue, §14 for the grammar each node maps
 //! to, and §16 for the rejected-but-kept forms (`Call`, `Question`, `Dynamic`,
-//! `StmtBlock`, `LoopLabel::Custom`, `GuardDiscr::OutOfCore`).
+//! `StmtBlock`, `GuardDiscr::OutOfCore`).
 
 use crate::diag::Diagnostic;
 use crate::loc::SourceLoc;
@@ -247,8 +247,9 @@ pub enum StmtKind {
     Error,
 }
 
-/// `loop-stmt := 'loop' block | IDENT block` (DESIGN §14.3). A `Custom` label
-/// means P0110 was reported (ADR-0011).
+/// `loop-stmt := 'loop' block | ':' IDENT block` (DESIGN §14.3; ADR-0012):
+/// a keyword loop or a labeled block. The un-sigiled `IDENT block` recovery
+/// form (ADR-0011's demoted scan) also lands here, with P0110 reported.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LoopStmt {
     pub label: LoopLabel,
@@ -256,11 +257,13 @@ pub struct LoopStmt {
     pub span: SourceLoc,
 }
 
-/// The loop label: the keyword `loop`, or a custom identifier (⟦P0110⟧).
+/// The block's label: the keyword `loop`, or a custom identifier — the
+/// labeled block `:name { … }` (ADR-0012), a loop when a `-> :name` inside
+/// jumps back to it, else a block run once.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum LoopLabel {
     Loop(SourceLoc),
-    /// Custom ⇒ P0110 was reported.
+    /// `:name { … }`: the span is just the identifier.
     Custom(Name),
 }
 
@@ -298,6 +301,16 @@ pub struct Stage {
     pub span: SourceLoc,
 }
 
+impl Stage {
+    /// ADR-0053 D3: a one-line guard (`s -3-> { … }`, with any arrows chained
+    /// on its `}`'s line): a guard stage whose arrow is its first arm's guard
+    /// lexeme, not a `->` of its own.
+    pub fn is_one_line_guard(&self) -> bool {
+        matches!(&self.kind, StageKind::Guard(arms)
+            if arms.first().is_some_and(|a| a.discr_span == self.arrow_span))
+    }
+}
+
 /// The classified body of a stage (DESIGN §14.3/§14.4 / §15).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum StageKind {
@@ -313,8 +326,12 @@ pub enum StageKind {
     Ret {
         proj: Option<(u64, SourceLoc)>,
     },
-    /// `-> loop` — back-edge jump, innermost loop (ADR-0011).
-    LoopJump,
+    /// A back-edge jump (ADR-0011 / ADR-0012): `-> loop` (`label: None`) to
+    /// the innermost enclosing `loop { … }`, or `-> :name` (`label: Some`, the
+    /// span just the identifier) to the enclosing labeled block `:name { … }`.
+    LoopJump {
+        label: Option<Name>,
+    },
     /// Hole-expression: contains exactly one `Expr::Hole` leaf, as the leftmost
     /// leaf. `-> + 5` ⇒ `Binary(Add, Hole, Int 5)`; `-> * 2 + 1` ⇒
     /// `Binary(Add, Binary(Mul, Hole, Int 2), Int 1)`.
@@ -377,6 +394,10 @@ pub enum GuardDiscr {
     False,
     Default,
     Int(u64),
+    /// `-"text"->`: the span of the string literal, quotes included
+    /// (`unescape_string(&source[span])` is its value) — the scrutinee is a
+    /// string.
+    Str(SourceLoc),
     /// ⇒ P0106 (pattern guard arm).
     OutOfCore,
 }

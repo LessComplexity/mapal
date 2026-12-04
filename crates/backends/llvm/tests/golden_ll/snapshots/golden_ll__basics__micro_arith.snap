@@ -145,7 +145,7 @@ entry:
   call void @mapal_par_pin(ptr %h, i32 0)
   call void @mapal_par_launch(ptr %h, ptr %frame)
   call void @mapal_par_wait(ptr %h, ptr @pin0_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 1)
+  call void @mapal_par_check(ptr %h, i64 3)
   call void @mapal_par_run_pinned(ptr %h, i32 0)
   call void @mapal_par_wait(ptr %h, ptr @ckpt0_entries, i32 1)
   call void @mapal_par_check(ptr %h, i64 5)

@@ -397,7 +397,10 @@ pub struct Tap {
 /// One read edge: slot `slot` of `consumer`'s source reads `producer` at `reach`.
 /// `law` is set when the edge sees through a capture-free classifiable map
 /// (`producer` is that map's input, `law` its output: the read is
-/// `body(producer[addr])`).
+/// `body(producer[addr])`). `distinct`: the producer elements the consumer's
+/// cells reach through it, over all of them ([`Reach::distinct`] at the
+/// consumer's cell count — a `Map`'s extent, one for any other consumer —
+/// and the producer's length).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edge {
     pub consumer: MorphismId,
@@ -405,6 +408,7 @@ pub struct Edge {
     pub producer: ObjectId,
     pub reach: Reach,
     pub law: Option<ObjectId>,
+    pub distinct: u64,
 }
 
 /// Every consumer's read edges in one function.

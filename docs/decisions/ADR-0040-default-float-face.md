@@ -54,7 +54,7 @@ admits — sequential, fixed split into `S`, atomic split into `S` combined in a
 
 A term in piece `i` (length `kc_i`) meets at most one product rounding, `kc_i` fold additions and `pieces − 1` combine
 additions; `kc_i + pieces − 1 ≤ K` because pieces are disjoint and non-empty, and Lemma 3.1 holds for any summation
-order. The sharper realization bound `γ_{kc+S}·M` (the old D3) is reported, not gated.
+order. The sharper realization bound `γ_{kc+S}·M` (the old D3) is reported, not gated. D2 assumes no overflow: past the format's range see the Amendment (2026-12-03) at the end.
 **Gate:** `ref` and `M` in f64 over the same operands; accept iff `|got − ref| ≤ γ_{K+1}(2⁻²⁴)·M + γ_{K+1}(2⁻⁵³)·M`.
 Whole-program probes: each printed value within relative `2·γ_{K+1}` of the exact-face `.expect`, `K` the program's
 longest tile-site `k` (`benches/gpu/value_gate.py`; `ponytail:` read from the probe stem until `mapal dump-ir`
@@ -107,3 +107,50 @@ run to run; a rung whose ON arm loses beyond the box's null on a part without an
 
 It stays the `exact` oracle and computes no `free` result. Given `Emission.orders` it computes the `fixed` face's
 bits (`run_ordered`), which is what `mapal test` and `crates/backends/llvm/tests/splitk.rs` check.
+
+## Amendment (2026-12-03): values past the range
+
+Approved by Sapir, 2026-12-03. Change: `openspec/changes/value-gate-past-the-range/`. D1-D5 stand as written.
+
+**Why.** D2 is the standard model's bound (Higham, Lemma 3.1): it assumes no overflow. Read literally past the format's
+range (`ref` and `M` in f64) it admits, where every operand is finite, only a finite value near the f64 reference,
+rejecting every non-finite value including the exact face's own `NaN`; over an infinite operand it is undefined. So it
+does not decide which non-finite value an admitted realization (D1: `fma` steps, any order) prints. The nightly arm64
+`narrow.rs` failure ("-inf vs NaN") was this: a fused step keeps a product the exact face rounds to `+inf`.
+
+**A-1 — "Past the range" is a fact.** `mapal_interp::Bound::past` (`crates/mapal-interp/src/bound.rs`, `bound/past.rs`)
+holds, per printed value, the values a realization may take beyond `total`, the composed D2 bound. A value is past the
+range where a deviation reaching it may decide an overflow: an operation with a realization choice (an fma pair, a
+regrouped fold, a member rounding, a builtin's contract) or a deviating operand whose D2 magnitudes `M` (the finite
+terms; an overflowed product a fused step keeps counts its exact `|a·b|`) reach the format's overflow threshold within
+their deviation; a narrow rounding whose operand may round to either side of its format's threshold; an infinity
+meeting an operand a deviation may take to zero; and everything computed from such a value. A special value (`+inf`,
+`-inf`, `NaN`) absorbs every finite deviation and has none of its own, so where every face computes the same special
+value the bound stays finite and the value is not past. `M` through plain fold chains is `|seed| + Σ|terms|`.
+
+**A-2 — What the gate admits there.** The values are `mapal_ir::FaceValues` (`crates/mapal-ir/src/algo/face.rs`):
+a finite interval `[lo, hi]` and which of `+inf`, `-inf`, `NaN` (`pinf`, `ninf`, `nan`), an enclosure built by each
+operation's transfer on its operands' values (`bound/values.rs`; a regrouped sum in any order: `FoldSum`; a regrouped
+product: `FoldProd`). `mapal_ir::face_admits(got, exact, bound, past)`: not past, D2 as written (a non-finite exact
+value admits only itself, `NaN` any `NaN`); past, any value `FaceValues::has` or a finite `got` within `bound` of a
+finite exact value. So the CI case admits `{-inf, NaN}`, an overflow of one sign admits that infinity only, and a fused
+step that keeps an overflowing product admits a finite value in the enclosure. `NaN` propagates in the total (never
+dropped by the max), and a `NaN` bound admits nothing by itself. A comparison reading a past value yields a decided
+bool (`bound::compared`, `DECIDED`) on the exact face only where its operands compare either way; a guard on it selects
+the join of both arms' values, the other arm run aside (`eval::speculate`), `FaceValues::ANY` where that arm traps or
+runs long. A printed value is read back within its own format's rounding (`FaceValues::printed`).
+
+**A-3 — What it still rejects.** A non-finite value outside the enclosure (the other infinity, `NaN` where the
+realizations cannot produce one), a finite value outside it and outside `bound`, any non-finite value where the value
+is not past, and every value of a program whose past values leave `NaN` unreachable. D2 inside the range is untouched.
+
+**A-4 — Known limits** (`tasks.md`, the module docs):
+- The flip assumption: an integer or a bool a decided guard selects, and a loop's trip count a past comparison decides,
+  stay the exact face's, so a realization taking the other arm prints the other arm's value: a false reject (`y > MAX
+  -> 1 | 2`). Direction: the set of both arms' values carried through integer operations (open task).
+- Cases follow one node's leaving the range; a node whose operands leave through two nodes starts its own cases
+  (`bound/past.rs`), so correlation between two sources is not kept (a combination that cannot co-occur is admitted).
+- `FaceValues::join` is the interval hull: a join of two finite parts admits the values between them.
+- The aside run of a guard's other arm is capped at `SPECULATE = 2^24` steps (`eval.rs`); past it any value is admitted.
+- Full-size GPU programs have no composed bound (the interpreter is too slow): a non-finite exact token there stays
+  "unchecked, reported" (`benches/gpu/value_gate.py`).

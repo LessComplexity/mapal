@@ -4,7 +4,7 @@
 //! the fact predicts, on hand-written and generated programs.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run, run_bound};
 use mapal_ir::{CategoryIr, FuncId, UnitKind};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -120,19 +120,13 @@ fn field<'l>(line: &'l str, key: &str) -> &'l str {
         .unwrap_or("")
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-4 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-4 * y.abs().max(1.0), past)
 }
 
 /// exp(x) for x <= 0 in its natural form (`gen_tiles.py`'s `expo`).
@@ -307,7 +301,8 @@ fn attention_row_block_values_and_launches() {
         let out = if extra.is_empty() { "o" } else { "o2" };
         let src = attention(32, 8, extra, out, 256);
         let ir = lower(&src);
-        let rr = run(&ir, 2_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
         let off = emission(&ir, "rtx-5080", EmitOpts::exact(), false, 0);
         assert!(block_lines(&off).is_empty());
@@ -359,7 +354,7 @@ fn attention_row_block_values_and_launches() {
                             assert_eq!(got, rr.output, "b={b} {arm} exact serial={mode}")
                         }
                         _ => assert!(
-                            within(&got, &rr.output),
+                            within(&got, &rr.output, &rr_past),
                             "b={b} {arm} serial={mode}: {got:?} vs {:?}",
                             rr.output
                         ),
@@ -447,7 +442,8 @@ fn staged_column_passes_values() {
 }
 ";
     let ir = lower(src);
-    let rr = run(&ir, 400_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     for b in [1, 2, 4] {
         for (keep, force) in [
@@ -469,7 +465,7 @@ fn staged_column_passes_values() {
                 for (mode, (got, _)) in SERIAL.iter().zip(ex.run_each(&SERIAL_ENVS)) {
                     let ok = match face {
                         "exact" => got == rr.output,
-                        _ => within(&got, &rr.output),
+                        _ => within(&got, &rr.output, &rr_past),
                     };
                     assert!(
                         ok,
@@ -826,7 +822,8 @@ fn check_chain(clang: &str, z: usize, src: &str) -> ChainCheck {
     if runs.is_empty() {
         return ck;
     }
-    let rr = run(&ir, 400_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 400_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     if !matches!(rr.outcome, Outcome::Done(_)) {
         return ck;
     }
@@ -852,8 +849,10 @@ fn check_chain(clang: &str, z: usize, src: &str) -> ChainCheck {
                     true
                 }
                 (false, false) => {
-                    within(&got, &rr.output)
-                        || off_default.as_deref().is_some_and(|o| within(&got, o))
+                    within(&got, &rr.output, &rr_past)
+                        || off_default
+                            .as_deref()
+                            .is_some_and(|o| within(&got, o, &rr_past))
                 }
             };
             if !ok {

@@ -1700,7 +1700,7 @@
     {
      "id": "Facts.footprintplan-reach-edge",
      "name": "FootprintPlan / Reach / Edge",
-     "plain": "What cells of a producer each consumer cell reads, so edges can be checked as staying within rows.",
+     "plain": "What cells of a producer each consumer cell reads, so edges can be checked as staying within rows; a whole fold reads its captured array at its site's affine cells. Each edge also says how many distinct producer elements its consumer reaches (Edge::distinct), which the CPU task descriptor reads.",
      "at": "crates/mapal-ir/src/algo.rs#struct FootprintPlan",
      "lives": "compiler heap: FuncFacts.footprint_plan",
      "via": [
@@ -1710,7 +1710,7 @@
     {
      "id": "Facts.guardsite-guardarm",
      "name": "GuardSite / GuardArm",
-     "plain": "Each conditional select with the work exclusive to each arm and whether the arm must be gated (it may trap or is heavy).",
+     "plain": "Each conditional select with the work exclusive to each arm and whether the arm must be gated (it acts, may trap or is heavy). Arm membership is lexical: work written before a guard runs where written.",
      "at": "crates/mapal-ir/src/algo.rs#struct GuardSite",
      "lives": "compiler heap: Vec<GuardSite> in FuncFacts.guard_plan and guard_structure",
      "via": [
@@ -1743,7 +1743,7 @@
     {
      "id": "Facts.pathplan-task-checkpoint",
      "name": "PathPlan / Task / Checkpoint",
-     "plain": "Independent parallel tasks, which are splittable bulk operations, and where the host must wait for them.",
+     "plain": "Independent parallel tasks, which are splittable bulk operations, where the host must wait for them, and how any dependency cycle or scalar work across a clock read was split apart (PathRepair). A gated arm's work is keyed at its Phi (fired_at); a task starts at its first working member (run_at) and its fence is read from where the host waits for it.",
      "at": "crates/mapal-ir/src/algo.rs#struct PathPlan",
      "lives": "compiler heap: FuncFacts.path_plan",
      "via": [
@@ -1956,6 +1956,36 @@
      "via": [
       "flow"
      ]
+    },
+    {
+     "id": "Facts.distinctelems-rowreuse",
+     "name": "DistinctElems / ReadCoord / RowReuse",
+     "plain": "The distinct elements a tile operand reads over a block of its iteration space, overlapping (window) axes and radix batch digits included, and how its addresses move a row.",
+     "at": "crates/mapal-ir/src/algo/distinct.rs#struct DistinctElems",
+     "lives": "compiler heap: computed on demand from a stored TileSite (TileSite::distinct, row_reuse)",
+     "via": [
+      "facts"
+     ]
+    },
+    {
+     "id": "Facts.armkey-armlines-armtraps",
+     "name": "Arm stamp (ArmKey) / arm_lines / arm_traps",
+     "plain": "Which guard arm each operation was written in (lexical arm membership), the unused lines of each arm, and the arm work that may trap wherever it runs; kept through every rewrite so an arm's work runs only when the arm is taken.",
+     "at": "crates/mapal-ir/src/stamp.rs#struct ArmKey",
+     "lives": "compiler heap: a side table on the sealed graph (arm_at, guard_site); arm_lines and arm_traps stored in FuncFacts",
+     "via": [
+      "facts"
+     ]
+    },
+    {
+     "id": "Facts.carrythrough",
+     "name": "CarryThrough",
+     "plain": "Which output of a function is an input array carried through its loop, so a callee may leave the result in its argument's buffer and nested loops share arrays without copies.",
+     "at": "crates/mapal-ir/src/algo/carry_through.rs#struct CarryThrough",
+     "lives": "compiler heap: FuncFacts.carry_through",
+     "via": [
+      "facts"
+     ]
     }
    ],
    "morphisms": [
@@ -2027,6 +2057,26 @@
      "at": "crates/mapal-ir/src/residence.rs#method ResidencePlan::at",
      "via": [
       "flow"
+     ]
+    },
+    {
+     "name": "TileSite::distinct",
+     "from": "TileSite (Facts)",
+     "to": "DistinctElems",
+     "plain": "Counts an operand's distinct elements over a block: its address as coordinates, overlapping runs merged.",
+     "at": "crates/mapal-ir/src/algo/distinct.rs#fn distinct_of",
+     "via": [
+      "facts"
+     ]
+    },
+    {
+     "name": "clock_epoch",
+     "from": "CategoryIr (Flow)",
+     "to": "clock epoch per morphism",
+     "plain": "How many clock reads precede each morphism in the walk order: the sides of a program's timed region.",
+     "at": "crates/mapal-ir/src/algo/loops.rs#fn clock_epoch",
+     "via": [
+      "facts"
      ]
     }
    ]
@@ -2145,6 +2195,16 @@
      "lives": "test heap",
      "via": [
       "rewrite"
+     ]
+    },
+    {
+     "id": "Values.vals-past",
+     "name": "Vals (values past the bound)",
+     "plain": "The values beyond the composed bound of a gated float result, tracked case by case from the one value they leave through, so the value gate compares a past value to what the interpreter prints.",
+     "at": "crates/mapal-interp/src/bound/past.rs#struct Vals",
+     "lives": "interpreter heap while a bound run is checked",
+     "via": [
+      "interp"
      ]
     }
    ],
@@ -2968,7 +3028,7 @@
     {
      "id": "Schedule.stream",
      "name": "Stream",
-     "plain": "One pass over windows of an axis (attention shape): rows per block, window, threads, cp.async, split-KV, matrix format.",
+     "plain": "One pass over windows of an axis (attention shape): rows per block, window, threads, cp.async, split-KV, matrix format, the planned unroll of its loops, and (few rows a block) the producer's lanes a key with the cells repeated in copies.",
      "at": "crates/backends/llvm/src/func/stream.rs#struct Stream",
      "lives": "compiler heap",
      "via": [
@@ -3455,9 +3515,9 @@
     },
     {
      "name": "row_split_pays",
-     "from": "Gpu, row bytes",
+     "from": "Gpu, row bytes, host-issue",
      "to": "bool",
-     "plain": "Split a long row fold across blocks.",
+     "plain": "Split a long row fold across blocks, where the time saved beats the launches the split adds, each priced as the longer of its device boundary and the host's issue of it.",
      "at": "crates/backends/llvm/src/rules.rs#fn row_split_pays",
      "via": [
       "hardware"
@@ -4054,16 +4114,6 @@
      ]
     },
     {
-     "id": "Code.reuse",
-     "name": "Reuse",
-     "plain": "How a tile operand is reused across the i axis (new row each step, same row, shifting window).",
-     "at": "crates/backends/llvm/src/reuse.rs#enum Reuse",
-     "lives": "compiler stack",
-     "via": [
-      "llvm"
-     ]
-    },
-    {
      "id": "Code.mapal-gpu-c-mapal-choice-h-as-embedded-text",
      "name": "mapal_gpu.c / mapal_choice.h as embedded text",
      "plain": "The C runtime and its header are embedded into the mapal binary and written next to each GPU build.",
@@ -4112,6 +4162,16 @@
      "lives": "a static string in the C runtime; loaded to the device at init",
      "via": [
       "runtime"
+     ]
+    },
+    {
+     "id": "Code.wintile-winsched",
+     "name": "WinTile / WinSched",
+     "plain": "The register-blocked window kernel's geometry (cells a thread, loads, registers) and its straight-line load schedule.",
+     "at": "crates/backends/llvm/src/func/gpu/window_plan.rs#struct WinTile",
+     "lives": "compiler stack",
+     "via": [
+      "llvm"
      ]
     }
    ],
@@ -4217,16 +4277,6 @@
      ]
     },
     {
-     "name": "i_reuse",
-     "from": "TileSite, TileRead (Facts)",
-     "to": "Reuse",
-     "plain": "Classifies how an operand moves across tile rows.",
-     "at": "crates/backends/llvm/src/reuse.rs#fn i_reuse",
-     "via": [
-      "llvm"
-     ]
-    },
-    {
      "name": "mark / pack of capture paths",
      "from": "Ty (Types)",
      "to": "array pointer paths",
@@ -4285,6 +4335,66 @@
      "via": [
       "runtime"
      ]
+    },
+    {
+     "name": "window_fit",
+     "from": "TileSite, DistinctElems (Facts)",
+     "to": "WinTile",
+     "plain": "Picks the window kernel's geometry where the cost model prices it below one cell a thread.",
+     "at": "crates/backends/llvm/src/func/gpu/window_plan.rs#fn window_fit",
+     "via": [
+      "llvm"
+     ]
+    },
+    {
+     "name": "plan_regs",
+     "from": "Stream, Gpu (reg_cap)",
+     "to": "Stream (unroll, residency)",
+     "plain": "Unrolls the streamed kernel's loops only as far as the operands they keep in flight fit the registers the declared residency leaves a thread (the register file per scheduler); lowers the residency where even one step does not fit.",
+     "at": "crates/backends/llvm/src/func/stream.rs#method Stream::plan_regs",
+     "via": [
+      "llvm"
+     ]
+    },
+    {
+     "name": "lane_form",
+     "from": "StreamGroup, Gpu (warp)",
+     "to": "Stream (lanes)",
+     "plain": "Admits a stream block of a whole panel batch of few rows whose threads outnumber its row groups: the producer's products split along its own k over a key's lanes, the cells repeated in copies, each copy's consumer over its share of the window; the stream rule prices it with the other geometries, each SM's window stream at the rate its blocks keep in flight.",
+     "at": "crates/backends/llvm/src/func/stream/choice.rs#fn lane_form",
+     "via": [
+      "llvm"
+     ]
+    },
+    {
+     "name": "kgroup_fit",
+     "from": "TileSite, DistinctElems, ResidencePlan (Facts)",
+     "to": "Launch (k-groups)",
+     "plain": "Cuts an under-filled one-cell kernel's fold into groups inside the block, combined by a shared-memory tree, where the cost model prices it below one chain a cell; a block's bytes stream at the one-SM L2 rate only where the residence plan keeps both operands in the L2.",
+     "at": "crates/backends/llvm/src/func/gpu/kgroup_plan.rs#fn kgroup_fit",
+     "via": [
+      "llvm"
+     ]
+    },
+    {
+     "name": "panel_split",
+     "from": "TileSite (row_reuse), TargetProfile (cores, tile_j)",
+     "to": "panel-major slices",
+     "plain": "Cuts a packed CPU matmul site along the column panels of its row-invariant operand where the panels cover the cores; each slice packs the panels it consumes into its own lane's buffer.",
+     "at": "crates/backends/llvm/src/func/panels.rs#fn panel_split",
+     "via": [
+      "llvm"
+     ]
+    },
+    {
+     "name": "lane_order",
+     "from": "sysfs CPU topology",
+     "to": "lane → CPU placement",
+     "plain": "Orders the CPUs cores first, one L3 domain after another; a pool lane (the host first) is pinned to its CPU of that order only while it runs a task the compiler registered core-lanes, and gets its own mask back when it leaves the task; a hold takes a core no other process's hold has (a non-blocking flock on the core's lock file), so two programs' tile tasks running at once sit on different cores.",
+     "at": "crates/mapal-rt/src/topo.rs#fn lane_order",
+     "via": [
+      "runtime"
+     ]
     }
    ]
   },
@@ -4332,6 +4442,17 @@
      "lives": "host heap/stack scratch, 64-byte aligned",
      "via": [
       "llvm"
+     ]
+    },
+    {
+     "id": "Run.lane-panel-buffer",
+     "name": "lane panel buffer",
+     "plain": "The panel a CPU matmul slice packs and consumes, one buffer per pool thread, kept across calls.",
+     "at": "crates/mapal-rt/src/mem.rs#fn mapal_rt_lane_buf",
+     "lives": "host heap, page-aligned, one per thread",
+     "via": [
+      "llvm",
+      "runtime"
      ]
     },
     {
@@ -5253,7 +5374,8 @@
     "crates/mapal-syntax/src/parser/tests.rs#file",
     "crates/mapal-syntax/src/diag.rs#file",
     "crates/mapal-syntax/src/format.rs#file",
-    "crates/mapal-syntax/src/lib.rs#file"
+    "crates/mapal-syntax/src/lib.rs#file",
+    "crates/mapal-syntax/src/parser/guards.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -5416,7 +5538,11 @@
     "crates/mapal-lower/src/emit.rs#file",
     "crates/mapal-lower/src/scope.rs#file",
     "crates/mapal-lower/src/convert.rs#file",
-    "crates/mapal-lower/src/diag.rs#file"
+    "crates/mapal-lower/src/diag.rs#file",
+    "crates/mapal-lower/src/normal.rs#file",
+    "crates/mapal-lower/src/one_line.rs#file",
+    "crates/mapal-lower/src/emit/effect_guards.rs#file",
+    "crates/mapal-lower/src/emit/loop_exits.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -5757,7 +5883,8 @@
     "crates/mapal-check/src/lib.rs#file",
     "crates/mapal-check/src/exclusivity.rs#file",
     "crates/mapal-check/src/effects.rs#file",
-    "crates/mapal-check/src/diag.rs#file"
+    "crates/mapal-check/src/diag.rs#file",
+    "crates/mapal-check/src/unused_arm.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -5884,7 +6011,8 @@
     "crates/mapal-ir/src/mermaid_flow.rs#file",
     "crates/mapal-ir/src/mermaid_cat.rs#file",
     "crates/mapal-ir/src/mermaid_string.rs#file",
-    "crates/mapal-ir/src/mermaid_diagram.rs#file"
+    "crates/mapal-ir/src/mermaid_diagram.rs#file",
+    "crates/mapal-ir/src/stamp.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -6233,7 +6361,15 @@
     "crates/mapal-ir/src/exp.rs#file",
     "crates/mapal-ir/src/narrow.rs#file",
     "crates/mapal-ir/src/read.rs#file",
-    "crates/mapal-ir/src/validate.rs#file"
+    "crates/mapal-ir/src/validate.rs#file",
+    "crates/mapal-ir/src/stamp.rs#file",
+    "crates/mapal-ir/src/algo/guard_own.rs#file",
+    "crates/mapal-ir/src/algo/arm_lines.rs#file",
+    "crates/mapal-ir/src/algo/carry_through.rs#file",
+    "crates/mapal-ir/src/algo/bounds/merge_steps.rs#file",
+    "crates/mapal-ir/src/algo/topo_gates.rs#file",
+    "crates/mapal-ir/src/algo/distinct.rs#file",
+    "crates/mapal-ir/src/algo/face.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -6488,7 +6624,7 @@
      "to": [
       "Facts"
      ],
-     "plain": "Splits work into independent tasks, finds host checkpoints, and records which conditional arms must be gated.",
+     "plain": "Splits work into independent tasks, finds host checkpoints, and records which conditional arms must be gated. The tasks always form an acyclic graph: if the first grouping makes a cycle, the cycle is cut by stage, or merged as a last resort, and the plan records which (PathPlan::repair).",
      "at": "crates/mapal-ir/src/algo.rs#fn path_plan",
      "lives": "FuncFacts.path_plan, guard_plan, guard_structure"
     },
@@ -7139,7 +7275,10 @@
     "crates/mapal-interp/src/eval.rs#file",
     "crates/mapal-interp/src/loops.rs#file",
     "crates/mapal-interp/src/value.rs#file",
-    "crates/mapal-interp/src/bound.rs#file"
+    "crates/mapal-interp/src/bound.rs#file",
+    "crates/mapal-interp/src/bound/past.rs#file",
+    "crates/mapal-interp/src/bound/unary.rs#file",
+    "crates/mapal-interp/src/bound/guard.rs#file"
    ],
    "parts": [],
    "transformations": [
@@ -8052,7 +8191,6 @@
     "crates/backends/llvm/src/loops.rs#file",
     "crates/backends/llvm/src/math.rs#file",
     "crates/backends/llvm/src/narrow.rs#file",
-    "crates/backends/llvm/src/reuse.rs#file",
     "crates/backends/llvm/src/func/mod.rs#file",
     "crates/backends/llvm/src/func/drive.rs#file",
     "crates/backends/llvm/src/func/ops.rs#file",
@@ -8080,7 +8218,11 @@
     "crates/backends/llvm/src/rules.rs#file",
     "crates/backends/llvm/src/flags.rs#file",
     "crates/backends/llvm/src/place.rs#file",
-    "crates/backends/llvm/src/place_replay.rs#file"
+    "crates/backends/llvm/src/place_replay.rs#file",
+    "crates/backends/llvm/src/func/gpu/window_plan.rs#file",
+    "crates/backends/llvm/src/func/gpu/k_window.rs#file",
+    "crates/backends/llvm/src/func/gpu/kgroup_plan.rs#file",
+    "crates/backends/llvm/src/func/frame/carry.rs#file"
    ],
    "parts": [
     {
@@ -8584,7 +8726,7 @@
      "to": [
       "Schedule: Unit (Schedule)"
      ],
-     "plain": "A consumer joins its producer's group when everything it reads from the producer lies in the same work unit, or is a halo the group recomputes.",
+     "plain": "A consumer joins its producer's group when everything it reads from the producer lies in the same work unit, or is a halo the group recomputes; a cell reading numbers joins too, a host number (a loop counter) as a by-value launch argument, a device number as a member fold's value or its one-element buffer, and a whole fold reading a member grows the group.",
      "at": "crates/backends/llvm/src/func/flow.rs#method FnEmit::unit_of",
      "lives": "compiler heap",
      "part": "llvm-gpu-merge"
@@ -9257,7 +9399,14 @@
     "crates/mapal-rt/gpu/mapal_gpu.c#file",
     "crates/mapal-rt/gpu/mapal_choice.h#file",
     "crates/mapal-rt/gpu/mapal_gpu_emu.c#file",
-    "crates/mapal-rt/tests/read.rs#file"
+    "crates/mapal-rt/tests/read.rs#file",
+    "crates/mapal-rt/src/topo.rs#file",
+    "crates/mapal-rt/src/place.rs#file",
+    "crates/mapal-rt/src/load.rs#file",
+    "crates/mapal-rt/src/trace.rs#file",
+    "crates/mapal-rt/src/par.rs#file",
+    "crates/mapal-rt/src/pool.rs#file",
+    "crates/mapal-rt/src/run.rs#file"
    ],
    "parts": [],
    "transformations": [

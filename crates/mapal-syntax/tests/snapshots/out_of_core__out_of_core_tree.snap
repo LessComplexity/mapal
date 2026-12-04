@@ -144,10 +144,3 @@ expression: "render_tree(&src, &out.program)"
 56:9               head
 56:9                 Var ‹cond›
 56:14               -> Ret
-59:5       Stmt::Loop custom ‹labeled›
-59:14         Block
-60:9           Stmt::Chain
-60:9             Chain
-60:9               head
-60:9                 Var ‹cond›
-60:17               -> Error

@@ -1,0 +1,10 @@
+// An array whose length is not known.
+fn total(xs: [i32]) -> i32 {
+    (0, xs) -> fold {
+        sum, x -> sum + x
+    } -> ret;
+}
+
+fn main() {
+    [1, 2, 3] -> total -> println;
+}

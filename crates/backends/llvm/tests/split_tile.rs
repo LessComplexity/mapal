@@ -566,7 +566,7 @@ fn check(cc: &str, p: &testgen::SplitProg) -> Cover {
             }
             let tol = 2.0 * gamma * mm + abs * sab + 2f64.powi(-22) * w.abs();
             assert!(
-                (y - w).abs() <= tol,
+                mapal_ir::face_admits(y, w, tol, None),
                 "{what} cell {i}: {y} vs {w} (M {mm}, tol {tol})\n{src}"
             );
         }

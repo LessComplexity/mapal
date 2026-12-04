@@ -275,7 +275,8 @@ impl UnitGen<'_> {
         let v = if d.is_multiple_of(4) { 4 } else { 1 };
         let qrow: Vec<String> = rloc.iter().map(|r| self.op("mul", r, dp)).collect();
         let krow: Vec<String> = jl.iter().map(|j| self.op("mul", j, dp)).collect();
-        self.counted(&format!("P{k}"), ("0", v, d), None, &mut |g, kk, _| {
+        let up = st.unroll.0;
+        self.counted_unrolled(&format!("P{k}"), ("0", v, d), None, up, &mut |g, kk, _| {
             let load = |g: &mut Self, off: u64, base: &str| -> Vec<String> {
                 let i = g.op("add", base, kk);
                 let p = g.smem(off, "float", &i);
@@ -324,6 +325,7 @@ impl UnitGen<'_> {
 
     /// Consumer `k`'s window: its accumulators `rt × oc` fold the window's
     /// row operand (shared memory, 16-byte rows) against its window.
+    /// `lane-stream`: a copy's `kb ÷ rep` keys of it, from its copy's first.
     pub(super) fn consume(
         &mut self,
         st: &Stream,
@@ -333,7 +335,15 @@ impl UnitGen<'_> {
         rloc: &[String],
         x: &str,
     ) {
-        let (rt, kb, g) = (st.rt as usize, st.kb, st.g);
+        let (rt, g) = (st.rt as usize, st.g);
+        let kb = st.kb / st.rep();
+        let koff = match st.rep() {
+            1 => "0".to_string(),
+            _ => {
+                let c = self.op("udiv", "%l", st.b / st.rt * g);
+                self.op("mul", &c, kb)
+            }
+        };
         let (aoff, ap) = lay.a[k].expect("row window");
         let (voff, cpd) = lay.v[k].expect("window");
         let (oc, contig) = st.oc(site.c);
@@ -356,77 +366,94 @@ impl UnitGen<'_> {
             .collect();
         let site = site.clone();
         let x = x.to_string();
-        self.counted(&format!("C{k}"), ("0", 4, kb), None, &mut |gg, jj, _| {
-            let mut av: Vec<Vec<String>> = Vec::new();
-            for r in &arow {
-                let i = gg.op("add", r, jj);
-                let p = gg.smem(aoff, "float", &i);
-                let v = gg.tmp();
-                gg.line(format!(
-                    "{v} = load <4 x float>, ptr addrspace(3) {p}, align 16"
-                ));
-                av.push(
-                    (0..4)
-                        .map(|e| {
-                            let s = gg.tmp();
-                            gg.line(format!("{s} = extractelement <4 x float> {v}, i32 {e}"));
-                            s
-                        })
-                        .collect(),
-                );
-            }
-            let mut accs: Vec<String> = Vec::with_capacity(rt * oc as usize);
-            for idx in 0..rt as u64 * oc {
-                let a = gg.tmp();
-                gg.line(format!("{a} = load float, ptr %O{k}_{idx}"));
-                accs.push(a);
-            }
-            for e in 0..4u64 {
-                let jr = gg.op("add", jj, e);
-                let vrow = gg.op("mul", &jr, cpd);
-                let vs: Vec<String> = match contig {
-                    true => {
-                        let c0 = gg.op("mul", &x, 4);
-                        let base = gg.op("add", &vrow, &c0);
-                        let mut out = Vec::new();
-                        for q4 in 0..oc / 4 {
-                            let i = gg.op("add", &base, q4 * 4 * g);
-                            let p = gg.smem(voff, "float", &i);
-                            let v = gg.tmp();
-                            gg.line(format!(
-                                "{v} = load <4 x float>, ptr addrspace(3) {p}, align 16"
-                            ));
-                            for l in 0..4 {
+        let uc = st.unroll.1;
+        self.counted_unrolled(
+            &format!("C{k}"),
+            ("0", 4, kb),
+            None,
+            uc,
+            &mut |gg, jj, _| {
+                let jj = &gg.op("add", jj, &koff);
+                let mut av: Vec<Vec<String>> = Vec::new();
+                for r in &arow {
+                    let i = gg.op("add", r, jj);
+                    let p = gg.smem(aoff, "float", &i);
+                    let v = gg.tmp();
+                    gg.line(format!(
+                        "{v} = load <4 x float>, ptr addrspace(3) {p}, align 16"
+                    ));
+                    av.push(
+                        (0..4)
+                            .map(|e| {
                                 let s = gg.tmp();
-                                gg.line(format!("{s} = extractelement <4 x float> {v}, i32 {l}"));
-                                out.push(s);
+                                gg.line(format!("{s} = extractelement <4 x float> {v}, i32 {e}"));
+                                s
+                            })
+                            .collect(),
+                    );
+                }
+                let mut accs: Vec<String> = Vec::with_capacity(rt * oc as usize);
+                for idx in 0..rt as u64 * oc {
+                    let a = gg.tmp();
+                    gg.line(format!("{a} = load float, ptr %O{k}_{idx}"));
+                    accs.push(a);
+                }
+                for e in 0..4u64 {
+                    let jr = gg.op("add", jj, e);
+                    let vrow = gg.op("mul", &jr, cpd);
+                    let vs: Vec<String> = match contig {
+                        true => {
+                            let c0 = gg.op("mul", &x, 4);
+                            let base = gg.op("add", &vrow, &c0);
+                            let mut out = Vec::new();
+                            for q4 in 0..oc / 4 {
+                                let i = gg.op("add", &base, q4 * 4 * g);
+                                let p = gg.smem(voff, "float", &i);
+                                let v = gg.tmp();
+                                gg.line(format!(
+                                    "{v} = load <4 x float>, ptr addrspace(3) {p}, align 16"
+                                ));
+                                for l in 0..4 {
+                                    let s = gg.tmp();
+                                    gg.line(format!(
+                                        "{s} = extractelement <4 x float> {v}, i32 {l}"
+                                    ));
+                                    out.push(s);
+                                }
                             }
+                            out
                         }
-                        out
-                    }
-                    false => cols
-                        .iter()
-                        .map(|col| {
-                            let i = gg.op("add", &vrow, col);
-                            let p = gg.smem(voff, "float", &i);
-                            let v = gg.tmp();
-                            gg.line(format!("{v} = load float, ptr addrspace(3) {p}"));
-                            v
-                        })
-                        .collect(),
-                };
-                for y in 0..rt {
-                    for q in 0..oc as usize {
-                        let o = gg.tmp();
-                        let idx = y * oc as usize + q;
-                        gg.tile_step(&site, "float", &accs[idx], &av[y][e as usize], &vs[q], &o);
-                        accs[idx] = o;
+                        false => cols
+                            .iter()
+                            .map(|col| {
+                                let i = gg.op("add", &vrow, col);
+                                let p = gg.smem(voff, "float", &i);
+                                let v = gg.tmp();
+                                gg.line(format!("{v} = load float, ptr addrspace(3) {p}"));
+                                v
+                            })
+                            .collect(),
+                    };
+                    for y in 0..rt {
+                        for q in 0..oc as usize {
+                            let o = gg.tmp();
+                            let idx = y * oc as usize + q;
+                            gg.tile_step(
+                                &site,
+                                "float",
+                                &accs[idx],
+                                &av[y][e as usize],
+                                &vs[q],
+                                &o,
+                            );
+                            accs[idx] = o;
+                        }
                     }
                 }
-            }
-            for (idx, a) in accs.iter().enumerate() {
-                gg.line(format!("store float {a}, ptr %O{k}_{idx}"));
-            }
-        });
+                for (idx, a) in accs.iter().enumerate() {
+                    gg.line(format!("store float {a}, ptr %O{k}_{idx}"));
+                }
+            },
+        );
     }
 }

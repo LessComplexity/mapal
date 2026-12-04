@@ -115,9 +115,14 @@ impl UnitGen<'_> {
         self.label("GSe");
         let none = self.tmp();
         self.line(format!("{none} = icmp uge i64 %glon, {nb}"));
-        self.line(format!("%tlo = select i1 {none}, i64 0, i64 %glon"));
+        // `split-skip`: the row block's band, sliced by the body.
+        let (tlo, band) = match st.s {
+            1 => ("%tlo", "%band"),
+            _ => ("%tlov", "%bandv"),
+        };
+        self.line(format!("{tlo} = select i1 {none}, i64 0, i64 %glon"));
         let span = self.op("sub", "%ghin", "%glon");
-        self.line(format!("%band = select i1 {none}, i64 {nb}, i64 {span}"));
+        self.line(format!("{band} = select i1 {none}, i64 {nb}, i64 {span}"));
     }
 
     /// mask-frontend: both sides' row parts — base, row digits, per-row
@@ -454,8 +459,9 @@ impl UnitGen<'_> {
         let per = kb * per_row;
         let first = self.walk_row(st, "%i");
         let i0 = self.member_row(st, k, &first);
+        // The block's windows past its band (`split-skip`: its slice's).
         let rest = self.tmp();
-        self.line(format!("{rest} = sub i64 {nb}, %band"));
+        self.line(format!("{rest} = sub i64 {}, %band", nb / st.s));
         let total = self.op("mul", &rest, per);
         let skip0 = self.op("add", "%tlo", "%band");
         let tag = format!("Fc{k}_{}", self.n);

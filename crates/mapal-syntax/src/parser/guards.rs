@@ -30,7 +30,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_guard_discr(&mut self) -> (GuardDiscr, SourceLoc) {
         if let TokenKind::Guard(gk) = self.kind() {
             let span = self.bump().span;
-            return (guard_discr_of(gk), span);
+            return (guard_discr_of(gk, span), span);
         }
         // Spaced bool/default arm (rule 1) → P0005, recovered as the meant arm.
         if self.at(TokenKind::Minus) && self.is_spaced_bool_or_default_arm() {
@@ -45,6 +45,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     GuardDiscr::False
                 }
+                TokenKind::Str => GuardDiscr::Str(self.bump().span),
                 _ => {
                     // Ident `_`.
                     self.bump();
@@ -101,9 +102,11 @@ impl<'a> Parser<'a> {
             GuardDiscr::True => "-true->".to_string(),
             GuardDiscr::False => "-false->".to_string(),
             GuardDiscr::Default => "-_->".to_string(),
+            // The literal's own spelling, escapes kept.
+            GuardDiscr::Str(lit) => format!("-{}->", self.text(lit)),
             // Invariant: P0005 (the only caller) fires solely for the spaced
-            // bool/default arms, so `disc` is always True/False/Default here;
-            // Int/OutOfCore discriminants never reach this fix builder.
+            // bool/default/string arms, so `disc` is never Int/OutOfCore here;
+            // those discriminants never reach this fix builder.
             GuardDiscr::Int(_) | GuardDiscr::OutOfCore => {
                 unreachable!("canonical_arm_lexeme only builds the P0005 bool/default fix")
             }
@@ -118,9 +121,11 @@ impl<'a> Parser<'a> {
             ArmPayload::Block(block)
         } else {
             // A chain payload (incl. bare expr `-true-> x;` and headless
-            // `-false-> -> ret;`).
+            // `-false-> -> ret;`). A one-line guard is never its stage (P0016).
             let start = self.cur_span().start;
+            let arm_chain = std::mem::replace(&mut self.in_arm_chain, true);
             let chain = self.parse_chain();
+            self.in_arm_chain = arm_chain;
             // Termination: consume `;` if present; a `}` ends the enclosing block.
             self.eat(TokenKind::Semi);
             let _ = start;
@@ -130,6 +135,108 @@ impl<'a> Parser<'a> {
 
     /// A plain payload block: statements + tail, NOT classified (§14.4).
     pub(super) fn parse_payload_block(&mut self) -> Block {
+        let block = self.parse_payload_block_body();
+        // A trailing `;` after the payload block is legal (statement form).
+        self.eat(TokenKind::Semi);
+        block
+    }
+
+    /// Whether the cursor is at a one-line guard's arrow (ADR-0053 D10): a
+    /// guard token right after an operand. The lexer makes one there only
+    /// through its one-line gate (same line, `{` next), so the statement
+    /// arms' reading never meets this.
+    pub(super) fn at_one_line_guard(&self) -> bool {
+        matches!(self.kind(), TokenKind::Guard(_))
+            && self.pos > 0
+            && self.tokens[self.pos - 1].kind.ends_operand()
+    }
+
+    /// A one-line guard `e -D-> { … }` and the arrows chained after its `}`
+    /// on that `}`'s line (`c -true-> { … } -false-> { … }`, ADR-0053 D3, Q3
+    /// (b)): one guard stage whose arms are the arrows, in order — the block
+    /// form `e -> { -D-> { … } … }` whose unnamed cases do nothing. No new
+    /// node: the stage's arrow is its first arm's guard lexeme
+    /// ([`Stage::is_one_line_guard`]). It never gives a value (lowering's
+    /// L1411); inside a guard arm's chain it is P0016.
+    pub(super) fn parse_one_line_guard(&mut self) -> Stage {
+        let arrow_span = self.cur_span();
+        let start = arrow_span.start;
+        if self.in_arm_chain {
+            self.diag(
+                "P0016",
+                arrow_span,
+                "a one-line guard cannot be a stage of a guard arm's chain: put this arm in a \
+                 block — `-true-> { s -3-> { … } }`",
+            );
+        }
+        let mut arms = Vec::new();
+        loop {
+            let arm_start = self.cur_span().start;
+            let (discr, discr_span) = self.parse_guard_discr();
+            self.stray_hint = Some(
+                "a one-line guard's block holds statements: for several cases write \
+                 `s -> { -3-> { … } -_-> { … } }`, or chain the arrows on the `}`'s line",
+            );
+            let block = self.parse_payload_block_body();
+            self.stray_hint = None;
+            let span = self.node_span_covering(arm_start, block.span);
+            arms.push(GuardArm {
+                discr,
+                discr_span,
+                payload: ArmPayload::Block(block),
+                span,
+            });
+            let close = self.pos - 1;
+            if self.tokens[close].kind != TokenKind::RBrace {
+                break;
+            }
+            self.one_line_close = Some(close);
+            let chained = matches!(self.kind(), TokenKind::Guard(_))
+                && !self
+                    .text(SourceLoc::new(
+                        self.tokens[close].span.end,
+                        self.cur_span().start,
+                    ))
+                    .contains('\n');
+            if !chained {
+                break;
+            }
+        }
+        let mut span = self.node_span(start);
+        if let Some(last) = arms.last() {
+            span = SourceLoc::new(span.start.min(last.span.start), span.end.max(last.span.end));
+        }
+        Stage {
+            arrow_span,
+            kind: StageKind::Guard(arms),
+            span,
+        }
+    }
+
+    /// The P0004 hint for a stray guard arrow right after a `}` (ADR-0053
+    /// D10): after a one-line guard's block on a later line, chained arms
+    /// follow the `}` on its line; after any other `}` on the same line, the
+    /// guarded value is bound first.
+    pub(super) fn stray_after_brace_hint(&self) -> Option<&'static str> {
+        let close = self.pos.checked_sub(1)?;
+        if self.tokens[close].kind != TokenKind::RBrace {
+            return None;
+        }
+        if self.one_line_close == Some(close) {
+            return Some(
+                "a one-line guard's next arm follows its `}` on the same line: \
+                 `} -4-> { … }`",
+            );
+        }
+        let gap = SourceLoc::new(self.tokens[close].span.end, self.cur_span().start);
+        (!self.text(gap).contains('\n')).then_some(
+            "a one-line guard reads a value, not a block: bind it first — \
+             `… -> m; m -3-> { … }`",
+        )
+    }
+
+    /// The braces and body of a payload block, without its optional `;`.
+    fn parse_payload_block_body(&mut self) -> Block {
         let start = self.cur_span().start;
         if !self.enter() {
             self.skip_balanced(TokenKind::LBrace, TokenKind::RBrace);
@@ -145,13 +252,48 @@ impl<'a> Parser<'a> {
         }
         self.leave();
         let span = self.block_span(start, &items, &tail);
-        // A trailing `;` after the payload block is legal (statement form).
-        self.eat(TokenKind::Semi);
         Block {
             items,
             tail,
             span,
             compute: None,
         }
+    }
+
+    /// Whether tokens `from..to` hold a string arm whose literal does not close
+    /// on its line (`-"a-> 1;`): no guard lexeme forms, so the lexer reads `-`
+    /// and an unterminated string (L0002 at the literal) where an arm starts
+    /// (after `{`, `;` or `}`, the `-` touching the quote). The block then
+    /// holds no arm; its L0002 names the cause, not the block-stage fallback.
+    pub(super) fn broken_string_arm(&self, from: usize, to: usize) -> bool {
+        let to = to.min(self.tokens.len());
+        self.tokens[from.min(to)..to].windows(3).any(|w| {
+            matches!(
+                w[0].kind,
+                TokenKind::LBrace | TokenKind::Semi | TokenKind::RBrace
+            ) && w[1].kind == TokenKind::Minus
+                && w[2].kind == TokenKind::Str
+                && w[1].span.end == w[2].span.start
+                && self
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code.0 == "L0002" && d.span == w[2].span)
+        })
+    }
+
+    /// Whether the block opening at token `first` is the stage a stray guard
+    /// arrow's recovery reads (`-4-> { … }` on the line after a one-line
+    /// guard's `}`): its P0004 names the cause, so no P0115 follows.
+    pub(super) fn after_stray_arrow(&self, first: usize) -> bool {
+        first
+            .checked_sub(1)
+            .and_then(|i| self.tokens.get(i))
+            .is_some_and(|t| {
+                matches!(t.kind, TokenKind::Guard(_))
+                    && self
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.code.0 == "P0004" && d.span == t.span)
+            })
     }
 }

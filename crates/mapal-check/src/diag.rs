@@ -1,8 +1,10 @@
 //! The check-stage diagnostic catalogue (DESIGN §2): the `T####` code space
 //! (reserved in mapal-syntax diag.rs). Diagnostics reuse
 //! [`mapal_syntax::Diagnostic`] (pub fields, constructed directly); severity is
-//! always `Error` in v1, `fix` is `None` (DESIGN §1). Mirror of lower's
-//! `diag.rs` in style.
+//! `Error` for every T-code, `fix` is `None` (DESIGN §1). Mirror of lower's
+//! `diag.rs` in style. One warning lives here too: L1414 (ADR-0053), an unused
+//! value in a guard arm — it reads the lowered graph's arm stamp, which the
+//! lowering's error-only result cannot carry back.
 //!
 //! Every T-code in DESIGN §2 has a `pub fn` constructor here (via [`diag`]) and
 //! `≥1` rejection test exercises each (DESIGN §2 / §7).
@@ -24,6 +26,22 @@ impl TCode {
             TCode::MultipleReturnWriters => "T0101",
             TCode::EffectInFanout => "T0201",
         }
+    }
+}
+
+/// L1414 (ADR-0053 D5, a warning since the user's decision of 2026-12-04):
+/// `name`, written in a guard arm, is never read. The line still runs when
+/// its arm is taken (arm membership is lexical), and only then.
+pub fn warn_unused_in_arm(span: SourceLoc, name: &str) -> Diagnostic {
+    Diagnostic {
+        code: DiagCode("L1414"),
+        severity: Severity::Warning,
+        span,
+        message: format!(
+            "`{name}` is never used: it is computed whenever its arm is taken (and only then); \
+             use it or delete it"
+        ),
+        fix: None,
     }
 }
 

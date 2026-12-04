@@ -107,7 +107,9 @@ fn slot_value(ctx: &EvalCtx, o: ObjectId, k: u32) -> RValue {
 /// Read slot `k` of `env[o]` as a bool.
 fn read_slot_bool(ctx: &EvalCtx, o: ObjectId, k: u32) -> bool {
     match slot_value(ctx, o, k) {
-        RValue::Scalar(Value::Bool(b)) => b,
+        // A bool a past value decided (`bound::DECIDED`): the trip count
+        // the exact face takes (the flip assumption, `bound.rs`).
+        RValue::Scalar(Value::Bool(b)) | RValue::Tracked(Value::Bool(b), _) => b,
         _ => unreachable!("guard slot is not a bool"),
     }
 }

@@ -18,7 +18,10 @@ use mapal_rewrite::{PassId, RewriteResult, is_canonical, rewrite, rewrite_with};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 
-use testgen::{Prog, Step, build, prog_strategy};
+use testgen::{
+    GuardBuild, Prog, Step, build, build_guards, effect_guard_prog_strategy, printed_conds,
+    prog_strategy,
+};
 
 const BUDGET: u64 = 200_000;
 const L: SourceLoc = SourceLoc { start: 0, end: 0 };
@@ -92,6 +95,75 @@ fn check_closed(prog: &Prog) -> Result<(), TestCaseError> {
     prop_assert!(approx(&after, &before), "full: {before:?} !≈ {after:?}");
 
     check_determinism_idempotence(prog, &res)
+}
+
+/// Untaken arms never act (ADR-0053 O2): where the run of each guard's
+/// condition ends, the program runs as its twin with each guard replaced by
+/// the arm its condition picked (outputs and outcome, raw and rewritten).
+/// Where it does not end — work written before a guard traps (G5: it runs
+/// where written, whatever reads it) — raw and rewritten end as it does.
+fn check_chosen_arms(prog: &Prog) -> Result<(), TestCaseError> {
+    let conds = run(&build_guards(prog, GuardBuild::Conds).ir, BUDGET);
+    if !matches!(conds.outcome, Outcome::Done(_)) {
+        for (arm, ir) in [("raw", build(prog).ir), ("rw", rewrite(build(prog).ir).ir)] {
+            let got = run(&ir, BUDGET);
+            prop_assert!(
+                approx_outcome(&got.outcome, &conds.outcome),
+                "{arm}: {:?}, the conditions' run {:?}",
+                got.outcome,
+                conds.outcome
+            );
+        }
+        return Ok(());
+    }
+    let bits = printed_conds(&conds.output);
+    let twin = run(&build_guards(prog, GuardBuild::Chosen(bits)).ir, BUDGET);
+    for (arm, ir) in [("raw", build(prog).ir), ("rw", rewrite(build(prog).ir).ir)] {
+        let got = run(&ir, BUDGET);
+        prop_assert!(
+            approx(&got, &twin),
+            "{arm}: {got:?} !≈ chosen arms {twin:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The effect-guard programs hold acting guards: of 64 drawn from a fixed
+/// seed, most build a token `Phi`, and some guard's chosen arm differs from
+/// another's (both directions are taken).
+#[test]
+fn effect_guard_programs_hold_token_phis() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    let mut runner = TestRunner::new_with_rng(
+        Config::default(),
+        TestRng::from_seed(RngAlgorithm::ChaCha, &[73; 32]),
+    );
+    let strat = effect_guard_prog_strategy(false);
+    let (mut phis, mut taken, mut untaken) = (0, 0, 0);
+    for _ in 0..64 {
+        let p = strat.new_tree(&mut runner).unwrap().current();
+        phis += usize::from(!testgen_token_phis(&build(&p).ir).is_empty());
+        let conds = run(&build_guards(&p, GuardBuild::Conds).ir, BUDGET);
+        let bits = printed_conds(&conds.output);
+        taken += bits.iter().filter(|&&b| b).count();
+        untaken += bits.iter().filter(|&&b| !b).count();
+    }
+    eprintln!("64 programs: {phis} with token Phis; {taken} true and {untaken} false conditions");
+    assert!(
+        phis > 32 && taken > 0 && untaken > 0,
+        "{phis} {taken} {untaken}"
+    );
+}
+
+/// The token-bearing `Phi`s of `ir`.
+fn testgen_token_phis(ir: &CategoryIr) -> Vec<mapal_ir::MorphismId> {
+    ir.morphisms()
+        .filter(|(_, m)| {
+            m.op == Operation::Phi && ir.object(m.target).is_some_and(|o| o.ty == Ty::IoToken)
+        })
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// The battery on one open pure fn, exercised on each random arg.
@@ -239,8 +311,17 @@ fn guarded_mod_one_after_independent_loop_preserves_class() {
     check_open(&prog).unwrap();
 }
 
+/// Cases per generated property: `MAPAL_PROPERTY_CASES`, else
+/// `PROPTEST_CASES`, else 48 (`with_cases` alone ignores the environment).
+fn cases() -> u32 {
+    ["MAPAL_PROPERTY_CASES", "PROPTEST_CASES"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok()?.parse().ok())
+        .unwrap_or(48)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
 
     #[test]
     fn closed_default(prog in prog_strategy(false, false)) {
@@ -250,6 +331,21 @@ proptest! {
     #[test]
     fn closed_trap_free(prog in prog_strategy(true, false)) {
         check_closed(&prog)?;
+    }
+
+    /// ADR-0053 step 6: statement guards whose arms act, over the whole
+    /// pool — the battery, and the law: the program means its straight-line
+    /// twin that runs only each guard's chosen arm.
+    #[test]
+    fn closed_effect_guards(prog in effect_guard_prog_strategy(false)) {
+        check_closed(&prog)?;
+        check_chosen_arms(&prog)?;
+    }
+
+    #[test]
+    fn closed_effect_guards_trap_free(prog in effect_guard_prog_strategy(true)) {
+        check_closed(&prog)?;
+        check_chosen_arms(&prog)?;
     }
 
     #[test]
@@ -499,4 +595,179 @@ fn divergent_loop() -> CategoryIr {
         fb.finish().unwrap();
     }
     b.seal(f).unwrap()
+}
+
+/// ADR-0053 G5, decided (the user, 2026-12-04: work written before a guard
+/// runs where written; found by the effect-guard programs before the
+/// decision): an out-of-bounds `Index` written before a guard that only an
+/// arm and dead code read (a pack's unread component, then an unused add).
+/// Before, the dead reader kept it out of the untaken arm, so the raw graph
+/// trapped, and DCE, removing the reader, made it the arm's, so the
+/// rewritten graph ended normally. Now the guard's stamp places it before
+/// the guard and it may trap, so it runs there: both trap, as does the
+/// straight-line twin running only the chosen arm.
+#[test]
+fn work_before_a_guard_a_dead_line_reads_runs_where_written() {
+    let prog = Prog {
+        trap_free: false,
+        open: false,
+        effectful: true,
+        helpers: vec![],
+        map_bodies: vec![],
+        fold_bodies: vec![],
+        map_cap_bodies: vec![],
+        map_acap_bodies: vec![],
+        fold_cap_bodies: vec![],
+        nest_bodies: vec![],
+        main: vec![
+            Step::LiftMap { arr: 0, cap: 0 },
+            Step::Index { arr: 0, idx: 92 },
+            Step::PackProj {
+                a: 51,
+                b: 28,
+                snd: true,
+            },
+            Step::Bin {
+                op: 0,
+                a: 114,
+                b: 14,
+            },
+            Step::EffectGuard {
+                c: 0,
+                on_true: vec![],
+                on_false: Some(vec![15]),
+                div: None,
+            },
+        ],
+        prints: vec![],
+        ret: 0,
+        args: vec![0],
+    };
+    let raw = run(&build(&prog).ir, BUDGET);
+    let rw = run(&rewrite(build(&prog).ir).ir, BUDGET);
+    for r in [&raw, &rw] {
+        assert!(
+            matches!(r.outcome, Outcome::Trapped(TrapKind::IndexOob)),
+            "{r:?}"
+        );
+    }
+    check_closed(&prog).unwrap();
+    check_chosen_arms(&prog).unwrap();
+}
+
+/// The slice review's draw of `closed_effect_guards`: an out-of-bounds
+/// `Index` written before the guard reaches the untaken arm as a division
+/// operand (a dead pack the other reader), the case above through the
+/// divisor. Before the G5 decision the raw graph trapped and the rewritten
+/// one ended, and the generator's arms read only printed values; now the
+/// `Index` runs where written in both.
+#[test]
+fn an_arms_division_by_work_before_the_guard_traps_where_written() {
+    let prog = Prog {
+        trap_free: false,
+        open: false,
+        effectful: true,
+        helpers: vec![],
+        map_bodies: vec![],
+        fold_bodies: vec![],
+        map_cap_bodies: vec![],
+        map_acap_bodies: vec![],
+        fold_cap_bodies: vec![],
+        nest_bodies: vec![],
+        main: vec![
+            Step::Iota,
+            Step::Index { arr: 0, idx: 53 },
+            Step::PackProj {
+                a: 19,
+                b: 1,
+                snd: false,
+            },
+            Step::EffectGuard {
+                c: 0,
+                on_true: vec![],
+                on_false: Some(vec![]),
+                div: Some((38, 0, false)),
+            },
+        ],
+        prints: vec![146],
+        ret: 0,
+        args: vec![0],
+    };
+    check_closed(&prog).unwrap();
+    check_chosen_arms(&prog).unwrap();
+    let raw = run(&build(&prog).ir, BUDGET);
+    let rw = run(&rewrite(build(&prog).ir).ir, BUDGET);
+    for r in [&raw, &rw] {
+        assert!(
+            matches!(r.outcome, Outcome::Trapped(TrapKind::IndexOob)),
+            "{r:?}"
+        );
+    }
+}
+
+/// Found re-running `closed_effect_guards_trap_free` at 4,000 cases in the
+/// slice review: a `trap_free` program's helper keeps default-mode traps
+/// (`declare_scalar_bodies`), so its call — written before the guard, read
+/// only by an arm's division — may trap. Before the G5 decision the raw
+/// graph left the call in the untaken arm (no trap) and `Inline`, bringing
+/// the helper's dead `Fill` into `main` as a dead reader outside the arm,
+/// ran its work (a trap). Now the call runs where written: the raw graph
+/// traps, as the inlined one does (its division, and the helper's guard
+/// that fires it, are written before the guard too).
+#[test]
+fn a_trap_free_programs_helper_traps_where_its_call_is_written() {
+    let prog = Prog {
+        trap_free: true,
+        open: false,
+        effectful: true,
+        helpers: vec![vec![
+            Step::Cmp { op: 73, a: 0, b: 0 },
+            Step::PhiTrapArm {
+                a: 0,
+                b: 0,
+                c: 0,
+                on_true: false,
+                modulo: false,
+            },
+            Step::Fill { a: 61 },
+        ]],
+        map_bodies: vec![],
+        fold_bodies: vec![],
+        map_cap_bodies: vec![],
+        map_acap_bodies: vec![],
+        fold_cap_bodies: vec![],
+        nest_bodies: vec![],
+        main: vec![
+            Step::Bin {
+                op: 83,
+                a: 0,
+                b: 15,
+            },
+            Step::LoopCapMap {
+                k: 0,
+                arr: 0,
+                body: 0,
+            },
+            Step::Call { a: 3, helper: 0 },
+            Step::EffectGuard {
+                c: 0,
+                on_true: vec![],
+                on_false: Some(vec![]),
+                div: Some((47, 0, false)),
+            },
+        ],
+        prints: vec![],
+        ret: 0,
+        args: vec![0],
+    };
+    check_closed(&prog).unwrap();
+    check_chosen_arms(&prog).unwrap();
+    let raw = run(&build(&prog).ir, BUDGET);
+    let inl = run(&rewrite_with(build(&prog).ir, &[PassId::Inline]).ir, BUDGET);
+    for r in [&raw, &inl] {
+        assert!(
+            matches!(r.outcome, Outcome::Trapped(TrapKind::DivZero)),
+            "{r:?}"
+        );
+    }
 }

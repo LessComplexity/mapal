@@ -119,6 +119,7 @@ impl<'a> FnEmit<'a> {
                 members: members.to_vec(),
                 gmem: gmem.to_vec(),
                 gmove: Vec::new(),
+                args: Vec::new(),
                 block: None,
                 slices: None,
                 stream: None,
@@ -193,7 +194,13 @@ impl<'a> FnEmit<'a> {
                     let coop = d.coop_launch_at(grid, gpu.sms)?
                         + f64::from(phases - 1) * d.gsync_at(grid, gpu.sms)?
                         + first as f64;
-                    let each = f64::from(phases) * one_launch;
+                    // host-issue: each later phase's launch is one more the
+                    // host issues, behind a phase's share of the work.
+                    let later = match rungs.host_issue {
+                        true => d.host_launch_ns(one_launch, work / f64::from(phases)),
+                        false => one_launch,
+                    };
+                    let each = one_launch + f64::from(phases - 1) * later;
                     match rungs.slice_launches && each < coop {
                         true => (each, true),
                         false => (coop, false),
@@ -441,6 +448,7 @@ impl<'a> FnEmit<'a> {
                     members: members.to_vec(),
                     gmem: gmem.to_vec(),
                     gmove: Vec::new(),
+                    args: Vec::new(),
                     block: Some(blk.clone()),
                     slices: None,
                     stream: None,

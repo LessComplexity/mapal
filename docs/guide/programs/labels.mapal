@@ -1,0 +1,27 @@
+// Count the pairs (row, column) with column < row, for rows 0 to 4.
+fn main() {
+    mut row: i32 <- 0;
+    mut column: i32 <- 0;
+    mut pairs: i32 <- 0;
+
+    // `:rows { ... }` is a named block; `-> :rows` says it has another trip.
+    :rows {
+        (row < 5) -true-> {
+            // Every row counts its columns from 0, in a loop of its own.
+            0 -> column;
+            :columns {
+                (column < row) -true-> {
+                    pairs + 1 -> pairs;
+                    column + 1 -> column;
+                    -> :columns;
+                }
+            }
+
+            // Then the next row, and another trip of the outer loop.
+            row + 1 -> row;
+            -> :rows;
+        }
+    }
+
+    pairs -> println;
+}

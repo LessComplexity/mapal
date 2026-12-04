@@ -140,7 +140,7 @@ pub(crate) fn plan_shape(site: &TileSite, l: &Launch, c: Combine, gpu: &Gpu) -> 
         ),
         None => (
             1,
-            l.block * l.cells,
+            l.block * l.cells / l.kg.max(1),
             l.cells,
             l.wave(gpu) / gpu.sms,
             1,
@@ -176,7 +176,77 @@ pub(crate) fn plan_shape(site: &TileSite, l: &Launch, c: Combine, gpu: &Gpu) -> 
         bk: step,
         fly,
         lsu,
+        // window-tiles `distinct-price`: each operand's distinct elements
+        // (a window's run, a batched operand's every panel); off, the dense
+        // view (0).
+        da: match l.rungs.distinct_price {
+            true => site.distinct_whole(mapal_ir::TileOperand::A).elems,
+            false => 0,
+        },
+        db: match l.rungs.distinct_price {
+            true => site.distinct_whole(mapal_ir::TileOperand::B).elems,
+            false => 0,
+        },
+        l2: 0,
+        // fill-along-k: a one-cell kernel's block streams its cells'
+        // distinct bytes (its latency chain: [`TargetProfile::site_ns`]) at
+        // the rate one SM pulls from the L2 — where the operands live there
+        // (their distinct bytes within the cyclic set the L2 keeps,
+        // [`l2_resident`]); a DRAM-resident stream keeps the in-flight chain
+        // (`k-groups` A/B: a decode layer's one-row projections, re-read a
+        // step past the L2's keep, priced at the L2 rate ranked their
+        // unsplit pass first: the tables' trials moved 0.995-1.026).
+        // (A matrix-instruction launch is no one-cell kernel: its own price.)
+        sm: match l.tiled.is_none()
+            && l.mma.is_none()
+            && l.wgmma.is_none()
+            && l.win.is_none()
+            && l.rungs.k_groups
+            && l2_resident(site, gpu)
+        {
+            true => naive_block_bytes(site, bn, kb),
+            false => 0,
+        },
+        kg: l.kg,
     }
+}
+
+/// fill-along-k: whether both of a site's operands live on chip or in the
+/// L2 between their reads — `residence_plan` at the part's keep
+/// ([`Gpu::l2_keep_bytes`]: the working set from each operand's producer to
+/// its last reader fits, [`crate::place::warm_sites`]) where the emission
+/// knows the site (an IR tile site, an epilogue group's, a retained row's
+/// pass: [`crate::place::warm_known`]); a site the emission does not know
+/// is not (no fact says so: the DRAM price). A site priced outside any
+/// emission (a unit test, a replay line) is its own program: its operands'
+/// distinct bytes against the keep.
+pub(crate) fn l2_resident(site: &TileSite, gpu: &Gpu) -> bool {
+    use mapal_ir::TileOperand::{A, B};
+    if let Some(w) = crate::place::warm_known(site) {
+        return w[0] && w[1];
+    }
+    if crate::place::warm_scoped() {
+        return false;
+    }
+    let (ea, eb) = (site.a.elem_bytes(&site.elem), site.b.elem_bytes(&site.elem));
+    let bytes = site.distinct_whole(A).elems * ea + site.distinct_whole(B).elems * eb;
+    bytes <= gpu.l2_keep_bytes()
+}
+
+/// fill-along-k: **the distinct bytes one block of the one-cell kernel
+/// reads** — its `n` consecutive cells of the flat `rows × c` space (one
+/// row's `n` lanes, or `n / c` whole rows) over a `kb` run of the fold, each
+/// operand's distinct elements ([`mapal_ir::TileSite::distinct`]) at its
+/// stored width.
+pub(crate) fn naive_block_bytes(site: &TileSite, n: u64, kb: u64) -> u64 {
+    use mapal_ir::TileOperand::{A, B};
+    let n = n.max(1);
+    let blk = match (n <= site.c, site.c.max(1)) {
+        (true, _) => [1, n, kb],
+        (false, c) => [(n / c).clamp(1, site.rows.max(1)), c, kb],
+    };
+    let (ea, eb) = (site.a.elem_bytes(&site.elem), site.b.elem_bytes(&site.elem));
+    site.distinct(A, blk).elems * ea + site.distinct(B, blk).elems * eb
 }
 
 /// plan-cost: what a site's plan line adds — ` pick= ns= alt=<cand>:<ns>
@@ -313,6 +383,15 @@ pub(super) fn resized_rules(
     combine: Combine,
 ) -> Launch {
     let s = combine.splits();
+    // window-tiles: the window kernel folds the whole `k` of its cells; a
+    // split of the site is the split grid's own launch (one cell a thread,
+    // or its vector cells), whatever the ordered kernel took.
+    // fill-along-k: so does the k-groups kernel (its groups are its own
+    // partitions; a split is the one-cell kernel's grid `s` times).
+    if s > 1 && (l.win.is_some() || l.kg > 1) {
+        let r = launch_split(site, profile, contract, arms, s, false);
+        return split_cells(site, profile, r, s);
+    }
     let whole = |r: &Launch| r.tiled.is_some_and(|g| (site.k / s).is_multiple_of(g.bk));
     // large-gemm `k-fill`: the stream-K [`combine`] took over the full tile
     // runs that tile.

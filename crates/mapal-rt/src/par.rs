@@ -1,17 +1,39 @@
 //! The `mapal_par_*` entry points an emitted program calls.
 use super::*;
 
+/// Whether the calling thread is inside a task body (a nested run): the outer
+/// task's placement stands (`pin-task`).
+pub(crate) fn nested() -> bool {
+    CURRENT_RUNS.with(|runs| !runs.borrow().is_empty())
+}
+
 pub(crate) fn execute(work: Work) {
     // plan-s50 P2: no lock. `pinned` and `def` are immutable after `seal`, and
     // `schedule` already published `Running` before the slice was queued.
-    let task = {
+    let (task, core_lanes, desc) = {
         let entry = &work.run.tasks()[work.task];
         assert!(!entry.pinned, "pinned task reached a pool worker");
         if entry.state.load(Ordering::Acquire) == TaskState::Done as u8 {
             return;
         }
-        entry.def
+        (entry.def, entry.core_lanes, entry.desc)
     };
+    // `pin-task`: a core-lanes task's lane on its core, any other task's lane
+    // where the OS puts it. ADR-0054 (the default): a worker on its home.
+    let placing = crate::trace::on().then(crate::trace::now_us);
+    crate::topo::place(work.run.pool.threads, core_lanes, nested());
+    if let (Some(place), Some(lane)) = (&work.run.pool.place, WORKER_LANE.with(|l| l.get()))
+        && !nested()
+    {
+        let lanes = match task.width as usize {
+            0 => work.run.pool.threads,
+            w => w.min(work.run.pool.threads),
+        };
+        place.enter(lane, desc, lanes);
+    }
+    if let Some(t) = placing {
+        crate::trace::placed(crate::trace::now_us() - t);
+    }
 
     CURRENT_RUNS.with(|runs| {
         runs.borrow_mut().push(CurrentRun {
@@ -19,7 +41,11 @@ pub(crate) fn execute(work: Work) {
             task: work.task,
         });
     });
+    let traced = crate::trace::on().then(crate::trace::now_us);
     (task.f)(work.lo, work.hi, work.run.frame.load(Ordering::Acquire));
+    if let Some(t0) = traced {
+        crate::trace::record(work.task, work.lo, work.hi, t0);
+    }
     CURRENT_RUNS.with(|runs| {
         runs.borrow_mut().pop().unwrap();
     });
@@ -141,6 +167,99 @@ pub unsafe extern "C" fn mapal_par_pin(handle: *mut FlowParRun, idx: u32) {
     let run = &unsafe { run_handle(handle) }.run;
     assert!(!run.launched(), "cannot pin a task after launch");
     lock(&run.build)[idx as usize].pinned = true;
+}
+
+/// clock-order: hold task `idx` before launch until the host spine releases
+/// it (`mapal_par_release`) — one more dependency, the host's. The work
+/// written after a loop that reads the clock waits for the host to run the
+/// loop, not for any task.
+///
+/// # Safety
+/// `handle` must be live, `idx` in range, and registration still open; the
+/// host must release the task exactly once before `mapal_par_finish`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mapal_par_hold(handle: *mut FlowParRun, idx: u32) {
+    let run = &unsafe { run_handle(handle) }.run;
+    assert!(!run.launched(), "cannot hold a task after launch");
+    let mut build = lock(&run.build);
+    let task = &mut build[idx as usize];
+    assert!(!task.pinned, "a pinned task is the host's already");
+    task.deps = task
+        .deps
+        .checked_add(1)
+        .expect("task dependency count overflow");
+}
+
+/// clock-order: release a held task (`mapal_par_hold`): the host spine has
+/// passed the point it waited for. It is queued once its task dependencies
+/// are complete too — here, if they already are.
+///
+/// # Safety
+/// `handle` must be live and launched, and `idx` a held task not released
+/// before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mapal_par_release(handle: *mut FlowParRun, idx: u32) {
+    let run = Arc::clone(&unsafe { run_handle(handle) }.run);
+    assert!(run.launched(), "cannot release a task before launch");
+    let task = &run.tasks()[idx as usize];
+    assert!(!task.pinned, "a pinned task is never held");
+    let left = task.deps_left.fetch_sub(1, Ordering::AcqRel);
+    assert!(left >= 1, "released a task that was not held");
+    if left == 1 {
+        // As at launch: seed only — the host goes on with its own spine.
+        run.schedule(vec![idx as usize], Placement::Seed, false);
+    }
+}
+
+/// `pin-task`: mark task `idx` as compute-bound at one lane a physical core
+/// before launch (the backend's `core-lanes` width). Each lane that runs it is
+/// pinned to its own core of the lane order while it does (`topo.rs`); no
+/// other task is pinned.
+///
+/// # Safety
+/// `handle` must be live, `idx` in range and registered, and registration
+/// still open.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mapal_par_core_lanes(handle: *mut FlowParRun, idx: u32) {
+    let run = &unsafe { run_handle(handle) }.run;
+    assert!(!run.launched(), "cannot mark a task after launch");
+    let mut build = lock(&run.build);
+    let task = &mut build[idx as usize];
+    assert!(
+        task.def.is_some(),
+        "core-lanes mark before the task's registration"
+    );
+    task.core_lanes = true;
+    task.desc.flags |= crate::place::CORE | crate::place::COMPUTE;
+}
+
+/// ADR-0054: task `idx`'s descriptor before launch — its serial time at one
+/// lane's rates (`ns`), the bytes it reads and writes, and `flags` (bit 0:
+/// compute-bound at one lane). The runtime places the task's lanes from it
+/// (`place.rs`); a task without one runs on the order's prefix.
+///
+/// # Safety
+/// `handle` must be live, `idx` in range and registered, and registration
+/// still open.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mapal_par_place(
+    handle: *mut FlowParRun,
+    idx: u32,
+    ns: i64,
+    bytes: i64,
+    flags: u32,
+) {
+    let run = &unsafe { run_handle(handle) }.run;
+    assert!(!run.launched(), "cannot describe a task after launch");
+    let mut build = lock(&run.build);
+    let task = &mut build[idx as usize];
+    assert!(
+        task.def.is_some(),
+        "place descriptor before the task's registration"
+    );
+    task.desc.ns = ns.max(0) as u64;
+    task.desc.bytes = bytes.max(0) as u64;
+    task.desc.flags |= flags & crate::place::COMPUTE;
 }
 
 /// Help this run until every packed wait entry is satisfied.
@@ -288,6 +407,7 @@ pub unsafe extern "C" fn mapal_par_run_pinned(handle: *mut FlowParRun, idx: u32)
         task.state
             .store(TaskState::Running as u8, Ordering::Release);
         task.slices_left.store(1, Ordering::Release);
+        crate::topo::place(run.pool.threads, task.core_lanes, nested());
         (task.def, slice_ranges(task.def, run.pool.threads))
     };
 
@@ -299,13 +419,21 @@ pub unsafe extern "C" fn mapal_par_run_pinned(handle: *mut FlowParRun, idx: u32)
     });
     let frame = run.frame.load(Ordering::Acquire);
     for (lo, hi) in ranges {
+        let traced = crate::trace::on().then(crate::trace::now_us);
         (def.f)(lo, hi, frame);
+        if let Some(t0) = traced {
+            crate::trace::record(task_idx, lo, hi, t0);
+        }
     }
     CURRENT_RUNS.with(|runs| {
         runs.borrow_mut().pop().unwrap();
     });
 
     run.complete_slice(task_idx);
+    // `pin-task`: the host's task (and any one-slice task its completion ran
+    // inline) is over; the spine goes on with its own mask, not on the core a
+    // core-lanes task held it on until the next wait.
+    crate::topo::leave(nested());
 }
 
 /// Help until every task is complete, deliver any recorded trap, and free the
@@ -321,5 +449,8 @@ pub unsafe extern "C" fn mapal_par_finish(handle: *mut FlowParRun) {
     assert!(run.launched(), "cannot finish before launch");
     run.help_until(|run| run.remaining.load(Ordering::Acquire) == 0);
     check_trap(&run, i64::MAX);
+    if crate::trace::on() && CURRENT_RUNS.with(|runs| runs.borrow().is_empty()) {
+        crate::trace::dump();
+    }
     drop(handle);
 }

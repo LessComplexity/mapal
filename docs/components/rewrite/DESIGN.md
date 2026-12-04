@@ -225,8 +225,12 @@ routes, order, or product targets. Plans are keyed by the loop merge.
   carried state, effects/tokens, multiple Updates, non-identity index, unequal
   length/bound, non-unit step, non-zero init, a c-dependent value cone, or any
   unselected decide/advance work stay loops. Because replay retires the complete
-  SCC, every phase morphism must be either in the selected body cone or exact loop
-  scaffolding.
+  driver region — the SCC and every decide / advance target, as the loop replay
+  rebuilds it — every phase morphism must be either in the selected body cone or
+  exact loop scaffolding. A state view outside the SCC goes with it: the
+  accumulator a trip overwrites without reading it (`c * 2 -> t`, a fold whose
+  body ignores its accumulator) is read only by the exit route (replay used to
+  rebuild that view of the retired merge: "feeder … is not mapped").
 
 Synthesized bodies clone safe pure invariant derivations down to parameter-projection
 capture boundaries, so affine structure stays visible to `tile_plan`. The selected

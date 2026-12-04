@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>The arrow — the Mapal guide</title>
+<meta name="description" content="How a value flows through steps and gets a name: -&gt;, &lt;- and mut.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="install.html">
+<link rel="next" href="dataflow.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>3 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html" aria-current="page">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 3 of 15">
+<a href="install.html" rel="prev">← <span class="t">Install and run</span><span class="s">Previous</span></a>
+<span class="of">Chapter 3 of 15</span>
+<a href="dataflow.html" rel="next"><span class="t">Thinking in dataflow</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:20%"></i></div>
+<h1>The arrow</h1>
+<!-- guide:content begin -->
+<p class="lede">Almost every line of Mapal is a chain of arrows. A value flows in on the left, through each step, and the result gets a name on the right.</p>
+<p>In most languages, feeding one function's result into the next means nesting calls, read from the inside out, or a temporary variable per step. Mapal writes the same thing as a pipeline, read in the order it happens. If you have used a Unix pipe (<code>cat log | grep error</code>) or method chaining (<code>text.strip().lower()</code>), it is the same shape.</p>
+<div class="compare">
+  <div><p class="cmp-h">In Python</p><!-- code:hl begin lang=python --><pre class="known" data-lang="python"><code>result <span class="mp-operator">=</span> <span class="mp-function">add_one</span><span class="mp-punctuation">(</span><span class="mp-function">double</span><span class="mp-punctuation">(</span><span class="mp-number">5</span><span class="mp-punctuation">)</span><span class="mp-punctuation">)</span>
+<span class="mp-builtin">print</span><span class="mp-punctuation">(</span>result<span class="mp-punctuation">)</span></code></pre><!-- code:hl end --></div>
+  <div><p class="cmp-h mapal">In Mapal <span>from arrow.mapal</span></p><!-- mapal:hl begin id=cmp-chain excerpt=docs/guide/programs/arrow.mapal:14-15 --><pre class="hl"><code><span class="mp-number">5</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">double</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">add_one</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">result</span><span class="mp-punctuation">;</span>
+<span class="mp-global">result</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span></code></pre><!-- mapal:hl end --></div>
+</div>
+<div class="example">
+<!-- mapal:hl begin id=src-arrow src=docs/guide/programs/arrow.mapal show=inline title="Arrows both ways" --><figure class="hl-demo" id="src-arrow"><pre class="hl" id="src-arrow-src"><code><span class="mp-comment">// Two small functions, each from an i32 to an i32.</span>
+<span class="mp-comment">// The last line of a function's body is the value it gives back.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">double</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">x</span> <span class="mp-operator">*</span> <span class="mp-number">2</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">add_one</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">x</span> <span class="mp-operator">+</span> <span class="mp-number">1</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// A value flows into a step, the result flows on, and the name at the end keeps it:</span>
+    <span class="mp-comment">// 5 goes into double, 10 goes into add_one, and 11 is called result.</span>
+    <span class="mp-number">5</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">double</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">add_one</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">result</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">result</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// `&lt;-` is the same binding written the other way round: 100 -&gt; start: i32 means the same.</span>
+    <span class="mp-binding">start</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">100</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">start</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">double</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// A name keeps its value unless it is declared `mut`.</span>
+    <span class="mp-comment">// Either arrow can then give it a new value.</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">count</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">0</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">count</span> <span class="mp-operator">+</span> <span class="mp-number">1</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">count</span><span class="mp-punctuation">;</span>
+    <span class="mp-binding">count</span> <span class="mp-arrow">&lt;-</span> <span class="mp-variable">count</span> <span class="mp-operator">+</span> <span class="mp-number">1</span><span class="mp-punctuation">;</span>
+    <span class="mp-variable">count</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Arrows both ways — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/arrow.mapal"><code>docs/guide/programs/arrow.mapal</code></a>, 27 lines</span><button type="button" class="hl-copy" data-copy="src-arrow-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-arrow kind=cmd file=docs/guide/programs/arrow.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp arrow.mapal</span>
+11
+200
+2</code></pre></div>
+<!-- exposition:gen end -->
+</div>
+<p>Reading a chain left to right is all there is to it: each arrow hands a value to the next step, and a chain that ends in <code>println</code> prints instead of naming. <code>&lt;-</code> exists because some lines read better right to left, most often a declaration of state such as <code>mut count: i32 &lt;- 0;</code>.</p>
+<p>Many languages let a variable be reassigned unless you mark it <code>const</code> or <code>final</code>. Mapal takes the other default: a name keeps its value unless you mark it <code>mut</code>. Names that never change are what make a program a flow: a value, once made, means the same thing everywhere it is read. Give a name a new value without <code>mut</code>, and the compiler says so:</p>
+<!-- exposition:gen id=out-rebind kind=cmd file=docs/guide/programs/errors/rebind.mapal fail=1 begin -->
+<div class="io"><pre class="out term err"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp rebind.mapal</span>
+rebind.mapal:6:14 error[L1104] (lower) cannot reassign `x`: not `mut`</code></pre></div>
+<!-- exposition:gen end -->
+<h2 id="mut">What <code>mut</code> really is</h2>
+<p>A <code>mut</code> name is not a box whose contents change. Every write makes a <b>new version</b> of the name, and every read takes the latest version written above it. The compiler does this renaming for you:</p>
+<!-- mapal:hl begin id=src-versions src=docs/guide/programs/versions.mapal show=inline title="Versions of a name" --><figure class="hl-demo" id="src-versions"><pre class="hl" id="src-versions-src"><code><span class="mp-comment">// What `mut` really is: every write makes a new version of the name.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">add</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">a</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">x</span> <span class="mp-operator">+</span> <span class="mp-parameter">a</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">times</span><span class="mp-punctuation">(</span><span class="mp-parameter-declaration">x</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">,</span> <span class="mp-parameter-declaration">a</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-primitive">i32</span> <span class="mp-punctuation">{</span>
+    <span class="mp-parameter">x</span> <span class="mp-operator">*</span> <span class="mp-parameter">a</span>
+<span class="mp-punctuation">}</span>
+
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-number">3</span> <span class="mp-arrow">-&gt;</span> <span class="mp-binding">x</span><span class="mp-punctuation">;</span>
+    <span class="mp-keyword">mut</span> <span class="mp-binding">a</span><span class="mp-punctuation">:</span> <span class="mp-primitive">i32</span> <span class="mp-arrow">&lt;-</span> <span class="mp-number">5</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Reads the first `a` (5) and makes the second: 3 + 5.</span>
+    <span class="mp-punctuation">(</span><span class="mp-variable">x</span><span class="mp-punctuation">,</span> <span class="mp-variable">a</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">add</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">a</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Reads the second `a` (8) and makes the third: 3 * 8.</span>
+    <span class="mp-punctuation">(</span><span class="mp-variable">x</span><span class="mp-punctuation">,</span> <span class="mp-variable">a</span><span class="mp-punctuation">)</span> <span class="mp-arrow">-&gt;</span> <span class="mp-function">times</span> <span class="mp-arrow">-&gt;</span> <span class="mp-rebind">a</span><span class="mp-punctuation">;</span>
+
+    <span class="mp-comment">// Reads the third.</span>
+    <span class="mp-variable">a</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Versions of a name — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/versions.mapal"><code>docs/guide/programs/versions.mapal</code></a>, 22 lines</span><button type="button" class="hl-copy" data-copy="src-versions-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<!-- exposition:gen id=out-versions kind=cmd file=docs/guide/programs/versions.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp versions.mapal</span>
+24</code></pre></div>
+<!-- exposition:gen end -->
+<p>To the compiler this program has three names, call them <code>a</code>, <code>a1</code> and <code>a2</code>, and none of them ever changes. The second step reads <code>a1</code>, which the first step makes, so it comes after the first because it <a href="dataflow.html#order">depends on it</a>, not because it is written below it.</p>
+<ul>
+  <li><b>It costs nothing.</b> The versions are names, not copies of the data. When an old version is never read again, the new one is written over it in place.</li>
+  <li><b>It is not shared state.</b> Two pieces of work running side by side cannot update one <code>mut</code> name and see each other's writes: each reads the version that existed where it is written. If one must see the other's result, it has to read it.</li>
+  <li><b>A write should be read.</b> If you write a <code>mut</code> name and then write it again without reading it in between, the first value is simply never used, and the last write is the one later lines see.</li>
+</ul>
+<div class="callout theory">
+  <h3>Where the arrow comes from</h3>
+  <p>The arrow comes from a branch of mathematics called category theory. There, an arrow (a <em>morphism</em>) goes from one kind of thing to another: <code>double</code> is an arrow from <code>i32</code> to <code>i32</code>. Two arrows join end to end when the types line up, and joining arrows is all a program does: <code>5 -> double -> add_one</code> is literally the arrow <code>double</code> followed by the arrow <code>add_one</code>.</p>
+  <p>You never need the theory to write Mapal. It is why the compiler can reason about a program exactly. <a href="https://github.com/LessComplexity/mapal/blob/main/docs/philosophy.md">More in the philosophy</a>.</p>
+</div>
+<div class="try"><b>Try it.</b> Add a function <code>square</code> and put it in the first chain: <code>5 -> double -> square -> add_one -> result;</code>. What does it print? Then swap two steps and see the answer change.</div>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="install.html"><span>Previous</span><b>Install and run</b></a>
+<a class="next" href="dataflow.html"><span>Next</span><b>Thinking in dataflow</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

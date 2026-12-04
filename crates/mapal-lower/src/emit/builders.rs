@@ -206,6 +206,12 @@ impl Emitter<'_> {
         self.obj_ty.get(&obj).cloned().unwrap_or(Ty::Unit)
     }
 
+    /// The next write's number ([`Binding::write`]).
+    pub(super) fn next_write(&mut self) -> u32 {
+        self.writes += 1;
+        self.writes
+    }
+
     /// Bind a new surface symbol with a fresh declaration sequence number.
     pub(super) fn bind_new(&mut self, name: &str, obj: ObjectId, ty: Ty, mutable: bool) {
         if let Some(b) = self.mono.bound
@@ -215,6 +221,7 @@ impl Emitter<'_> {
         }
         let seq = self.decl_seq;
         self.decl_seq += 1;
+        let write = self.next_write();
         self.scope.bind(
             name,
             Binding {
@@ -222,6 +229,7 @@ impl Emitter<'_> {
                 ty,
                 mutable,
                 decl_seq: seq,
+                write,
             },
         );
     }
@@ -232,6 +240,7 @@ impl Emitter<'_> {
     pub(super) fn bind_new_enclosing(&mut self, name: &str, obj: ObjectId, ty: Ty, mutable: bool) {
         let seq = self.decl_seq;
         self.decl_seq += 1;
+        let write = self.next_write();
         self.scope.bind_enclosing(
             name,
             Binding {
@@ -239,6 +248,7 @@ impl Emitter<'_> {
                 ty,
                 mutable,
                 decl_seq: seq,
+                write,
             },
         );
     }
@@ -252,6 +262,7 @@ impl Emitter<'_> {
             .resolve(name)
             .map(|(b, _)| b.decl_seq)
             .unwrap_or(self.decl_seq);
+        let write = self.next_write();
         self.scope.rebind_existing(
             name,
             Binding {
@@ -259,6 +270,7 @@ impl Emitter<'_> {
                 ty,
                 mutable,
                 decl_seq: seq,
+                write,
             },
         );
     }

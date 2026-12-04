@@ -24,6 +24,7 @@ guard	flowGuardArrow	keyword.operator.arrow.mapal	-
 guard-bool	flowGuardBool	constant.language.boolean.mapal	-
 guard-int	flowGuardInt	constant.numeric.integer.mapal	-
 guard-default	flowGuardWild	variable.language.wildcard.mapal	-
+label	flowLabel	entity.name.label.mapal	-
 size-bracket	flowSizeBracket	punctuation.definition.size.mapal	-
 default-field	flowDefaultField	variable.language.default.mapal	-
 punctuation	-	-	-

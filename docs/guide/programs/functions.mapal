@@ -1,0 +1,24 @@
+// A function lists its inputs with their types, then `->` and the type it gives back.
+// The last line of the body is its result.
+fn area(width: f32, height: f32) -> f32 {
+    width * height
+}
+
+// Or send the result to `ret`, wherever in the body it is ready.
+fn perimeter(width: f32, height: f32) -> f32 {
+    2.0 * (width + height) -> ret;
+}
+
+// A step can also be an operator with its right-hand side: `-> + 32.0` adds 32.
+fn celsius_to_fahrenheit(c: f32) -> f32 {
+    c * 1.8 -> + 32.0
+}
+
+fn main() {
+    // Several inputs go in together, as one tuple.
+    (3.0, 4.0) -> area -> println;
+    (3.0, 4.0) -> perimeter -> println;
+
+    // A single input goes in on its own.
+    100.0 -> celsius_to_fahrenheit -> println;
+}

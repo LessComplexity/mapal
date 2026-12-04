@@ -30,6 +30,7 @@ impl<'a> FnEmit<'a> {
                 .and_then(|plan| plan.sites.get(*m).cloned())
             && packing
             && packing_site(&site, profile, contract)
+            && !super::super::panels::panel_split(&site, profile, contract, tiling, packing, arms)
         {
             let mut slice = FnEmit::new(
                 ir, f, fnames, strings, attrs, tiling, packing, contract, order, kc_nest,
@@ -343,7 +344,8 @@ impl<'a> FnEmit<'a> {
                             ));
                         }
                     }
-                    crate::loops::emit_loop(self, morph.target)
+                    crate::loops::emit_loop(self, morph.target);
+                    self.emit_releases(m);
                 }
                 Operation::LoopBack | Operation::LoopExit => {}
                 _ => {
@@ -357,7 +359,24 @@ impl<'a> FnEmit<'a> {
                         continue; // plan-s39: fired only from its Phi's branch
                     }
                     self.emit_morphism(m);
+                    self.emit_releases(m);
                 }
+            }
+        }
+    }
+
+    /// clock-order: the work written after a loop (its `LoopEnter` `m`) or a
+    /// call that reads the clock starts once the host has run it
+    /// (`Task::release`, a packed site's pack with it).
+    fn emit_releases(&mut self, m: MorphismId) {
+        if let Some(list) = self
+            .host
+            .as_ref()
+            .and_then(|host| host.released.get(m))
+            .cloned()
+        {
+            for task in list {
+                self.line(format!("call void @mapal_par_release(ptr %h, i32 {task})"));
             }
         }
     }

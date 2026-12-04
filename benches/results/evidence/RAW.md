@@ -11,3 +11,12 @@ gh release download evidence-raw-2026-10-29 -p 'raw-site-geometry.tar.gz' && tar
 
 New sweeps: `benches/gpu/archive_raw.sh <release-tag> benches/results/evidence/<sprint>` uploads the raw files and
 appends their rows to the manifest; commit only the evidence tables, reports and the manifest.
+
+Later releases (same layout, the asset `raw-<dir>.tar.gz` named in each manifest row; paths start at
+`.claude/raw-evidence/local-rtx-5080/…`, the local machine's raw store; user names and home paths redacted to `~`):
+
+| release | round |
+| --- | --- |
+| `evidence-raw-2026-11-09` | the 2026-11 sweeps |
+| `evidence-raw-2026-11-28` | five GPUs + gapfix-integrate |
+| `evidence-raw-2026-11-30` | Mojo / MAX comparison and the gap fixes 1–5 with their end check (logs only: `*.log`, `*.out`, `results-*`, `run-*`) |

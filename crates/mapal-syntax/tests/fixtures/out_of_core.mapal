@@ -55,8 +55,4 @@ fn ops() {
     search {
         cond -> ret;
     }
-    // P0110: a sigiled labeled block (ADR-0012) plus a sigiled labeled jump.
-    :labeled {
-        cond -> :labeled;
-    }
 }

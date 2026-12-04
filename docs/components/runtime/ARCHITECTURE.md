@@ -82,3 +82,8 @@ The **decision** to dispatch. `MAPAL_PAR` and `MAPAL_SLICE` are experiment lever
 design (their doc comments say so). Sizing is compile-time (plan-s32 §2.5); assignment
 is runtime; the dispatch/inline verdict is compile-time and arrives as `kind`. This
 component owns only the mechanism.
+
+## 2026-12-05 — placement (ADR-0054, proposed)
+
+The model above names one pin per lane. The default is now per-worker homes on the ranked machine order (CPUs read once: core, L3 domain, rank), claimed across processes by per-core locks, plus a descriptor per task from the compiler (`mapal_par_place`: serial ns, working set, compute-bound) that picks the lanes; a lane moves only for a task whose share pays two migrations. `pin-task` (`MAPAL_PIN=task`) is an A/B arm. See [ADR-0054](../../decisions/ADR-0054-per-task-cpu-placement.md).
+

@@ -13,7 +13,10 @@ mod emu;
 mod testgen;
 
 /// Item 1's rungs.
-const RUNGS: [&str; 3] = ["range-cell", "scalar-fold", "trip-batch"];
+/// The OFF arm: the three rules, and host-issue `unit-numbers` (with it a
+/// device fold's number and its reading cell may share one unit kernel —
+/// `units_reading_folds` — so the OFF arm takes neither form).
+const RUNGS: [&str; 4] = ["range-cell", "scalar-fold", "trip-batch", "unit-numbers"];
 
 /// `rtx-4090`, the exact face unless `free` (the default face), the rungs
 /// `off` forced off (and those the emulator cannot run: `async`, `pdl`,
@@ -76,6 +79,26 @@ fn cells_with(dev: &Option<String>, key: &str) -> usize {
     dev.iter()
         .flat_map(|d| d.lines())
         .filter(|l| l.starts_with("; mapal.plan ") && l.contains(" kind=cell ") && l.contains(key))
+        .count()
+}
+
+/// host-issue `unit-numbers`: flow units in which a whole fold's number (a
+/// `rowfold` member of one value a row) is read by a member cell — the
+/// `scalar-fold` read realized inside one kernel.
+fn units_reading_folds(dev: &Option<String>) -> usize {
+    dev.iter()
+        .flat_map(|d| d.lines())
+        .filter(|l| l.starts_with("; mapal.flow kernel="))
+        .filter_map(|l| {
+            l.split_whitespace()
+                .find_map(|w| w.strip_prefix("members="))
+        })
+        .filter(|ms| {
+            let ms: Vec<&str> = ms.split(';').collect();
+            ms.iter()
+                .position(|m| m.contains(":rowfold:1x1"))
+                .is_some_and(|i| ms[i..].iter().any(|m| m.contains(":cell:")))
+        })
         .count()
 }
 
@@ -206,7 +229,7 @@ fn recurrence_rungs_on_unseen_programs() {
         let marks = |e: &Emission| {
             [
                 cells_with(&e.device, " range="),
-                cells_with(&e.device, " dev="),
+                cells_with(&e.device, " dev=") + units_reading_folds(&e.device),
                 e.text.matches("; mapal.batch ").count(),
             ]
         };

@@ -10,7 +10,21 @@ impl CategoryIr {
         self.fact(f, |s| &s.bounds_proof, || self.bounds_proof_compute(f))
     }
 
+    /// ADR-0053 G5: the proof that holds wherever `f`'s morphisms run, guard
+    /// arm or not — no guard arm's condition narrows a range, here or in the
+    /// owner whose site seeds a body's captures (its own `bounds_alone`), so
+    /// it never reads `guard_structure` (ownership asks it whether work may
+    /// leave its arm). Loop ranges stay: work leaving an arm stays in its
+    /// loop. Stored on the graph.
+    pub fn bounds_alone(&self, f: FuncId) -> BoundsProof {
+        self.fact(f, |s| &s.bounds_alone, || self.bounds_proof_with(f, true))
+    }
+
     pub(super) fn bounds_proof_compute(&self, f: FuncId) -> BoundsProof {
+        self.bounds_proof_with(f, false)
+    }
+
+    fn bounds_proof_with(&self, f: FuncId, alone: bool) -> BoundsProof {
         let mut out = BoundsProof::default();
         let Some(fd) = self.func(f) else {
             return out;
@@ -36,7 +50,7 @@ impl CategoryIr {
                 ev.seeds.insert(o, Rng::Int(v, v));
             }
         }
-        self.seed_body(f, fd.input, &mut ev.seeds);
+        self.seed_body(f, fd.input, &mut ev.seeds, alone);
 
         // `cond-bounds` off (`FactArms`): plain intervals — no loop ranges, no
         // conditions (a `Phi` and an exit are unranged), the proof before it.
@@ -67,7 +81,7 @@ impl CategoryIr {
 
         // --- contexts: the conditions holding where each morphism runs --------
         let links = if cond {
-            self.bounds_links(f)
+            self.bounds_links(f, !alone)
         } else {
             SecondaryMap::new()
         };
@@ -133,6 +147,25 @@ impl CategoryIr {
                         out.widen.insert(m, r);
                     }
                 }
+                Operation::Div | Operation::Mod
+                    if matches!(self.objects[morph.target].ty, Ty::Int { .. }) =>
+                {
+                    let Some(x) = self.pair_slot_source(morph.source, 0) else {
+                        continue;
+                    };
+                    let chain = chain_of(&links, &mut memo, m, 0);
+                    let all: Vec<Cond> = chain.iter().map(|&(c, p, _)| (c, p)).collect();
+                    let r = at(all);
+                    if let Some(rx) = int(r.get(x).copied()) {
+                        out.dividend.insert(m, rx);
+                    }
+                    if let Some(y) = self.pair_slot_source(morph.source, 1)
+                        && let Some((lo, hi)) = int(r.get(y).copied())
+                        && (lo >= 1 || hi <= -2)
+                    {
+                        out.divisor_total.insert(m);
+                    }
+                }
                 Operation::Map { captures, .. } | Operation::Fold { captures, .. }
                     if captures > 0 =>
                 {
@@ -157,7 +190,7 @@ impl CategoryIr {
     /// element range, each capture param the site owner's range of the
     /// captured value where the site runs. Every site of the body must agree
     /// (the hull; one unknown site leaves the param unranged).
-    pub(super) fn seed_body(&self, f: FuncId, input: ObjectId, seeds: &mut RngMap) {
+    pub(super) fn seed_body(&self, f: FuncId, input: ObjectId, seeds: &mut RngMap, alone: bool) {
         let mut elem: Option<Option<Rng>> = None;
         let mut caps: Option<Vec<Option<(i128, i128)>>> = None;
         let mut shape: Option<(u32, bool)> = None;
@@ -191,12 +224,14 @@ impl CategoryIr {
                 },
             });
             let site: Vec<Option<(i128, i128)>> = match self.try_owner(morph.source) {
-                Some(of) if of != f => self
-                    .bounds_proof(of)
-                    .sites
-                    .get(m)
-                    .cloned()
-                    .unwrap_or_else(|| vec![None; k as usize]),
+                Some(of) if of != f => match alone {
+                    true => self.bounds_alone(of),
+                    false => self.bounds_proof(of),
+                }
+                .sites
+                .get(m)
+                .cloned()
+                .unwrap_or_else(|| vec![None; k as usize]),
                 _ => vec![None; k as usize],
             };
             caps = Some(match caps {
@@ -245,6 +280,7 @@ impl CategoryIr {
     pub(super) fn bounds_links(
         &self,
         f: FuncId,
+        guards: bool,
     ) -> SecondaryMap<MorphismId, (Vec<MorphismId>, Vec<CtxLink>)> {
         let mut links: SecondaryMap<MorphismId, (Vec<MorphismId>, Vec<CtxLink>)> =
             SecondaryMap::new();
@@ -284,7 +320,12 @@ impl CategoryIr {
                 }
             }
         }
-        for site in self.guard_structure(f) {
+        let sites = if guards {
+            self.guard_structure(f)
+        } else {
+            Vec::new()
+        };
+        for site in sites {
             for (arm, pole) in [(&site.on_true, true), (&site.on_false, false)] {
                 for &m in &arm.own {
                     add(m, Some(site.phi), Some((site.cond, pole, Some(arm.edge))));

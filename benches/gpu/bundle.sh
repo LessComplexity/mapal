@@ -34,7 +34,12 @@ matches() { # <stem> <glob>...
     done
     return 1
 }
+# A program, never a source that only stands beside one (changed.py `programs`): `<stem>_xabs` (ADR-0040 D2's
+# magnitude oracle — gen_tiles.py's, or the DEFAULT block's below — run only for `<stem>_xabs.expect`) and
+# `<stem>_tfsrc` (tf32_src's TF32 face of `<stem>`, written into tiles/ by an earlier bundle). Neither gets an
+# oracle, a build or a probe of its own, on a first bundle or a rebuild into the same <outdir>.
 keep() {
+    case $1 in *_xabs | *_tfsrc) return 1 ;; esac
     [ ${#ONLY_GLOBS[@]} -eq 0 ] && return 0
     matches "$1" "${ONLY_GLOBS[@]}"
 }

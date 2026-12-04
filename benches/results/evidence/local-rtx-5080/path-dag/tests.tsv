@@ -1,0 +1,10 @@
+# path-dag test runs (cores 20-23,52-55, nice 19, box lock shared; the GPU package under the bench lock)
+run	build	result
+cargo test -p mapal-ir	debug	all pass (122 lib + 104 algos + rest); new: path_dag::{path_fanout_glue_is_cut_by_stage, path_clock_fence_follows_topo_order}, algo::path_dag::tests::{backstop_merges_a_cycle_and_reports_it, cycles_finds_each_nontrivial_component}
+the two new mapal-ir fixtures against HEAD d671a479 (scratch export)	release	both FAIL on the explicit acyclicity check (5 of 6 / 3 of 3 tasks unreachable): the test catches it without the debug_assert
+cargo test -p mapal-rewrite --test path_dag	debug	pass: glue 96 programs x 3 arms = 1930 plans, cut 142, inlined fences 86; other families 4918 plans, cut 328; merged 0
+the same property test against HEAD (repair asserts removed)	release	FAIL on glue0/raw and script0.8/raw (cyclic plans)
+cargo test -p mapal-backend-llvm --test structure	debug + release	4/4 pass; llama_tiny_readable/rewritten now on the parallel host = oracle; glue: 24 programs, entry plans cut 12-15, all on the parallel host, values = oracle, no array aggregates
+glue value test with the old Update task branch restored	release	FAIL (glue1/raw: an array aggregate load/store in a task): the cache option covers the Update fix
+cargo nextest run --profile quick --workspace (not mapal-backend-cuda)	debug	1587 run: 1585 pass, 2 golden snapshots changed (golden_ll index_determinism: cyclic plans the fallback had made sequential) -> snapshots updated, golden_ll 36/36; the three programs native (parallel host) = interpreter in raw / rewritten / static arms
+cargo nextest run --profile quick -p mapal-backend-cuda	debug	157 pass, 9 skipped

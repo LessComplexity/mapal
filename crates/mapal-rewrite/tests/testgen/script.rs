@@ -603,6 +603,11 @@ pub(super) fn build_closed_main(b: &mut IrBuilder, ctx: &Ctx, prog: &Prog) -> Bu
                 tok = fb.println(tok, v, L()).unwrap();
                 printed = true;
             }
+            // ADR-0053 step 6: the statement guards, last (`effect_dag.rs`).
+            let (t, acted) =
+                effect_guards(&mut fb, &pool, &scalars, prog.trap_free, &prog.main, tok);
+            tok = t;
+            printed |= acted;
             if !printed {
                 // A token must reach Return via a token consumer (I4b) — print a
                 // constant so the trivial (no-op) main still seals.

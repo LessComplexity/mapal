@@ -113,6 +113,7 @@ impl<'a> FnEmit<'a> {
                     // walks no nested fold; such a member stays its own cell.
                     if !cell.uniform.is_empty()
                         || !cell.nested.is_empty()
+                        || !self.one_epoch(&[s, mc])
                         || region.get(mc) != Some(&rs)
                         || cell.extent != n
                         || !is_float(array_elem(&self.obj_ty(morph.target)))
@@ -295,6 +296,11 @@ impl<'a> FnEmit<'a> {
             y
         };
         let target = |m: MorphismId| self.ir.morphism(m).expect("morphism resolves").target;
+        let mut all = ls.terms.clone();
+        all.push(sum);
+        if !self.one_epoch(&all) {
+            return None;
+        }
         for &t in ls.terms.iter().chain([&sum]) {
             let ok = region.get(t).is_some() && region.get(t) == region.get(anchor);
             if !ok || self.retain.contains_key(target(t)) {

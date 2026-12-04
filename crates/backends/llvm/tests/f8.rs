@@ -241,7 +241,7 @@ fn check_f8(clang: &str, p: &testgen::F8Prog) -> Cover {
             let (g, w, mag) = (num(gl[2 * c]), num(wl[2 * c]), num(wl[2 * c + 1]));
             let tol = 2.0 * coef * mag + 2f64.powi(-21) * w.abs() + 1e-30;
             assert!(
-                (g - w).abs() <= tol,
+                mapal_ir::face_admits(g, w, tol, None),
                 "{what} cell {c}: {g} vs {w} (M {mag})\n{src}"
             );
         }
@@ -250,14 +250,14 @@ fn check_f8(clang: &str, p: &testgen::F8Prog) -> Cover {
             let (g, w) = (num(gl[i]), num(wl[i]));
             let tol = 5.0 * ulp * g.abs().max(w.abs()) + 5.0 * form.least();
             assert!(
-                gl[i] == wl[i] || (g - w).abs() <= tol,
+                gl[i] == wl[i] || mapal_ir::face_admits(g, w, tol, None),
                 "{what} line {i}: {g} vs {w}\n{src}"
             );
         }
         let (g, w) = (num(gl[n - 1]), num(wl[n - 1]));
         let mn = mn as f64;
         assert!(
-            (g - w).abs() <= 5.0 * ulp * form.max * mn,
+            mapal_ir::face_admits(g, w, 5.0 * ulp * form.max * mn, None),
             "{what} sum: {g} vs {w}\n{src}"
         );
     };

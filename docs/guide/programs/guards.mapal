@@ -1,0 +1,39 @@
+// A guard picks one arm by a condition: the value flows into a block of arms,
+// exactly one arm runs, and its value is the guard's value.
+fn sign(x: i32) -> i32 {
+    (x > 0) -> {
+        -true-> 1;
+        // An arm can hold another guard.
+        -false-> (x < 0) -> {
+            -true-> -1;
+            -false-> 0;
+        };
+    } -> ret;
+}
+
+// Arms can match whole numbers; `-_->` takes everything else.
+fn days_in(month: i32) -> i32 {
+    month -> {
+        -2-> 28;
+        -4-> 30;
+        -6-> 30;
+        -9-> 30;
+        -11-> 30;
+        -_-> 31;
+    } -> ret;
+}
+
+fn main() {
+    -7 -> sign -> println;
+    2 -> days_in -> println;
+    8 -> days_in -> println;
+
+    // Arms can match text too.
+    "tea" -> drink;
+    drink -> {
+        -"coffee"-> 3;
+        -"tea"-> 2;
+        -_-> 0;
+    } -> minutes;
+    minutes -> println;
+}

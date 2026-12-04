@@ -5,6 +5,13 @@ Last updated: 2026-07-29 · **S41 — the geometry queries gained a consumer-cov
 Spec references: category-ir.md §3 (IR data structures) + §5 (Graph representation) + CHANGES.md §1 (structural fixes: single-source/single-target morphisms, first-class Phi, loops as trace + LoopMerge, back-edges as real adjacency edges) + **ADR-0013 / ERRATA LC-4** (dataflow-is-edges realization). Supporting: architecture.md §3. Authoritative design: DESIGN.md (this folder) — 3-way adversarially reviewed, then implementation 2-way reviewed + soundness-attacked + fix round, Session 04. `plans/plan-last-use.md` (query shipped).
 Depends on: (none — defines its own `SourceLoc`, D8) Depended on by: lower, check, interp, rewrite, backend-llvm, backend-cuda, backend-verilog, cli
 
+## 2026-12-05 update (reconcile)
+
+- ADR-0053 slice 1 landed: guard ownership is lexical (G1 with its limit, G4, G5 decided: work written before a guard runs where written; `guard_fence`, `traps_where_written`), every operation's arm is stamped and kept through rewrites (`arm_traps`), `BoundsProof::divisor_total` counts non-trapping integer divisions as total, a token `Phi` is a fork's meet (`TokenPhiNotJoin`), `topo_order`'s clock fences yield to the gate (`fence_caps`).
+- Clock order: a gated arm's work is keyed at its `Phi` (`PathPlan::fired_at`); a task starts at `run_at`; `Task::fence` is the last fence before the host waits for it.
+- New facts: `carry_through` (nested loops share arrays without copies), a carried counter ranged through guard merges (`merged_slot_range`), `Edge::distinct` / `Reach::distinct` (the ADR-0054 descriptor's bytes), `FaceValues::printed`. A `LoopExit` belongs to a merge when reachable from it without crossing another `LoopExit` (a pure loop after a printing loop seals).
+- Open: G3 was withdrawn then closed by the stamp (user decision); ADR-0053 slice 2 onward (an arm that acts and gives the guard's value); `trip_split` on flag-form loops.
+
 ## What works
 
 - Full Core graph IR per DESIGN §2–§15: slotmap arena (objects/morphisms/functions), SecondaryMap adjacency + owner maps, zero HashMap anywhere (I12 determinism).

@@ -8,6 +8,7 @@ mod arrays;
 mod captures;
 mod declarations;
 mod loops_returns;
+mod token_phis;
 mod tokens_calls;
 
 const L: SourceLoc = SourceLoc { start: 0, end: 0 };

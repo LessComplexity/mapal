@@ -7,6 +7,10 @@ Previous component update: 2026-07-25 · **S29 `time` builtin — the cuda half 
 Spec references: **DESIGN.md (this folder — implemented; S14 review-hardened + S15 as-built deltas)** · `reviews/review-design-p6.md` (S14 design review, 22 findings) · `plans/plan-smart-arenas.md` (shipped v1.0) · ADR-0020 (emission contract) · ADR-0013 (token, +S13 float-÷0 amendment) · ADR-0016 (guard-first) · ADR-0021 (`Update`) · `mapal-as-implemented.md`.
 Depends on: ir, lower, check, interp, rewrite (+ mapal-rt, unchanged) · Depended on by: cli
 
+## 2026-12-05 update (reconcile)
+
+- An acting guard site (effects in a guard arm) is `EmitError::Unsupported`; a `Phi` skips the store for a token target. This crate is still standalone (the CLI depends on the LLVM crate's NVPTX path, not on this one).
+
 ## What works
 
 **M3 REACHED (S15).** The full ADR-0020 contract: `emit(&CategoryIr) -> Result<String, EmitError>` emitting a complete CUDA C++ translation unit — host/device execution mapping (scalars + IO + loop-driving host; array-bulk ops as `__global__` kernels, one-thread-per-element, 256/block, 64-bit indexing), allocation-based buffer ownership with the epilogue pointer-value escape guard, the cudaMalloc'd trap flag (**kind+1** encoding) with a host check after EVERY launch, the exit-102 infra protocol, `-fmad=false` discipline, sequential single-thread `Fold` (oracle order verbatim), `Update` full-copy kernel, BC8 three-case fn qualifiers (Twin-ness propagated callerward through calls), host-driven guard-first loop quartet + per-thread inline-form quartets.

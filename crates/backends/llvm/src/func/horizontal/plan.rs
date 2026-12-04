@@ -67,11 +67,16 @@ impl FnEmit<'_> {
                 if !rungs.horizontal {
                     break;
                 }
-                // A step touching a member's bytes: the group launches before it.
+                // A step touching a member's bytes: the group launches before
+                // it — and a clock read, a loop reading it (clock-order,
+                // `clock-fence`: the group launches at its last member, past
+                // the read).
+                let clock = rungs.clock_fence && self.reads_clock(&seq[j]);
                 if !structural(j)
-                    && open
-                        .iter()
-                        .any(|&i| self.hz_conflict(plan, &acc, &access[i], &access[j]))
+                    && (clock
+                        || open
+                            .iter()
+                            .any(|&i| self.hz_conflict(plan, &acc, &access[i], &access[j])))
                 {
                     self.hz_close(plan, &seq, &acc, &access, &mut open);
                 }

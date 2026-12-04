@@ -55,30 +55,37 @@ pub enum LCode {
     GuardRetInPhiArm,      // L1405
     GuardScrutineeType,    // L1406
     RoutingGuardShape,     // L1407
-    AssignInPhiArm,        // L1408
-    RoutingGuardArms,      // L1409
-    LoopNoExit,            // L1501
-    LoopNoState,           // L1502
-    LoopGuardShape,        // L1503
-    NestedLoopShape,       // L1504
-    BlockArity,            // L1601
-    MapNonArray,           // L1602
-    FoldShape,             // L1603
-    BodyNoValue,           // L1604
-    BodyEffectful,         // L1605
-    ZipNonTuple,           // L1606
-    ZipNonArray,           // L1607
-    ZipSizeMismatch,       // L1608
-    EnumerateNonArray,     // L1609
-    EnumerateOverflow,     // L1610
-    SeqNoValue,            // L1611
-    IotaArgs,              // L1612
-    FillArgs,              // L1613
-    InvalidWiden,          // L1614
-    InvalidExp,            // L1615 (every math builtin: exp, sqrt, sin, cos)
-    InvalidNarrow,         // L1616
-    ReadAnnotation,        // L1617
-    ReadSource,            // L1618
+    // L1408 (an enclosing-`mut` assignment in an arm) is retired: the guard
+    // merges the write (drift-map D8.2, 2026-12-04). The number is not reused.
+    RoutingGuardArms,  // L1409
+    GuardArmNoValue,   // L1410 (ADR-0053 D2)
+    OneLineValue,      // L1411 (ADR-0053 D3)
+    OneLineDefault,    // L1412 (ADR-0053 D3)
+    GuardDoesNothing,  // L1413 (ADR-0053 D2)
+    LoopNoExit,        // L1501
+    LoopNoState,       // L1502
+    LoopGuardShape,    // L1503
+    NestedLoopShape,   // L1504
+    LabelUnknown,      // L1505
+    LabelShadow,       // L1506
+    BlockArity,        // L1601
+    MapNonArray,       // L1602
+    FoldShape,         // L1603
+    BodyNoValue,       // L1604
+    BodyEffectful,     // L1605
+    ZipNonTuple,       // L1606
+    ZipNonArray,       // L1607
+    ZipSizeMismatch,   // L1608
+    EnumerateNonArray, // L1609
+    EnumerateOverflow, // L1610
+    SeqNoValue,        // L1611
+    IotaArgs,          // L1612
+    FillArgs,          // L1613
+    InvalidWiden,      // L1614
+    InvalidExp,        // L1615 (every math builtin: exp, sqrt, sin, cos)
+    InvalidNarrow,     // L1616
+    ReadAnnotation,    // L1617
+    ReadSource,        // L1618
     // ADR-0047: size-generic functions (the L17xx band).
     UnknownSize,     // L1701
     DuplicateSize,   // L1702
@@ -154,12 +161,17 @@ impl LCode {
             LCode::GuardRetInPhiArm => "L1405",
             LCode::GuardScrutineeType => "L1406",
             LCode::RoutingGuardShape => "L1407",
-            LCode::AssignInPhiArm => "L1408",
             LCode::RoutingGuardArms => "L1409",
+            LCode::GuardArmNoValue => "L1410",
+            LCode::OneLineValue => "L1411",
+            LCode::OneLineDefault => "L1412",
+            LCode::GuardDoesNothing => "L1413",
             LCode::LoopNoExit => "L1501",
             LCode::LoopNoState => "L1502",
             LCode::LoopGuardShape => "L1503",
             LCode::NestedLoopShape => "L1504",
+            LCode::LabelUnknown => "L1505",
+            LCode::LabelShadow => "L1506",
             LCode::BlockArity => "L1601",
             LCode::MapNonArray => "L1602",
             LCode::FoldShape => "L1603",

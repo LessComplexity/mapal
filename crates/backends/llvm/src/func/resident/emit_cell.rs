@@ -600,7 +600,7 @@ impl<'a> FnEmit<'a> {
         );
         fe.set_gpu_arms(self.gpu_arms);
         fe.cell_vals = vals;
-        fe.guard_flavor = super::super::GuardFlavor::TaskBody(0);
+        fe.guard_flavor = super::super::GuardFlavor::TaskBody(Some(0));
         fe.device_trap = true;
         fe.emit()
     }

@@ -1,0 +1,77 @@
+fn h0(x: i32, y: i32) -> i32 {
+    (x > -1) -> {
+        -true-> {
+            100 / y -> w;
+            (w > 1) -> {
+                -true-> w;
+                -false-> x;
+            }
+        }
+        -false-> x + y;
+    } -> ret;
+}
+
+fn h1(x: i32, y: i32) -> i32 {
+    (x > 0) -> {
+        -true-> {
+            10 / y -> w;
+            (w > 1) -> {
+                -true-> w;
+                -false-> x;
+            }
+        }
+        -false-> x + y;
+    } -> ret;
+}
+
+fn f(d: i32, e: i32) -> i32 {
+    -7 / e -> q1;
+    (d, q1) -> h0 -> q2;
+    (q2 + q1 + q2 + 1 > 2) -> {
+        -true-> {
+            -7 / q2 -> q3;
+            q1 + q3 + 1
+        }
+        -false-> {
+            (q2, q1) -> h1 -> q4;
+            mut k5: i32 <- 0;
+            mut s6: i32 <- 0;
+            loop {
+                (k5 < 1) -> {
+                    -true-> {
+                        (k5 == 0) -> {
+                            -true-> {
+                                10 / k5 -> q8;
+                                (d + q8 + 1 > 0) -> {
+                                    -true-> {
+                                        q4 - 2
+                                    }
+                                    -false-> {
+                                        d
+                                    }
+                                }
+                            }
+                            -false-> d - 1;
+                        } -> wk5;
+                        s6 + wk5 -> s6;
+                        k5 + 1 -> k5;
+                        -> loop;
+                    }
+                    -false-> s6 -> t7;
+                }
+            }
+            t7 + q4
+        }
+    }
+}
+
+fn main() {
+    () -> time -> t;
+    (t >= 0.0) -> {
+        -true-> 1;
+        -false-> 0;
+    } -> one;
+    (0 * one, -1 * one) -> f -> println;
+    (2 * one, 1 * one) -> f -> println;
+    (-1 * one, -1 * one) -> f -> println;
+}

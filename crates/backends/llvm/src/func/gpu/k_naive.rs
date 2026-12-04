@@ -111,7 +111,17 @@ impl Kernel<'_> {
 
     /// One thread per output cell, `k` walked in order — the correctness path
     /// for any affine site the tiled geometry does not cover.
-    pub(super) fn naive(&mut self, name: &str, threads: u64) {
+    ///
+    /// fill-along-k `k-groups` ([`kgroup_fit`]): `kg > 1` groups a block —
+    /// `threads / kg` cells, thread `tid` the cell
+    /// `tid mod (threads / kg)` of group `q = tid ÷ (threads / kg)`, which
+    /// folds the `q`-th `k / kg` run in order (the split kernel's partition
+    /// `z = q`: its offsets and seed); the partials then meet in shared
+    /// memory and `log₂ kg` levels combine group `q + h` into group `q`
+    /// (`q < h`, `h` halving, a barrier a level) before group 0 stores. Every
+    /// thread of the grid holds a cell (the fit divides the site): the
+    /// barriers are uniform. `kg = 1`: one chain a cell, as before.
+    pub(super) fn naive(&mut self, name: &str, threads: u64, kg: u64) {
         let s = self.site;
         let t = self.t.clone();
         let ix = self.idx;
@@ -128,11 +138,28 @@ impl Kernel<'_> {
                 _ => self.op("urem", &y, self.splitk),
             });
         }
-        let cell0 = self.op("mul", &bx, threads);
-        let cell = self.op("add", &cell0, &tid);
-        let inside = self.tmp();
-        self.line(format!("{inside} = icmp ult {ix} {cell}, {}", s.rows * s.c));
-        self.line(format!("br i1 {inside}, label %body, label %done"));
+        let (w, q) = match kg {
+            1 => (threads, None),
+            g => {
+                let w = threads / g;
+                let q = self.op("udiv", &tid, w);
+                self.z = Some(q.clone());
+                (w, Some(q))
+            }
+        };
+        let lt = match q {
+            Some(_) => self.op("urem", &tid, w),
+            None => tid.clone(),
+        };
+        let cell0 = self.op("mul", &bx, w);
+        let cell = self.op("add", &cell0, &lt);
+        if q.is_some() {
+            self.line("br label %body");
+        } else {
+            let inside = self.tmp();
+            self.line(format!("{inside} = icmp ult {ix} {cell}, {}", s.rows * s.c));
+            self.line(format!("br i1 {inside}, label %body, label %done"));
+        }
         self.out.push_str("body:\n");
         let i = self.op("udiv", &cell, s.c);
         let lane = self.op("urem", &cell, s.c);
@@ -149,7 +176,7 @@ impl Kernel<'_> {
         };
         // A split kernel folds `kc` steps from `z·kc`: the same loop over
         // operands moved `z·kc` along `k` (in bounds: `z·kc + kc ≤ k`).
-        let kc = s.k / self.splitk;
+        let kc = s.k / (self.splitk * kg);
         let abase = base(self, &s.a);
         let abase = self.at_z(abase, kc * s.a.ck);
         let bbase = base(self, &s.b);
@@ -223,6 +250,10 @@ impl Kernel<'_> {
         self.line(format!("{fin} = icmp eq {ix} {kn}, {kc}"));
         self.line(format!("br i1 {fin}, label %store, label %kloop"));
         self.out.push_str("store:\n");
+        let accn = match &q {
+            Some(q) => self.group_tree(&accn, &tid, q, w, kg),
+            None => accn,
+        };
         let cell = if self.col {
             let jr = self.op("mul", &lane, s.rows);
             self.op("add", &jr, &i)
@@ -241,6 +272,59 @@ impl Kernel<'_> {
         }
         self.line("br label %done");
         self.out.push_str("done:\n  ret void\n}\n");
+    }
+
+    /// fill-along-k `k-groups`: thread `tid`'s group partial `acc` combined
+    /// with its cell's other groups — written to shared slot `tid`, then for
+    /// `h = kg/2, …, 1` each group `q < h` adds group `q + h`'s slot (`tid +
+    /// h·w`) to its own and writes it back, a barrier a level: group 0 holds
+    /// `((p₀ + p_h) + …)`, the tree's fixed order. Returns group 0's sum and
+    /// leaves the kernel in the block where only group 0 continues (the
+    /// others branch to `%done`); `z` is cleared, so the store is the plain
+    /// one.
+    fn group_tree(&mut self, acc: &str, tid: &str, q: &str, w: u64, kg: u64) -> String {
+        let (t, ix, e) = (self.t.clone(), self.idx, elem_bytes_of(&self.site.elem));
+        let own_p = self.gep(3, "@mapal_smem", tid);
+        self.line(format!(
+            "store {t} {acc}, ptr addrspace(3) {own_p}, align {e}"
+        ));
+        self.line("call void @llvm.nvvm.barrier0()");
+        let (mut own, mut from) = (acc.to_string(), "store".to_string());
+        let mut h = kg / 2;
+        while h >= 1 {
+            let (add, join) = (format!("kga{h}"), format!("kgb{h}"));
+            let c = self.tmp();
+            self.line(format!("{c} = icmp ult {ix} {q}, {h}"));
+            self.line(format!("br i1 {c}, label %{add}, label %{join}"));
+            self.out.push_str(&format!("{add}:\n"));
+            let oi = self.op("add", tid, h * w);
+            let op = self.gep(3, "@mapal_smem", &oi);
+            let (ov, sum) = (self.tmp(), self.tmp());
+            self.line(format!("{ov} = load {t}, ptr addrspace(3) {op}, align {e}"));
+            self.line(format!("{sum} = fadd {t} {own}, {ov}"));
+            if h > 1 {
+                self.line(format!(
+                    "store {t} {sum}, ptr addrspace(3) {own_p}, align {e}"
+                ));
+            }
+            self.line(format!("br label %{join}"));
+            self.out.push_str(&format!("{join}:\n"));
+            let next = self.tmp();
+            self.line(format!(
+                "{next} = phi {t} [{sum}, %{add}], [{own}, %{from}]"
+            ));
+            if h > 1 {
+                self.line("call void @llvm.nvvm.barrier0()");
+            }
+            (own, from) = (next, join);
+            h /= 2;
+        }
+        let first = self.tmp();
+        self.line(format!("{first} = icmp eq {ix} {q}, 0"));
+        self.line(format!("br i1 {first}, label %kgst, label %done"));
+        self.out.push_str("kgst:\n");
+        self.z = None;
+        own
     }
 
     /// **gemv-stream `vec-cells`: `v` adjacent cells a thread** ([`vec_fit`])

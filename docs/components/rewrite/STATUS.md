@@ -17,6 +17,11 @@ Previous component update: 2026-07-28 · S40 (plan-s40-the-arm-owns-the-loop, ir
 Spec references: category-ir.md §9 (optimization framework; §9.6 verification), §6.1.1 (map fusion). Binding model: DESIGN.md (R1–R6, §1.2 P1–P3, RW1–RW11). Supporting: architecture.md §2.2.6; docs/components/backend-cuda/plans/plan-region-emission.md §Move 1.
 Depends on: ir, interp (dev) Depended on by: backend-llvm, backend-cuda, backend-verilog, cli
 
+## 2026-12-05 update (reconcile)
+
+- Loop replay retires a loop's complete driver region, so a fold whose trip overwrites its accumulator lifts instead of panicking. CSE merges a pair only when its representative is complete before every consumer in `topo_order`, keys arm unused lines by their stamps, and keeps trap-capable twins in their arms. `LiftLoops` drops loop-invariant work it cloned into a body when only the loop read it. Map fusion across arms needs the producer total (`traps_where_written`, ADR-0053 G5).
+- Open: llama compile time +3-4% from the ownership work (measured, not closed).
+
 ## What works
 
 **P4 complete (S12).** Plan+replay rewriter over sealed IR: layer 3 (const fold at oracle-exact wrapping/IEEE semantics + integer/bool identities + proj∘pack/index-of-const/phi-select forwarding), layer 4 (trap-conservative DCE incl. fn-level; CSE value numbering), layer 1 (Map∘Map fusion with synthesized inline bodies + map(id) elimination), fixpoint driver (`rewrite`/`rewrite_with`, MAX_ROUNDS 32, §9.6 report). Whole pipeline property-tested vs the oracle: random program × random input, per-pass and full, R1 (`Done` byte-exact; traps ⊥-identified; classes never cross) + validate-clean + determinism + idempotence. testgen (random Core program generator, trap-free mode included) lives in `tests/testgen/` for P5–P7 differential reuse — **S13: emits `Step::Update` (ADR-0021) and multi-loop shapes**. Two sequential canonical loops per fn are rewritable (S12 per-merge exit attribution). **S13: canonicity + loop replay now delegate to `mapal_ir::CategoryIr::loop_plan`** (`is_canonical` gates on `loop_plan(...).is_some()`, replay reads the same `LoopPlan`) — the BL7 one-source-of-truth loop CFG shared with interp and backend-llvm, replacing the local route-feeder derivation.

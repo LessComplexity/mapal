@@ -8,11 +8,14 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from test_bundle import BundleTests  # noqa: E402,F401  bundle.sh's selection, run with this file (tests/targets.py)
 
 
 class HarnessTests(unittest.TestCase):
@@ -172,6 +175,17 @@ exit 0
                     for binary in self.root.glob(f"*_{name}"):
                         binary.unlink()
 
+    def test_probes_skip_a_magnitude_oracle_built_as_a_program(self):
+        """An older bundle.sh built `<stem>_xabs` (ADR-0040 D2's magnitude oracle) as a program, its `.expect`
+        beside it: the probe section gates and times `<stem>` alone, never the oracle."""
+        self.timing_stubs()
+        for name, out in (("pt_a_64", "42"), ("pt_a_64_xabs", "7")):
+            self.executable(self.root / "test" / f"{name}.host.o", f"printf '{out}\\niter ms=1\\n'")
+            (self.root / "tiles" / f"{name}.expect").write_text(out + "\n")
+        log = self.run_box(True, mode="0", nvcc=True)
+        self.assertIn("probe prog=pt_a_64 face=_default arm=on rep=1", log)
+        self.assertNotIn("pt_a_64_xabs", log)
+
     def test_box_tunes_gates_every_candidate_and_carries_rules_only_programs(self):
         """per-site-choice B5 on stub binaries: the value gate runs every candidate index; one traced tune run per
         tabled stem writes the wisdom; a program whose picks are all candidate 0 is carried; the others time AUTO
@@ -317,8 +331,18 @@ exit 0
                 self.assertEqual("VALIDATION FAILED" in log, phase != "none")
 
     def test_wrapper_retrieves_then_cleans_up_on_success_and_failure(self):
+        # Both CLIs vast_run.sh meets: one with profiles (`--help` lists `--profile`, STUB_PROFILES=1) and vastai
+        # 1.11 (no `--profile`, which it rejects; its stored key is the account's). The `--help` probe is no call.
         self.stub("vastai", '''
-[ "$1" = --profile ] && { echo "profile $2" >> "$STUB_LOG"; shift 2; }
+case "$1" in
+    --help)
+        if [ "$STUB_PROFILES" = 1 ]; then echo 'usage: vastai [-h] [--profile PROFILE] [--raw] command ...'
+        else echo 'usage: vastai [-h] [--url URL] [--raw] [--api-key API_KEY] command ...'; fi
+        exit 0 ;;
+    --profile)
+        [ "$STUB_PROFILES" = 1 ] || { echo "refused --profile $2" >> "$STUB_LOG"; exit 2; }
+        echo "profile $2" >> "$STUB_LOG"; shift 2 ;;
+esac
 echo "vastai $*" >> "$STUB_LOG"
 case "$1 $2" in
     'create instance') echo '{"new_contract":123}' ;;
@@ -340,17 +364,19 @@ case "$command" in
     *) exit 1 ;;
 esac
 ''')
+        self.stub("sleep", ":")  # the destroy re-check's waits: no real rental to wait for
         bundle = self.root / "bundle"
         bundle.mkdir()
         (bundle / "payload").write_text("stub bundle")
-        for rc, mode in ((0, "1"), (7, "1"), (7, "0")):
-            with self.subTest(remote_rc=rc, differential_only=mode):
+        cases = [("1", 0, "1"), ("1", 7, "1"), ("1", 7, "0"), ("0", 0, "1"), ("0", 7, "0")]
+        for profiles, rc, mode in cases:
+            with self.subTest(profiles=profiles, remote_rc=rc, differential_only=mode):
                 self.calls.write_text("")
-                res = self.root / f"res-{rc}-{mode}"
+                res = self.root / f"res-{profiles}-{rc}-{mode}"
                 result = subprocess.run(
                     ["bash", str(HERE / "vast_run.sh"), "456", "test", "sm_89",
                      str(bundle), str(res), "1"],
-                    env={**self.env, "DIFFERENTIAL_ONLY": mode, "REMOTE_RC": str(rc)},
+                    env={**self.env, "DIFFERENTIAL_ONLY": mode, "REMOTE_RC": str(rc), "STUB_PROFILES": profiles},
                     capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
@@ -361,8 +387,13 @@ esac
                 self.assertLess(calls.index("cat /w/results-test.txt"),
                                 calls.index("vastai destroy instance 123 -y"))
                 self.assertNotIn("box_profile.sh", calls)
-                # Every rental call goes through the itur account, never the default profile.
-                self.assertEqual(calls.count("profile itur\n"), calls.count("vastai "))
+                self.assertGreater(calls.count("vastai "), 0)
+                if profiles == "1":
+                    # Every rental call goes through the itur account, never the default profile.
+                    self.assertEqual(calls.count("profile itur\n"), calls.count("vastai "))
+                else:
+                    # A CLI without profiles is never handed one (it refuses the call).
+                    self.assertNotIn("refused --profile", calls)
 
 
 class RuntimeProgramTests(unittest.TestCase):
@@ -389,8 +420,11 @@ class RuntimeProgramTests(unittest.TestCase):
                 progs = sorted(Path(d).glob(f"pt_{tag}_*.mapal"))
                 self.assertEqual(len(progs), 4)
                 for p in progs:
-                    s = p.read_text()
-                    pre, body = s.split("    loop {", 1)
+                    # gen_tiles.py formats what it writes (`mapal fmt`: a map's body spans lines): match the
+                    # statements on single-spaced text.
+                    one = lambda x: re.sub(r"\s+", " ", x)
+                    pre, body = map(one, p.read_text().split("    loop {", 1))
+                    s = one(p.read_text())
                     immutable = re.findall(r"\(t \* \d+ \+ \d+\) % \d+ - \d+ -> widen<f32> -> v; v / [\d.]+ \} -> (\w+);", s)
                     immutable += re.findall(r"krange -> map \{ t -> t % \d+ - \d+ -> widen<f32> -> v; v / [\d.]+ \} -> (\w+);", s)
                     request = re.findall(r"\(\(t \+ it\) \* \d+ \+ \d+\) % [^}]*\} -> (\w+);", s)
@@ -422,7 +456,14 @@ class DefaultFaceBoundTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_every_timed_program_has_k_over_its_longest_fold(self):
-        for f in sorted(self.d.glob("pt_*.mapal")):
+        import sys
+        sys.path.insert(0, str(HERE))
+        from changed import programs
+        # The timed programs as the harness selects them (changed.py): an `_xabs` magnitude oracle is run on the
+        # exact face only, never gated by a K of its own.
+        timed = sorted(p for stem, p in programs(self.d).items() if stem.startswith("pt_"))
+        self.assertIn("pt_pj_m128_n28672_k4096_bf16", [f.stem for f in timed])
+        for f in timed:
             k = self.d / f"{f.stem}.kmax"
             self.assertTrue(k.exists(), f.stem)
             src = f.read_text()
@@ -568,9 +609,10 @@ class MeasureTests(unittest.TestCase):
         (b / "torch_bench.py").write_text(
             "import torch\ndef workload(stem):\n    if stem.startswith('pt_fir_'): return None, ()\n"
             "    raise LookupError(stem)\n")
-        for s in ("cell_8", "cell_8_c.off-x", "pt_epi_64", "pt_fir_9_4", "pt_odd_64", "pt_odd_64_c"):
+        # (`pt_epi_64_xabs`: a magnitude oracle an older bundle.sh built as a program — never a probe)
+        for s in ("cell_8", "cell_8_c.off-x", "pt_epi_64", "pt_epi_64_xabs", "pt_fir_9_4", "pt_odd_64", "pt_odd_64_c"):
             (b / "p" / f"{s}.host.o").touch()
-        for s in ("cell_8", "cell_8_c", "pt_epi_64", "pt_fir_9_4", "pt_odd_64"):
+        for s in ("cell_8", "cell_8_c", "pt_epi_64", "pt_epi_64_xabs", "pt_fir_9_4", "pt_odd_64"):
             (b / "tiles" / f"{s}.expect").write_text("1\n")
         return b
 
@@ -594,6 +636,7 @@ class MeasureTests(unittest.TestCase):
             self.assertIn(want, r.stdout)
         self.assertNotIn("pt_epi_64: no library leg", r.stdout)  # chain_bench's
         self.assertNotIn("pt_fir_9_4: no library leg", r.stdout)  # torch_bench's
+        self.assertNotIn("pt_epi_64_xabs", r.stdout)  # not a probe: box_run.sh never runs it
 
     def test_targets_maps_touched_files_to_test_targets(self):
         t = HERE.parent.parent / "tests/targets.py"
@@ -620,18 +663,28 @@ class MeasureTests(unittest.TestCase):
             "             'sk': '--splitk=2'}[k]\n    if a:\n        args.append(a)\n"
             f"os.execv({str(real)!r}, [{str(real)!r}, *args])\n")
         stub.chmod(0o755)
+        # The cell's shipped split is the rules' (fill-wave, split-price: the part's properties), read off the
+        # emitter's plan record: the forced split equal to it is the shipped build, whatever the rules pick.
+        gen = self.root / "gen"
+        subprocess.run(["python3", str(HERE / "gen_tiles.py"), str(gen)], check=True, capture_output=True)
+        dev = self.root / "cell.dev.ll"
+        subprocess.run([str(real), str(gen / "mm_16x2048x7168.mapal"), "-", "--rewrite", "--target=rtx-4090",
+                        "--host=x86-64-v3", f"--device-out={dev}", "--cands=1"], check=True, capture_output=True)
+        shipped_s = int(re.search(r"^; mapal\.plan .*\bkind=tile .* S=(\d+) ", dev.read_text(), re.M)[1])
+        self.assertNotEqual(shipped_s, 2)  # the arm the stub box run below makes win is not the shipped build
         knobs = self.root / "knobs.json"
-        knobs.write_text(json.dumps({"rtx-4090": {"splitk": [0, 2, 4, 8], "kc": [0, 1], "sk": [0, "a", "b"]}}))
+        splits = [0, 2, 4, 8] + ([shipped_s] if shipped_s not in (0, 2, 4, 8) else [])
+        knobs.write_text(json.dumps({"rtx-4090": {"splitk": splits, "kc": [0, 1], "sk": [0, "a", "b"]}}))
         out = self.root / "s"
-        progs = ["mm_16x2048x7168", "pt_pj_m1_n2048_k7168", "pt_rowsum_2048"]
+        progs = ["mm_16x2048x7168", "pt_pj_m1_n2048_k7168", "pt_ew_2048"]
         env = {"EMIT": str(stub)}
         arms = self.py(HERE / "search.py", "plan", out, knobs, "rtx-4090", *progs, env=env).stdout.split()
         plan = {(r[0], r[2], r[3]): (r[5], r[6]) for r in
                 (l.split("\t") for l in (out / "plan.tsv").read_text().splitlines()[1:])}
-        self.assertEqual(plan[("pt_rowsum_2048", "splitk", "2")][1], "drop")  # no site the knob reaches
+        # pt_ew_2048, an elementwise chain, has no fold: no site any knob reaches.
+        self.assertEqual({st for (p, _, _), (_, st) in plan.items() if p == "pt_ew_2048"}, {"drop"})
         self.assertEqual(plan[("mm_16x2048x7168", "kc", "1")][1], "drop")
-        # (fill-wave ships S=4 on this cell: splitk=4 is the shipped build.)
-        self.assertEqual(plan[("mm_16x2048x7168", "splitk", "4")][1], "drop")
+        self.assertEqual(plan[("mm_16x2048x7168", "splitk", str(shipped_s))][1], "drop")
         self.assertEqual(plan[("mm_16x2048x7168", "splitk", "2")][1], "build")
         self.assertEqual(plan[("mm_16x2048x7168", "sk", "a")], ("on-g-splitk-2", "alias"))
         self.assertIn("rtx-4090:pt_pj_m1_n2048_k7168::splitk=2:geom", arms)
@@ -639,6 +692,11 @@ class MeasureTests(unittest.TestCase):
         # The box run: splitk=2 is 20% (probe) and 10% (cell) faster; nulls 0.5% and 1%.
         probe = {"on": 10.0, "null": 10.05, "on-g-splitk-2": 8.0, "on-g-splitk-4": 9.0, "on-g-splitk-8": 9.5}
         cell = {"": 1.0, ".null": 1.01, ".on-g-splitk-2": 0.9}
+        # The box runs every arm the plan builds; one not timed above runs 5% slower than the shipped build.
+        for (p, _, _), (arm, st) in plan.items():
+            if st == "build":
+                {"mm_16x2048x7168": cell, "pt_pj_m1_n2048_k7168": probe}[p].setdefault(
+                    f".{arm}" if p.startswith("mm_") else arm, 1.05 if p.startswith("mm_") else 10.5)
         lines = ["name, driver_version, x", "NVIDIA X, 570.1, 1"]
         for rep in (1, 2):
             lines += [f"probe prog=pt_pj_m1_n2048_k7168 face=_default arm={a} rep={rep} wall_us=1 "
@@ -796,6 +854,75 @@ class CompetitorTests(unittest.TestCase):
         lines = w.read_text().splitlines()
         self.assertEqual(lines[-1].split('\t')[:4], ['00000000000000bb', '02', '4', '0'])
         self.assertEqual(sum(l.startswith('00000000000000aa') for l in lines), 1)
+
+
+    def test_confirm_pick_decides_on_the_pairs_interval(self):
+        # endcheck-regressions: a noisy program (a fixed +-8 % sequence a process, one 4x outlier) whose pick is 5 %
+        # faster keeps it; an equal pick (+-0.3 %) reverts inside the margin; a 3 % slower pick reverts; a pick 0.3 %
+        # faster, timed tightly (each pair within 0.2 % of it), reverts too — a gain under the margin is not kept (candidate 0 stays the
+        # cross-session default); every decision within CONFIRM_MAX pairs, none before CONFIRM_MIN.
+        root = Path(self.tmp.name)
+        noise = [0.02, -0.08, 0.05, 3.0, -0.03, 0.08, -0.06, 0.01, 0.07, -0.05, 0.0, -0.02, 0.04, -0.07, 0.03]
+        cases = {'00000000000000aa': (0.95, 1.0), '00000000000000bb': (1.0, 0.04), '00000000000000cc': (1.03, 1.0),
+                 '00000000000000dd': (0.997, 0.001)}
+        for key, (gain, scale) in cases.items():
+            d = root / key
+            (d / 'wisdom').mkdir(parents=True)
+            (d / 'wisdom' / 'wisdom-dev-sm120.tsv').write_text(f'{key}\t01\t4\t2\t5\t1\n')
+            exe = d / 'prog'
+            exe.write_text('#!/usr/bin/env python3\nimport os, pathlib\n'
+                           f'c = pathlib.Path("{d}") / "count"\n'
+                           'i = int(c.read_text()) if c.exists() else 0\n'
+                           'c.write_text(str(i + 1))\n'
+                           'last = 0\n'
+                           'for f in pathlib.Path(os.environ["MAPAL_WISDOM"]).glob("wisdom-*.tsv"):\n'
+                           '    for l in f.read_text().splitlines():\n'
+                           '        last = int(l.split("\\t")[3])\n'
+                           f'noise = {noise!r}\n'
+                           f'ms = 10.0 * ({gain} if last else 1.0) * (1 + {scale} * noise[(i // 2) % len(noise)]'
+                           ' * (1 if i % 2 else 0.5))\n'
+                           'print(f"out=[1 iter ms={ms} ]")\n')
+            exe.chmod(0o755)
+            out = subprocess.run(['python3', str(HERE / 'confirm_pick.py'), str(exe), str(d / 'wisdom'),
+                                  f'{key}:2:trial'], capture_output=True, text=True, check=True).stdout.strip()
+            n = int(out.split(' n=')[1].split()[0])
+            self.assertTrue(8 <= n <= 24, out)
+            want = 'keep' if key.endswith('aa') else 'revert'
+            self.assertTrue(out.endswith(want), out)
+
+
+    def test_confirm_pick_challenges_a_trial_that_kept_zero(self):
+        # endcheck-regressions: the trial kept candidate 0 but timed candidate 2 3 % faster (above the 1 % screen):
+        # the program decides — 4 % faster with 2 keeps it (the wisdom's last line picks 2); a candidate the trial
+        # timed 0.5 % faster is not challenged; a revert line (no minima) neither.
+        root = Path(self.tmp.name)
+        wdir = root / 'wisdom'
+        wdir.mkdir()
+        w = wdir / 'wisdom-dev-sm120.tsv'
+        w.write_text('00000000000000aa\t01\t3\t0\t5\t1000\t1010\t970\tk0\tk1\tk2\n'
+                     '00000000000000bb\t02\t2\t0\t5\t1000\t995\tk0\tk1\n'
+                     '00000000000000cc\t03\t2\t0\t0\n')
+        exe = root / 'prog'
+        exe.write_text('#!/usr/bin/env python3\nimport os, pathlib\n'
+                       'last = {}\n'
+                       'for f in pathlib.Path(os.environ["MAPAL_WISDOM"]).glob("wisdom-*.tsv"):\n'
+                       '    for l in f.read_text().splitlines():\n'
+                       '        x = l.split("\\t"); last[x[0]] = int(x[3])\n'
+                       'ms = 10.0 * (0.96 if last["00000000000000aa"] == 2 else 1.0)\n'
+                       'print(f"out=[1 iter ms={ms} ]")\n')
+        exe.chmod(0o755)
+        out = subprocess.run(['python3', str(HERE / 'confirm_pick.py'), str(exe), str(wdir),
+                              '00000000000000aa:0:trial', '00000000000000bb:0:trial', '00000000000000cc:0:trial'],
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(len(out), 1, out)
+        self.assertIn('pick=2 challenge', out[0])
+        self.assertTrue(out[0].endswith('keep'), out)
+        last = [l.split('\t') for l in w.read_text().splitlines() if l.startswith('00000000000000aa')][-1]
+        self.assertEqual(last[3], '2')
+        # evidence.py reads the challenge as a decision after the trial (the trial's pick 0 against its minima).
+        import evidence
+        d = evidence.wisdom_lines(str(w))['00000000000000aa']
+        self.assertEqual((d['pick'], d['trial'], d['ns']), (2, 0, [1000, 1010, 970]))
 
 
 class BoundaryTests(unittest.TestCase):

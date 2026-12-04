@@ -438,6 +438,7 @@ fn footprint_laws_folds_and_host_reads() {
         producer: y,
         reach: affine(1, 0, 1, 0, &[]),
         law: None,
+        distinct: 16,
     }));
     assert!(ez.contains(&mapal_ir::Edge {
         consumer: writer(z),
@@ -445,10 +446,12 @@ fn footprint_laws_folds_and_host_reads() {
         producer: a,
         reach: affine(1, 0, 1, 0, &[]),
         law: Some(y),
+        distinct: 16,
     }));
     // `w` reads `ix`, whose element is a closed form of the index.
     assert_eq!(plan.of(writer(w))[0].producer, ix);
     assert_eq!(plan.of(writer(w))[0].reach, mapal_ir::Reach::Law);
+    assert_eq!(plan.of(writer(w))[0].distinct, 0, "a law reads no bytes");
     // A whole fold reads every cell; `a[3]` one.
     let es = plan.of(writer(s));
     assert_eq!(
@@ -456,7 +459,9 @@ fn footprint_laws_folds_and_host_reads() {
         (a, affine(1, 0, 0, 0, &[(1, 16)]))
     );
     assert_eq!(es[0].reach.rect(16, 0..1, 0..1), Some([0..1, 0..16]));
+    assert_eq!(es[0].distinct, 16);
     assert_eq!(plan.of(writer(a3))[0].reach, affine(1, 3, 0, 0, &[]));
+    assert_eq!(plan.of(writer(a3))[0].distinct, 1);
 }
 
 #[test]

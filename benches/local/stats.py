@@ -7,10 +7,24 @@ For two sets of timings (one per process, interleaved), report:
   - a verdict: "faster" or "slower" only when the interval excludes 1 AND p < 0.05, else
     "no clear difference".
 Standard library only (no SciPy on the bench machines).
+
+endcheck-regressions: timings taken in back-to-back pairs (an ABBA probe's arms at one repetition) also get the
+paired ratio (`paired`, benches/gpu/paired.py: the pairs' Hodges-Lehmann estimate, its exact signed-rank interval and
+the Wilcoxon p), reported beside the unpaired one — a clock state that holds over several processes widens the
+medians' bootstrap ([0.920, 1.037] on llm_dec_b1_l8192_bf16) and cancels in each pair ([0.975, 0.982]).
+CLI: stats.py <results.txt>... --arms <A> <B> [--prog <regex>]: per program, B ÷ A unpaired and paired over the
+`probe` lines' repetitions (> 1: A faster).
 """
+import argparse
 import math
 import random
+import re
 import statistics
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'gpu'))
+from paired import paired_ratio  # noqa: E402
 
 ALPHA = 0.05
 REPS = 10_000
@@ -68,7 +82,44 @@ def compare(competitor, mapal):
     return {"ratio": r, "lo": lo, "hi": hi, "p": p, "verdict": v, "n": [len(competitor), len(mapal)]}
 
 
-def fmt(c):
+def fmt(c, digits=2):
     """`1.27× [1.18, 1.36] p=0.001 faster` (Mapal's verdict)."""
     p = "p<0.001" if c["p"] < 0.001 else f"p={c['p']:.3f}"
-    return f"{c['ratio']:.2f}× [{c['lo']:.2f}, {c['hi']:.2f}] {p} {c['verdict']}"
+    return f"{c['ratio']:.{digits}f}× [{c['lo']:.{digits}f}, {c['hi']:.{digits}f}] {p} {c['verdict']}"
+
+
+def paired(competitor, mapal):
+    """The pairs' ratio competitor ÷ Mapal (one pair an index, taken back to back), its exact interval and p."""
+    r, lo, hi, p = paired_ratio(competitor, mapal)
+    if lo is None:
+        return {"ratio": r, "lo": float("nan"), "hi": float("nan"), "p": p, "verdict": "too few pairs", "n": len(mapal)}
+    v = "faster" if lo > 1 and p < ALPHA else "slower" if hi < 1 and p < ALPHA else "no clear difference"
+    return {"ratio": r, "lo": lo, "hi": hi, "p": p, "verdict": v, "n": len(mapal)}
+
+
+PROBE = re.compile(r'^probe prog=(\S+) face=\S+ arm=(\S+) rep=(\d+) .*?iter ms=\s*([-\d.eE+]+)')
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description='B ÷ A per program: unpaired (medians) and paired (repetitions)')
+    ap.add_argument('results', nargs='+')
+    ap.add_argument('--arms', nargs=2, required=True, metavar=('A', 'B'))
+    ap.add_argument('--prog', default='.')
+    a = ap.parse_args(argv)
+    t = {}
+    for f in a.results:
+        for line in open(f, errors='replace'):
+            m = PROBE.match(line)
+            if m and re.search(a.prog, m[1]) and m[2] in a.arms:
+                t.setdefault(m[1], {}).setdefault(m[2], {})[(f, int(m[3]))] = float(m[4])
+    for prog, arms in sorted(t.items()):
+        if len(arms) < 2:
+            continue
+        x, y = arms[a.arms[0]], arms[a.arms[1]]
+        reps = sorted(set(x) & set(y))
+        u, pr = compare(list(y.values()), list(x.values())), paired([y[r] for r in reps], [x[r] for r in reps])
+        print(f"{prog} {a.arms[1]}/{a.arms[0]} unpaired {fmt(u, 3)} | paired {fmt(pr, 3)} (n={len(reps)})")
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

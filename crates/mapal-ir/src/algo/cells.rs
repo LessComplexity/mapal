@@ -503,6 +503,7 @@ impl CategoryIr {
         };
         let tiles = self.tile_plan_strided(f);
         let folds = self.row_fold(f);
+        let wholes = self.whole_fold(f);
         let moves = self.move_plan(f);
         let cells = self.cell_plan(f);
         let elem = self.elem_plan(f);
@@ -629,8 +630,17 @@ impl CategoryIr {
                             },
                         ));
                     }
+                    // host-issue `unit-numbers`: a whole fold's captured
+                    // array is read at its site's affine address, `k` cells
+                    // of its one row (`whole_fold`); its other captures whole.
+                    let whole = wholes.get(m);
                     for s in 0..captures {
-                        edges.push((s, Some(s), Reach::Whole));
+                        match whole {
+                            Some(w) if w.a.slot == s => {
+                                edges.push((s, Some(s), tile_reach(&w.a, 1, w.k)))
+                            }
+                            _ => edges.push((s, Some(s), Reach::Whole)),
+                        }
                     }
                 }
                 Operation::Index => {
@@ -651,6 +661,11 @@ impl CategoryIr {
                 }
                 _ => {}
             }
+            // The consumer's cells: a map's extent; any other consumer one.
+            let cells = match morph.op {
+                Operation::Map { .. } => len(morph.target),
+                _ => 1,
+            };
             let mut out = Vec::new();
             for (slot, at, reach) in edges {
                 let Some(producer) = read(morph.source, at) else {
@@ -669,6 +684,7 @@ impl CategoryIr {
                         consumer: m,
                         slot,
                         producer: source,
+                        distinct: reach.distinct(cells, len(source)),
                         reach: reach.clone(),
                         law: Some(producer),
                     });
@@ -677,6 +693,7 @@ impl CategoryIr {
                     consumer: m,
                     slot,
                     producer,
+                    distinct: reach.distinct(cells, len(producer)),
                     reach,
                     law: None,
                 });

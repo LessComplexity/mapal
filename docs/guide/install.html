@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Install and run — the Mapal guide</title>
+<meta name="description" content="Build Mapal, run a first program in the interpreter and compiled, and set up an editor.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="index.html">
+<link rel="next" href="arrow.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>2 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html" aria-current="page">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 2 of 15">
+<a href="index.html" rel="prev">← <span class="t">Introduction</span><span class="s">Previous</span></a>
+<span class="of">Chapter 2 of 15</span>
+<a href="arrow.html" rel="next"><span class="t">The arrow</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:13%"></i></div>
+<h1>Install and run</h1>
+<!-- guide:content begin -->
+<p class="lede">Mapal is built from source. This chapter gets you from nothing to a program you compiled yourself.</p>
+<h2>What you need</h2>
+<p>A recent <a href="https://www.rust-lang.org/tools/install">Rust toolchain</a> and <code>clang</code>. Compiling for an NVIDIA GPU also uses LLVM's <code>opt</code> and <code>llc</code>, and running there needs CUDA and an NVIDIA GPU; the CPU needs none of that.</p>
+<!-- code:hl begin lang=shell class=shell --><pre class="shell" data-lang="shell"><code><span class="mp-function">git</span> clone https://github.com/LessComplexity/mapal.git
+<span class="mp-keyword">cd</span> mapal
+<span class="mp-function">cargo</span> build <span class="mp-parameter">--release</span> <span class="mp-parameter">-p</span> mapal-cli <span class="mp-parameter">-p</span> mapal-rt
+<span class="mp-keyword">export</span> PATH=<span class="mp-string">"<span class="mp-global">$PWD</span>/target/release:<span class="mp-global">$PATH</span>"</span>   <span class="mp-comment"># so that `mapal` works from any folder</span></code></pre><!-- code:hl end -->
+<p>That builds two things: <code>mapal</code>, the command-line tool, and the small runtime library every compiled program links with. There is no packaged release yet.</p>
+
+<h2>Your first program</h2>
+<p>Save this as <code>hello.mapal</code>:</p>
+<!-- mapal:hl begin id=src-hello src=docs/guide/programs/hello.mapal show=inline title="Hello" --><figure class="hl-demo" id="src-hello"><pre class="hl" id="src-hello-src"><code><span class="mp-comment">// Every program starts at `main`.</span>
+<span class="mp-keyword">fn</span> <span class="mp-function-declaration">main</span><span class="mp-punctuation">(</span><span class="mp-punctuation">)</span> <span class="mp-punctuation">{</span>
+    <span class="mp-comment">// A piece of text flows into println, which prints it on a line of its own.</span>
+    <span class="mp-string">"Hello, Mapal!"</span> <span class="mp-arrow">-&gt;</span> <span class="mp-builtin">println</span><span class="mp-punctuation">;</span>
+<span class="mp-punctuation">}</span></code></pre><figcaption><span>Hello — <a href="https://github.com/LessComplexity/mapal/blob/main/docs/guide/programs/hello.mapal"><code>docs/guide/programs/hello.mapal</code></a>, 5 lines</span><button type="button" class="hl-copy" data-copy="src-hello-src" data-eol="1">Copy</button></figcaption></figure><!-- mapal:hl end -->
+<p>Run it two ways:</p>
+<!-- exposition:gen id=out-hello kind=cmd file=docs/guide/programs/hello.mapal cmds="run --interp|run" begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal run --interp hello.mapal</span>
+Hello, Mapal!
+<span class="prompt">$ </span><span class="cmd">mapal run hello.mapal</span>
+Hello, Mapal!</code></pre></div>
+<!-- exposition:gen end -->
+<p><code>mapal run --interp</code> runs the program in the <strong>interpreter</strong>: simple and slow, and the reference for what every program means. Plain <code>mapal run</code> <strong>compiles</strong> it to machine code for your computer and runs that. They print the same thing; whenever you are unsure what a program should do, the interpreter has the answer.</p>
+<p>To keep the compiled program, build it instead:</p>
+<!-- exposition:gen id=out-hello-build kind=build file=docs/guide/programs/hello.mapal begin -->
+<div class="io"><pre class="out term"><code><span class="prompt">$ </span><span class="cmd">mapal build hello.mapal -o hello</span>
+wrote hello.ll hello [target=native]
+<span class="prompt">$ </span><span class="cmd">./hello</span>
+Hello, Mapal!</code></pre></div>
+<!-- exposition:gen end -->
+<p><code>hello.ll</code> is the LLVM code the compiler wrote on its way; <code>hello</code> is an ordinary executable.</p>
+
+<h2 id="editors">Editors</h2>
+<p>Neovim and VS Code (or Cursor) get highlighting, formatting and the language server: errors as you type, go to definition, hover, rename and completion. Neither is published to a registry yet, so both load from the repository: follow the <a href="https://github.com/LessComplexity/mapal/blob/main/editors/vscode/README.md">VS Code guide</a> or the <a href="https://github.com/LessComplexity/mapal/blob/main/editors/nvim/README.md">Neovim guide</a>. To try lines one at a time without a file, there is <a href="tools.html#repl">a REPL</a>.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="index.html"><span>Previous</span><b>Introduction</b></a>
+<a class="next" href="arrow.html"><span>Next</span><b>The arrow</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

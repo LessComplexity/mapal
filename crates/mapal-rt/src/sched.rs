@@ -60,6 +60,11 @@ pub(crate) struct TaskBuild {
     pub(crate) dependents: Vec<usize>,
     pub(crate) deps: u32,
     pub(crate) pinned: bool,
+    /// `pin-task`: compute-bound at one lane a physical core
+    /// (`mapal_par_core_lanes`) — its lanes are pinned while they run it.
+    pub(crate) core_lanes: bool,
+    /// ADR-0054: the task's descriptor (`mapal_par_place`).
+    pub(crate) desc: crate::place::Desc,
 }
 
 /// A task while the run executes (plan-s50 P2).
@@ -80,6 +85,11 @@ pub(crate) struct TaskRt {
     pub(crate) def: TaskDef,
     pub(crate) dependents: Box<[usize]>,
     pub(crate) pinned: bool,
+    pub(crate) core_lanes: bool,
+    /// ADR-0054: the descriptor, and whether its lanes interleave over the
+    /// domains (`place::spreads`, decided at seal).
+    pub(crate) desc: crate::place::Desc,
+    pub(crate) spread: bool,
     pub(crate) deps_left: AtomicU32,
     /// A [`TaskState`] discriminant.
     pub(crate) state: AtomicU8,
@@ -156,6 +166,9 @@ pub(crate) struct Pool {
     pub(crate) pending: AtomicUsize,
     /// Spin iterations an executor burns before it parks. `0` = park at once.
     pub(crate) spin: u32,
+    /// ADR-0054: each worker's home and the spread order (the default mode
+    /// of a pool of two or more lanes on a readable topology).
+    pub(crate) place: Option<crate::place::PlaceState>,
 }
 
 /// How long the HOST spins before sleeping, and when it must not spin at all.
@@ -199,9 +212,14 @@ pub(crate) fn spin_iters(threads: usize) -> u32 {
     }) {
         return forced;
     }
-    let cores = thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(1);
+    // The process's CPUs, read once — not the caller's mask, which a
+    // core-lanes task (or `MAPAL_PIN=static`) narrows to one CPU.
+    static CORES: OnceLock<usize> = OnceLock::new();
+    let cores = *CORES.get_or_init(|| {
+        thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+    });
     // `Pool::new` spawns `threads - 1` workers and the host is the last
     // executor, so `threads` IS the runnable count.
     if threads <= cores { 8192 } else { 0 }
@@ -296,7 +314,13 @@ pub(crate) fn slice_ranges(def: TaskDef, threads: usize) -> Vec<(i64, i64)> {
         let blocks = usize::try_from((def.n as u64).div_ceil(def.slice_elems as u64))
             .unwrap_or(usize::MAX)
             .max(1);
-        let wanted = threads.saturating_mul(def.oversub.max(1) as usize).max(1);
+        // cpu-track: the pieces are cut for the lanes the task wakes (`width`),
+        // not the whole pool — `oversub` is pieces a lane.
+        let lanes = match def.width {
+            0 => threads,
+            w => (w as usize).min(threads),
+        };
+        let wanted = lanes.saturating_mul(def.oversub.max(1) as usize).max(1);
         let per = (blocks / wanted).max(1);
         blocks.div_ceil(per)
     } else {
@@ -394,14 +418,38 @@ pub(crate) fn thread_count(
 }
 
 pub(crate) fn configured_threads() -> usize {
-    let mapal_par = std::env::var("MAPAL_PAR").ok();
-    let available = thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(1);
-    thread_count(mapal_par.as_deref(), available, cgroup_quota())
+    // Read once: `available_parallelism` is the calling thread's affinity mask,
+    // which a core-lanes task narrows to one CPU while it runs (`pin-task`).
+    static THREADS: OnceLock<usize> = OnceLock::new();
+    *THREADS.get_or_init(|| {
+        let mapal_par = std::env::var("MAPAL_PAR").ok();
+        let available = thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1);
+        thread_count(mapal_par.as_deref(), available, cgroup_quota())
+    })
 }
 
 pub(crate) fn global_pool() -> Arc<Pool> {
     static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| Pool::new(configured_threads())).clone()
+    POOL.get_or_init(|| {
+        let threads = configured_threads();
+        let pool = Pool::new(threads);
+        // `MAPAL_PIN=static` (the step-4 arm) / `claim`: the host is the global
+        // pool's last lane, pinned for life to the lane order's first CPU (or
+        // its claimed one, `topo.rs`).
+        // By default nothing is pinned here: a lane holds a CPU only while it
+        // runs a core-lanes task (`pin-task`). After the pool is made: a pinned
+        // thread's `available_parallelism` is its own mask (one CPU), which the
+        // pool's spin budget must not read.
+        if threads > 1
+            && crate::topo::pin_mode().for_life()
+            && let Some(cpu) =
+                crate::topo::life_cpu(crate::topo::machine_order(), threads - 1, threads)
+        {
+            crate::topo::pin_current(cpu);
+        }
+        pool
+    })
+    .clone()
 }

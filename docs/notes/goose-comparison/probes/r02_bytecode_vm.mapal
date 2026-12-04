@@ -1,0 +1,48 @@
+// r02: a stack-machine bytecode interpreter with integer dispatch: the
+// `interp` / `calc` shape of Goose's suite in miniature, over a fixed array.
+// Behaviour probe only (goose-compare report).
+// Opcodes: 0 = push the next word, 1 = add, 2 = multiply, anything else = halt.
+// Today's Core form: integer-discriminant routing is out of Core (L1409), so
+// each opcode's effect is selected by value guards and one boolean guard routes.
+// Program: (3 + 4) * 5. Result: traps (exit 101), not 35: the loop's exit value
+// `stack[sp - 1]` is in the exit cone, which ADR-0016 evaluates on every trip,
+// and on the first trip sp = 0. r02b makes that read total and prints 35.
+fn run<n>(code: [i32; n]) -> i32 {
+    n -> iota -> map {
+        i -> 0
+    } -> zeros;
+    mut stack: [i32; n] <- zeros;
+    mut pc: i32 <- 0;
+    mut sp: i32 <- 0;
+    loop {
+        (code[pc] < 3) -> {
+            -true-> {
+                code[pc] -> op;
+                op -> {
+                    -0-> sp;
+                    -_-> sp - 2;
+                } -> at;
+                op -> {
+                    -0-> code[pc + 1];
+                    -1-> stack[sp - 2] + stack[sp - 1];
+                    -_-> stack[sp - 2] * stack[sp - 1];
+                } -> val;
+                stack[at] <- val;
+                op -> {
+                    -0-> sp + 1;
+                    -_-> sp - 1;
+                } -> sp;
+                op -> {
+                    -0-> pc + 2;
+                    -_-> pc + 1;
+                } -> pc;
+                -> loop;
+            }
+            -false-> stack[sp - 1] -> ret;
+        }
+    }
+}
+
+fn main() {
+    [0, 3, 0, 4, 1, 0, 5, 2, 9] -> run -> println;
+}

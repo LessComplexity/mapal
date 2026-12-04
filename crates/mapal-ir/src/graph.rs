@@ -297,6 +297,13 @@ pub struct CategoryIr {
     pub(crate) facts: crate::facts::Facts,
     /// ADR-0041 D1: each float product's admitted set, where it is not `{f32}`.
     pub(crate) precision: SecondaryMap<MorphismId, Precision>,
+    /// clock-order: each morphism an inlining copied, the call sites it was
+    /// copied through, outermost first ([`CategoryIr::inlined_at`]); absent
+    /// where the morphism is written in its function itself.
+    pub(crate) inlined_at: SecondaryMap<MorphismId, std::sync::Arc<[u32]>>,
+    /// ADR-0053 step 2b: each morphism's guard arms and each lowered guard's
+    /// site ([`CategoryIr::arm_at`], [`CategoryIr::guard_site`]).
+    pub(crate) stamps: crate::stamp::ArmStamps,
     /// ADR-0045 D5: the directory a relative `read` path resolves against —
     /// the program's source directory, recorded by the driver at compile
     /// time (`None`: the working directory at run time).
@@ -393,5 +400,26 @@ impl CategoryIr {
     pub fn with_data_dir(mut self, dir: Option<String>) -> Self {
         self.data_dir = dir;
         self
+    }
+
+    /// clock-order: the call sites an inlining copied `m` through, outermost
+    /// first — each the `loc.start` of a `Call` in the text of the function
+    /// that held it (the first in `m`'s own function, each next in the
+    /// callee the one before it named). Empty where `m` is written in its
+    /// function itself.
+    pub fn inlined_at(&self, m: MorphismId) -> &[u32] {
+        self.inlined_at.get(m).map_or(&[], |s| s)
+    }
+
+    /// clock-order: where the text of `m`'s function runs `m` — its call
+    /// sites ([`Self::inlined_at`]) followed by its own `loc.start`. Compared
+    /// lexicographically, two positions order as the program's text runs
+    /// them: an inlined callee's work at its call site, a clock read inside
+    /// the callee at its place there. A morphism written in its function
+    /// itself is `[loc.start]`.
+    pub fn text_pos(&self, m: MorphismId) -> Vec<u32> {
+        let mut at = self.inlined_at(m).to_vec();
+        at.push(self.morphisms[m].loc.start);
+        at
     }
 }

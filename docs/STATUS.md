@@ -7,12 +7,12 @@ the latest numbers: [results](performance/results.md).
 
 |                     |                                                                                                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Language core       | working: pipelines, top-level bindings, size-generic functions and types, guards, loops, `map` / `fold` / `zip` / `enumerate`, tuples, structs, fixed arrays |
+| Language core       | working: pipelines, top-level bindings, size-generic functions and types, guards (value, string and one-line, with effects in an arm), labeled blocks, loops, `map` / `fold` / `zip` / `enumerate`, tuples, structs, fixed arrays |
 | Numbers             | `i32`, `i64`, `u8`, `f32`, `f64`; `bf16` / `f16` storage; `exp`, `sqrt`, `sin`, `cos`; reduced-precision products opt-in (`: tf32 \| f32`, `: bf16 \| f32`)   |
 | Effects             | `print` / `println`, `time`, `read`                                                                                                                             |
 | Interpreter         | working: _defines_ the language; every backend is tested against it                                                                                            |
 | CPU backend (LLVM)  | working: threading, vectorization, cache blocking                                                                                                               |
-| GPU backend (CUDA)  | working: value gates pass on the RTX 5080, RTX 3090, A100, RTX 4090 and H100 ([results](performance/results.md)); tensor cores, `wgmma` / TMA where the part has them |
+| GPU backend (NVPTX) | working (in the LLVM crate; the CUDA C++ crate is standalone, not used by the CLI): value gates pass on the RTX 5080, RTX 3090, A100, RTX 4090 and H100 ([results](performance/results.md)); tensor cores, `wgmma` / TMA where the part has them |
 | FPGA backend        | not started                                                                                                                                                     |
 | Placement           | rules over physical properties decide today; the machine model ([ADR-0050](decisions/ADR-0050-the-machine-model-placement-by-one-cost-model.md)) is being built, off by default until measured                                       |
 | Command-line tool   | `mapal build`, `run`, `test`, `dump-ir`, `fmt`, `lsp`                                                                                                           |
@@ -21,12 +21,27 @@ the latest numbers: [results](performance/results.md).
 | CI                  | `cargo fmt` + the full suite on Linux and macOS, per push; a skipped LLVM differential fails the run                                                            |
 
 **Checked against the interpreter.** On the default face, compiled values are checked against the interpreter within
-the stated bound, in whatever order the compiler chose. In the development modes (the exact faces,
-[ADR-0049](decisions/ADR-0049-correctness-is-the-flow-and-the-bound.md)) every compiled program is checked to
-print exactly what the interpreter prints, for the examples and for programs from the random generator, at any
-thread count and on any device: the mode for testing and debugging.
+the stated bound, in whatever order the compiler chose. Past the range of the composed bound
+([ADR-0040](decisions/ADR-0040-default-float-face.md) amendment) a comparison over a past value decides from both
+operands' values and is undecided only where they compare either way; a decided guard runs its gated arm aside and
+selects the join of both arms; values no realization takes below zero are clamped; a print is widened by its own
+format. Still open: an integer or bool a decided guard selects is taken on the exact face. In the development modes
+(the exact faces, [ADR-0049](decisions/ADR-0049-correctness-is-the-flow-and-the-bound.md)) every compiled program is
+checked to print exactly what the interpreter prints, for the examples and for programs from the random generator, at
+any thread count and on any device: the mode for testing and debugging.
 
-**Not in the language yet:** recursion, sum types, pattern matching, strings beyond printing and file paths,
+**Landed 2026-12-05.** String guard arms and labeled blocks are in Core
+([ADR-0052](decisions/ADR-0052-labeled-blocks-and-string-guards-in-core.md)). Guard arms may act
+([ADR-0053](decisions/ADR-0053-effectful-guard-arms.md), slice 1): effects, one-line and chained guards, arm
+membership is lexical, work written before a guard runs where written (G5), an unused value in an arm is the warning
+L1414. An arm may write an enclosing `mut` and the arrow back works in a one-arm guard (drift map D8). Work after a clock
+read stays after it (clock-order). Per-task CPU placement replaces the global pin
+([ADR-0054](decisions/ADR-0054-per-task-cpu-placement.md), proposed). The machine graph
+([ADR-0055](decisions/ADR-0055-compilation-is-the-map-onto-the-machine-graph.md)) is accepted; its work is open
+(drift map D1-D3). Open: ADR-0053 slice 2 onward (an arm that acts and gives the guard's value, L1404), `trip_split` on
+flag-form loops, the spec patches of step 6.
+
+**Not in the language yet:** recursion, sum types, pattern matching, strings beyond printing, file paths and string guard arms,
 closures, dynamic arrays, modules. Functions generic over number formats are in progress
 ([ADR-0051](decisions/ADR-0051-format-generics-to-and-widen.md): `x -> to<bf16>`, `x -> widen<f32>`).
 

@@ -6,7 +6,7 @@
 //! emission is the OFF arm's, byte for byte.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -138,10 +138,14 @@ fn norm_src(p: &NormProg) -> String {
     )
 }
 
-fn close(a: &str, b: &str, tol: f64) -> bool {
+/// A printed value `a` of the default face against the exact face's `b`:
+/// [`mapal_ir::face_admits`] with the bound a relative `tol` of the exact
+/// value, `past` the line's composed bound's (`emu::past_lines`: the
+/// values a value past the range may take).
+fn close(a: &str, b: &str, tol: f64, past: Option<&mapal_ir::FaceValues>) -> bool {
     a == b
         || match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) => (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-30),
+            (Ok(x), Ok(y)) => mapal_ir::face_admits(x, y, tol * y.abs().max(1e-30), past),
             _ => false,
         }
 }
@@ -165,9 +169,10 @@ fn check(clang: &str, p: &NormProg) -> Cover {
     let formatted = mapal_syntax::format_source(&src).expect("formats");
     assert_eq!(formatted, src, "the generator writes formatted source");
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let want = rr.output.clone();
+    let past = emu::past_lines(&bounds);
     let mut c = Cover {
         programs: 1,
         ..Cover::default()
@@ -223,9 +228,9 @@ fn check(clang: &str, p: &NormProg) -> Cover {
                     assert_eq!(got, want, "{face} {mode:?}\n{src}");
                     continue;
                 }
-                for (a, b) in got.lines().zip(want.lines()) {
+                for ((a, b), past) in got.lines().zip(want.lines()).zip(&past) {
                     assert!(
-                        close(a, b, 2f64.powi(-16)),
+                        close(a, b, 2f64.powi(-16), emu::token_past(past, 1, 0).as_ref()),
                         "{face} {mode:?}: {a} vs {b}\n{src}"
                     );
                 }

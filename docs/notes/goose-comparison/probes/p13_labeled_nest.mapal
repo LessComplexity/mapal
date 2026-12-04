@@ -1,0 +1,30 @@
+fn grid(n: i32) -> i32 {
+    mut i: i32 <- 0;
+    mut j: i32 <- 0;
+    mut sum: i32 <- 0;
+    :rows {
+        (i < n) -> {
+            -true-> {
+                0 -> j;
+                :cols {
+                    (j < n) -> {
+                        -true-> {
+                            sum + i * j -> sum;
+                            j + 1 -> j;
+                            -> :cols;
+                        }
+                        -false-> {
+                            i + 1 -> i;
+                            -> :rows;
+                        }
+                    }
+                }
+            }
+            -false-> sum -> ret;
+        }
+    }
+}
+
+fn main() {
+    4 -> grid -> println;
+}

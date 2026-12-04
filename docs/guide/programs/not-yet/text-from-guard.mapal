@@ -1,0 +1,9 @@
+// Choosing a piece of text with a guard.
+fn main() {
+    3 -> x;
+    (x > 2) -> {
+        -true-> "big";
+        -false-> "small";
+    } -> word;
+    word -> println;
+}

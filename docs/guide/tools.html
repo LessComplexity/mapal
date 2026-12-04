@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>Tools — the Mapal guide</title>
+<meta name="description" content="The REPL, the formatter, the tester and the language server.">
+<link rel="stylesheet" href="../guide/guide.css">
+<link rel="prev" href="status.html">
+<link rel="next" href="next.html">
+<script>try{var t=localStorage.getItem("mapal-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the chapter</a>
+<header class="top">
+<a class="brand" href="../index.html" aria-label="Mapal, home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" focusable="false"><g fill="none" stroke="#14B8A6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 22 H42"/><path d="M22 58 H42"/><path d="M42 22 V58"/><path d="M42 40 H60"/><circle cx="14" cy="22" r="7"/><circle cx="14" cy="58" r="7"/><circle cx="67" cy="40" r="7" fill="#14B8A6"/></g></svg><span>Mapal</span></a>
+<nav aria-label="Site"><a href="../guide/index.html" aria-current="page">Guide</a><a href="../language-exposition.html">Exposition</a><a href="../architecture-map.html">Architecture</a><a href="https://github.com/LessComplexity/mapal">GitHub</a></nav>
+<button type="button" class="themebtn" id="themebtn">Light theme</button>
+</header>
+<div class="page">
+<nav class="side" aria-label="Guide chapters">
+<details id="chapters" open><summary>Chapters <span>14 of 15</span></summary>
+<ol>
+<li><a href="index.html">Introduction</a></li>
+<li><a href="install.html">Install and run</a></li>
+<li><a href="arrow.html">The arrow</a></li>
+<li><a href="dataflow.html">Thinking in dataflow</a></li>
+<li><a href="values.html">Values and functions</a></li>
+<li><a href="map-fold.html">map and fold</a></li>
+<li><a href="guards.html">Guards</a></li>
+<li><a href="loops.html">Loops and labels</a></li>
+<li><a href="types.html">Top-level values, types and generic functions</a></li>
+<li><a href="math-files.html">Math, files and number formats</a></li>
+<li><a href="compile.html">From code to a running program</a></li>
+<li><a href="cpu-gpu.html">One program, CPU and GPU</a></li>
+<li><a href="status.html">Backends and where things stand</a></li>
+<li><a href="tools.html" aria-current="page">Tools</a></li>
+<li><a href="next.html">Where next</a></li>
+</ol>
+<p class="keys"><kbd>←</kbd> <kbd>→</kbd> move between chapters</p>
+</details>
+</nav>
+<main class="chapter" id="main">
+<nav class="pager-top" aria-label="Chapter 14 of 15">
+<a href="status.html" rel="prev">← <span class="t">Backends and where things stand</span><span class="s">Previous</span></a>
+<span class="of">Chapter 14 of 15</span>
+<a href="next.html" rel="next"><span class="t">Where next</span><span class="s">Next</span> →</a>
+</nav>
+<div class="meter" aria-hidden="true"><i style="width:93%"></i></div>
+<h1>Tools</h1>
+<!-- guide:content begin -->
+<p class="lede">Everything comes in one command, <code>mapal</code>. Run it with no arguments to list every command and option.</p>
+<h2 id="repl">The REPL</h2>
+<p><code>mapal repl</code> is a prompt on the interpreter. Type an expression, a named value or a function, and it answers at once. <code>:load</code> brings in a file's functions; <code>:help</code> lists the rest.</p>
+<!-- exposition:gen id=repl kind=repl file=docs/guide/programs/repl-session.txt begin -->
+<div class="io"><div class="io-h">A session <span>mapal repl</span></div><pre class="out term"><code><span class="prompt">mapal&gt; </span><span class="cmd">2 + 3 * 4</span>
+14
+<span class="prompt">mapal&gt; </span><span class="cmd">[1.5, 2.0, 4.0] -&gt; prices</span>
+prices = [1.5, 2, 4]
+<span class="prompt">mapal&gt; </span><span class="cmd">prices -&gt; map { p -&gt; p * 2.0 } -&gt; doubled</span>
+doubled = [3, 4, 8]
+<span class="prompt">mapal&gt; </span><span class="cmd">doubled[2]</span>
+8
+<span class="prompt">mapal&gt; </span><span class="cmd">fn twice(x: f64) -&gt; f64 { x * 2.0 }</span>
+defined twice
+<span class="prompt">mapal&gt; </span><span class="cmd">prices[0] -&gt; twice</span>
+3
+<span class="prompt">mapal&gt; </span><span class="cmd">:load generic.mapal</span>
+loaded 1 item(s) from generic.mapal: average
+<span class="prompt">mapal&gt; </span><span class="cmd">[2.0, 4.0, 9.0] -&gt; average</span>
+5</code></pre></div>
+<!-- exposition:gen end -->
+<h2>Formatting</h2>
+<p>There is one layout for Mapal source: four-space indents and brace bodies on their own lines. The formatter applies it, so you never argue about style.</p>
+<!-- code:hl begin lang=shell class=shell --><pre class="shell" data-lang="shell"><code><span class="mp-function">mapal</span> fmt program.mapal            <span class="mp-comment"># format in place</span>
+<span class="mp-function">mapal</span> fmt <span class="mp-parameter">--check</span> program.mapal    <span class="mp-comment"># only check; fails if it would change anything</span>
+<span class="mp-function">mapal</span> fmt <span class="mp-parameter">--stdout</span> program.mapal   <span class="mp-comment"># print the formatted text, leave the file alone</span></code></pre><!-- code:hl end -->
+<h2>Testing</h2>
+<p><code>mapal test file.mapal</code> compiles the program, runs it, runs the interpreter, and compares them. When a compiled program and the interpreter disagree, that is a compiler bug worth <a href="https://github.com/LessComplexity/mapal/issues">reporting</a>.</p>
+<h2>The language server</h2>
+<p><code>mapal lsp</code> is the language server your editor starts for you (see <a href="install.html#editors">Editors</a>): errors as you type, go to definition, hover, rename, completion and highlighting.</p>
+<!-- guide:content end -->
+<nav class="pager" aria-label="Previous and next chapter">
+<a class="prev" href="status.html"><span>Previous</span><b>Backends and where things stand</b></a>
+<a class="next" href="next.html"><span>Next</span><b>Where next</b></a>
+</nav>
+</main>
+</div>
+<footer class="site">Every program output on these pages was printed by the real compiler when the page was built.</footer>
+<script src="guide.js"></script>
+</body>
+</html>

@@ -79,3 +79,11 @@ Cheapest close when it matters: one `identity.rs` case asserting a bracketed pro
 reason about token order.
 
 DESIGN as-built deltas are recorded in DESIGN §3.1/§3.2/§4.1/§5/§11 and the shipped plan. S12: conservative DCE, no constant dedup, Debug-only `RewriteResult`, cumulative report, per-merge exit attribution. S27 made Inline default-first. S27b adds LiftLoops immediately after it; fixpoint interleaving is load-bearing for matmul4.
+
+## Added 2026-12-05 — replay, CSE and fusion under guard ownership
+
+| Morphism | Signature | Realizing code | State |
+| --- | --- | --- | --- |
+| loop replay retires the complete driver region | a fold whose trip overwrites its accumulator without reading it lifts instead of panicking replay | `crates/mapal-rewrite/src/replay/loops.rs:reconstruct_lifted_loop` | built |
+| CSE value scope with arm stamps | a pair merges only when its representative is complete before every consumer of the value it replaces in `topo_order`; objects are keyed by the stamps of every arm unused-line writer; two objects meeting in `guard_scope`'s shared key key apart when their `arm_traps` stamps differ | `crates/mapal-rewrite/src/graph_rewrites.rs:value_scope`, `crates/mapal-rewrite/src/graph_rewrites.rs:guard_scope` | built |
+| `analyze_map_fusion` under G5 | a producer written in other arms than its consumer (`arm_at` differs) fuses only when total (`traps_where_written`) | `crates/mapal-rewrite/src/functor_laws.rs:analyze_map_fusion` | built |

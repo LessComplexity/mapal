@@ -13,5 +13,6 @@ mod ledger;
 mod precedence;
 mod recovery;
 mod stages;
+mod strings_labels;
 
 use self::helpers::*;

@@ -1,0 +1,6 @@
+# path_plan of every function of every committed program (+1 scratch reproducer), before (tree at the step-2 state) vs after (path-dag); plan = tasks + checkpoints
+arm	programs	plans	programs_with_a_cyclic_plan	cyclic_plans_before	acyclic_plans_changed	cyclic_plans_after	plans_cut_by_stage	plans_merged
+raw	502	6375	87	208	0	0	208	0
+nostatic	502	6262	88	199	0	0	198	0
+shipped	502	6172	86	197	0	0	197	0
+# review (2026-11-29, review.tsv): after the review's two fixes (host-clock wait by topo position too; the stage split across a clock read), 18,805 of 18,809 plans equal this after-state; the 4 that move are examples/llama.mapal's main (3 arms) and the scratch reproducer

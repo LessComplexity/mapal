@@ -185,7 +185,7 @@ pub(crate) fn check(case: &Case, got: &str, want: &str) -> bool {
                 Some(t) => t[i.min(t.len() - 1)],
                 None => 1e-4 * a.abs().max(b.abs()).max(1.0),
             };
-            (a - b).abs() <= tol
+            mapal_ir::face_admits(*a, *b, tol, None)
         })
 }
 

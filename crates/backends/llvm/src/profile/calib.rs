@@ -171,6 +171,7 @@ impl DeviceQuery {
             mem_clock_khz: self.mem_clock_khz,
             mem_bus_bits: self.mem_bus_bits,
             schedulers: 4,
+            reg_alloc_unit: 256,
             bar_cycles: bar_cycles_of_cc(self.cc),
             mma_tf32_per_clk: mma_rates_of_cc(self.cc)[0],
             mma_half_per_clk: mma_rates_of_cc(self.cc)[1],

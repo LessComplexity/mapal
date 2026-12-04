@@ -284,7 +284,7 @@ pub(crate) fn site_rungs(
     let priced = arms.on.row_split
         || profile
             .gpu()
-            .is_none_or(|g| crate::rules::row_split_pays(g, bytes));
+            .is_none_or(|g| crate::rules::row_split_pays(g, bytes, r.host_issue));
     crate::GpuRungs {
         row_split: r.row_split && priced,
         ..r
@@ -401,7 +401,9 @@ mod k_split;
 mod k_streamk;
 mod k_tiled;
 mod k_wgmma_ws;
+mod k_window;
 mod kernel_geom;
+mod kgroup_plan;
 mod launch_lines;
 mod launch_rules;
 mod mma_plan;
@@ -412,6 +414,7 @@ mod split_plan;
 mod tests;
 #[cfg(test)]
 mod walk_arms;
+mod window_plan;
 
 pub(crate) use self::cand_plan::{launch_for, plan_cands, plan_shape};
 use self::cand_plan::{plan_pick, resized};
@@ -443,6 +446,7 @@ pub(crate) use self::kernel_geom::{
     fma_constraints, fma_layout, fma_streams, fnv_text, kernel_module, lowered_text, lsu_per_panel,
     mma_widths, panel_excess,
 };
+pub(crate) use self::kgroup_plan::{kgroup_fit, kgroup_launch};
 use self::launch_lines::{KERNEL_RUNGS, k_fill, plan_line};
 pub(crate) use self::launch_lines::{fill_grid, launch_in, launch_in_rules};
 pub(crate) use self::launch_rules::{
@@ -468,6 +472,7 @@ use self::split_plan::{
 };
 #[cfg(test)]
 pub(crate) use self::walk_arms::WALK_ARMS;
+pub(crate) use self::window_plan::{WinTile, win_sched, window_fit};
 
 #[cfg(test)]
 use self::combine_plan::streamk_priced;

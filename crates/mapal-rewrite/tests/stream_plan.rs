@@ -318,3 +318,170 @@ fn stream_facts_on_generated_attention() {
         assert!(c.get(k).copied().unwrap_or(0) > 0, "{k}: {c:?}");
     }
 }
+
+/// endcheck-regressions: `unit_plan`'s panel batch (F2) on drawn decode
+/// attention is its query group — a block of more rows than one KV head's
+/// queries would read several `b` panels as one. One query a KV head
+/// (`g = 1`: `kc[(r·kv + h / 1)·d + i]`, `h / 1` folded away) is a plain
+/// tile site, no radix digit, whose column operand moves with its row
+/// coefficient (`ci ≠ 0`): one panel a row. Before the fix such a group's
+/// panel was the whole group (122 rows at 122 KV heads), and the stream
+/// offered `b = 2` blocks that printed the last heads wrong. `kv` KV heads
+/// not a power of two.
+#[test]
+fn panel_is_the_query_group_on_drawn_decode() {
+    use proptest::prelude::*;
+    use proptest::strategy::{Strategy, ValueTree};
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let draw = (
+        (3u64..200),
+        prop::sample::select(vec![1u64, 2, 4, 8]),
+        prop::sample::select(vec![64u64, 128, 2048]),
+        prop::sample::select(vec![32u64, 64, 128]),
+    );
+    let mut c = std::collections::BTreeMap::<&str, u64>::new();
+    for _ in 0..32 {
+        let (kv, g, l, d) = draw.new_tree(&mut runner).unwrap().current();
+        let src = decode_src(kv * g, g, l, d, l - 2);
+        let ir = lower(&src);
+        let f = ir.entry();
+        let groups = &ir.unit_plan(f).groups;
+        let grp = groups
+            .iter()
+            .find(|u| u.rows == kv * g)
+            .unwrap_or_else(|| panic!("kv={kv} g={g}: no group of its rows\n{src}"));
+        let want = g.min(1 << (kv * g).trailing_zeros());
+        assert_eq!(grp.panel, want, "kv={kv} g={g} l={l} d={d}\n{src}");
+        // The case the fix covers: a plain site whose column operand moves
+        // with its row.
+        let plain_moving = grp.members.iter().any(|m| {
+            matches!(&m.kind, mapal_ir::UnitKind::Tile(t)
+                if t.radix.as_ref().is_none_or(|r| r.b.is_none()) && t.b.ci != 0)
+        });
+        if g == 1 {
+            assert!(
+                plain_moving,
+                "kv={kv}: no plain moving column operand\n{src}"
+            );
+        }
+        *c.entry(if plain_moving {
+            "plain moving"
+        } else {
+            "radix panels"
+        })
+        .or_default() += 1;
+        *c.entry(["", "g1", "g2", "", "g4", "", "", "", "g8"][g as usize])
+            .or_default() += 1;
+    }
+    eprintln!("panel drawn: {c:?}");
+    for k in ["plain moving", "radix panels", "g1", "g4"] {
+        assert!(c.get(k).copied().unwrap_or(0) > 0, "{k}: {c:?}");
+    }
+}
+
+/// A model's decode step's attention (`pt_llm_dec_*`'s): `h` query heads,
+/// one query row each, in groups of `g` sharing a KV head, against `l`
+/// cached keys of width `d` masked past position `p`.
+fn decode_src(h: u64, g: u64, l: u64, d: u64, p: u64) -> String {
+    let kv = h / g;
+    testgen::formatted(format!(
+        "fn main() {{
+    {hd} -> iota -> iq;
+    iq -> map {{ t -> (t * 7 + 13) % 9 - 4 -> widen<f32> -> x; x / 4.0 }} -> q;
+    {kd} -> iota -> ik;
+    ik -> map {{ t -> (t * 5 + 3) % 7 - 3 -> widen<f32> -> x; x / 4.0 }} -> kc;
+    ik -> map {{ t -> (t * 3 + 1) % 11 - 5 -> widen<f32> -> x; x / 4.0 }} -> vc;
+    {hl} -> iota -> rhl;
+    {h} -> iota -> rh;
+    {l} -> iota -> rl;
+    {d} -> iota -> rd;
+    {hd} -> iota -> rhd;
+    rhl -> map {{ e ->
+        e / {l} -> hh;
+        e % {l} -> r;
+        (r <= {p}) -> {{
+            -true-> {{
+                (0.0, rd) -> fold {{ acc, i -> acc + q[hh * {d} + i] * kc[(r * {kv} + hh / {g}) * {d} + i] }} -> dt;
+                dt / 2.0
+            }}
+            -false-> -1000000000.0;
+        }}
+    }} -> s;
+    rh -> map {{ hh -> (-1000000000.0, rl) -> fold {{ acc, r -> s[hh * {l} + r] -> se; (se > acc) -> {{ -true-> se; -false-> acc; }} }} }} -> mx;
+    rhl -> map {{ e -> s[e] - mx[e / {l}] -> exp }} -> pe;
+    rh -> map {{ hh -> (0.0, rl) -> fold {{ acc, r -> acc + pe[hh * {l} + r] }} }} -> den;
+    rhd -> map {{ e ->
+        e / {d} -> hh;
+        e % {d} -> i;
+        (0.0, rl) -> fold {{ acc, r -> acc + pe[hh * {l} + r] * vc[(r * {kv} + hh / {g}) * {d} + i] }} -> av;
+        av / den[hh]
+    }} -> att;
+    att[0] -> println;
+    att[{last}] -> println;
+}}
+",
+        hd = h * d,
+        kd = l * kv * d,
+        hl = h * l,
+        last = h * d - 1,
+    ))
+}
+
+/// mojo-gaps `lane-stream`: a one-row group is a stream group — a decode
+/// step's attention (`pt_decode_1024_256`: one query row `s = q·Kᵀ` over the
+/// cache's 1024 keys, `o = sᵀ·V`), whose `P·V` reads the one score row at
+/// row stride 0, and every generated one-query attention (`n = 1`: the
+/// scores, the extreme, `exp`, the sum, `P·V`) whose many-row form is one.
+#[test]
+fn one_row_groups_stream() {
+    use proptest::strategy::{Strategy, ValueTree};
+    let ir = lower(&bench("pt_decode_1024_256"));
+    let f = ir.entry();
+    let sp = ir.stream_plan(f);
+    let g = sp
+        .groups
+        .iter()
+        .find(|g| ir.unit_plan(f).groups[g.group].rows == 1)
+        .unwrap_or_else(|| panic!("{sp:?}"));
+    assert_eq!(g.axis, 1024);
+    assert_eq!(g.roles.len(), 2);
+    assert_eq!(g.roles[0], StreamRole::Produce);
+    assert!(matches!(g.roles[1], StreamRole::Consume { .. }), "{g:?}");
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut c = std::collections::BTreeMap::<&str, u64>::new();
+    for _ in 0..400 {
+        let mut p = testgen::flash_strategy()
+            .new_tree(&mut runner)
+            .unwrap()
+            .current();
+        if p.heads > 0 || p.form != 0 {
+            continue;
+        }
+        let many = {
+            p.n = 4;
+            let ir = lower(&testgen::flash_src(&p));
+            ir.stream_plan(ir.entry()).groups.len()
+        };
+        p.n = 1;
+        let src = testgen::flash_src(&p);
+        let ir = lower(&src);
+        let f = ir.entry();
+        let sp = ir.stream_plan(f);
+        *c.entry("programs").or_default() += 1;
+        if many == 0 {
+            continue;
+        }
+        assert_eq!(sp.groups.len(), many, "{sp:?}\n{src}");
+        for g in &sp.groups {
+            assert_eq!(ir.unit_plan(f).groups[g.group].rows, 1);
+            assert!(
+                g.roles
+                    .iter()
+                    .any(|r| matches!(r, StreamRole::Consume { .. }))
+            );
+            *c.entry("one-row groups").or_default() += 1;
+        }
+    }
+    eprintln!("one-row stream groups: {c:?}");
+    assert!(c.get("one-row groups").copied().unwrap_or(0) > 10, "{c:?}");
+}

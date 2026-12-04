@@ -74,6 +74,7 @@ impl<'a> FnEmit<'a> {
             tile_i: subrows,
             tile_kc: self.profile.tile_kc(&site.elem),
             packed: None,
+            panel_jt0: None,
             contract_flag: self.fp_flags(&site.elem),
         };
         let (lo, hi) = self.bulk_bounds(n);
@@ -121,6 +122,10 @@ impl<'a> FnEmit<'a> {
         jb: &str,
         a_base: &Option<String>,
     ) {
+        if !self.gpu_arms.off.window_ssa {
+            self.emit_tile_window_block_ssa(site, ctx, jb, a_base);
+            return;
+        }
         // Seed splat: one constant-TJ lane loop per subrow.
         for r in 0..ctx.tile_i {
             let (seed_head, seed_body, seed_done) = (self.label(), self.label(), self.label());

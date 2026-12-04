@@ -27,7 +27,7 @@ impl<'a> FnEmit<'a> {
         // The rung arms (S65 `by-ref` decides the frame's layout): the host and
         // every task read the same ones.
         host.gpu_arms = arms;
-        let par = std::rc::Rc::new(super::super::frame::ParOrder::new(plan));
+        let par = std::rc::Rc::new(super::super::frame::ParOrder::new(ir, f, plan));
         host.par = Some(par.clone());
         host.perf_timing = perf_timing;
         // The host runs once per program, so its blocks may go to the arena.
@@ -42,12 +42,17 @@ impl<'a> FnEmit<'a> {
         // %Frame, ptr %frame, …`, so nothing below this line changes.
         let frame_bytes = llt_bytes(&frame.struct_llt());
         if host.heap_block(frame_bytes) {
-            let align = llt_align(&frame.struct_llt());
+            let align = frame.align;
             host.allocas.push_str(&format!(
                 "  %frame = call ptr @mapal_rt_alloc(i64 {frame_bytes}, i64 {align})\n"
             ));
-        } else {
+        } else if frame.pads.is_empty() {
             host.allocas.push_str("  %frame = alloca %Frame\n");
+        } else {
+            host.allocas.push_str(&format!(
+                "  %frame = alloca %Frame, align {}\n",
+                frame.align
+            ));
         }
         host.materialize_frame_slots();
         host.allocate_frame_packs();
@@ -64,11 +69,14 @@ impl<'a> FnEmit<'a> {
                 assigned.insert(m, ());
             }
             if task.pinned {
-                let first = *members.first().expect("task has a member");
-                let first_topo = topo
-                    .iter()
-                    .position(|&candidate| candidate == first)
-                    .expect("task member is in topo") as u32;
+                // Where it starts (clock-order: a gated arm's work at its
+                // `Phi`, `PathPlan::run_at`).
+                let first_topo = plan.run_at[task_id];
+                let first = topo[first_topo as usize];
+                assert!(
+                    members.contains(&first),
+                    "a pinned task starts at one of its members"
+                );
                 pinned.insert(
                     first,
                     PinnedEmit {
@@ -156,10 +164,38 @@ impl<'a> FnEmit<'a> {
                 }
             }
         }
+        // clock-order: `path_plan`'s holds (`Task::release`) — each task held
+        // at registration, released by the host right after the loop or the
+        // call it waits for (its fence). `--gpu-off=clock-fence` (a
+        // measurement arm) launches them free.
+        let hold = !host.gpu_arms.off.clock_fence;
+        let gated = host.gated.clone();
+        let fence_of = |at: u32| -> MorphismId {
+            let m = topo[at as usize];
+            let op = ir.morphism(m).expect("morphism resolves").op;
+            assert!(
+                (matches!(op, Operation::LoopEnter)
+                    || matches!(op, Operation::Call(_)) && ir.reads_clock(m))
+                    && !gated.contains_key(m),
+                "a clock fence is an ungated loop's LoopEnter or a call reading the clock"
+            );
+            m
+        };
+        let mut released: SecondaryMap<MorphismId, Vec<usize>> = SecondaryMap::new();
+        for (task_id, task) in plan.tasks.iter().enumerate() {
+            if let Some(at) = task.release.filter(|_| hold) {
+                released
+                    .entry(fence_of(at))
+                    .expect("live key")
+                    .or_default()
+                    .push(task_id);
+            }
+        }
         host.host = Some(HostEmit {
             checkpoints,
             pinned,
             pre_loop,
+            released,
         });
 
         if let Some(t) = &in_llt
@@ -203,7 +239,7 @@ impl<'a> FnEmit<'a> {
                     return None;
                 }
                 let record = host.tile_plan.as_ref()?.sites.get(*site)?;
-                if !packing_site(record, profile, host.contract) {
+                if !packing_site(record, profile, host.contract) || host.panel_split_site(record) {
                     return None;
                 }
                 // The pack's range is j-tiles, a different axis in different
@@ -227,6 +263,33 @@ impl<'a> FnEmit<'a> {
             .enumerate()
             .map(|(k, (task_id, ..))| (*task_id, plan.tasks.len() + k))
             .collect();
+        // clock-order: a pack is its site's own work, so it keeps the site's
+        // clock order — held to the site's fence (`Task::fence`: the last
+        // host loop or call reading the clock that the site's work is
+        // written past), whether the site is held, pinned or waits for a task
+        // that is (the pack waits only for what writes its bytes); and a
+        // pinned site's run waits for its pack (the runtime requires every
+        // dependency of a pinned task done).
+        let mut held_packs: Vec<usize> = Vec::new();
+        for (task_id, ..) in &packed_sites {
+            let pack_id = pack_task_of[task_id];
+            let site = &plan.tasks[*task_id];
+            if let Some(at) = site.fence.filter(|_| hold) {
+                held_packs.push(pack_id);
+                let emit = host.host.as_mut().expect("host emit");
+                emit.released
+                    .entry(fence_of(at))
+                    .expect("live key")
+                    .or_default()
+                    .push(pack_id);
+            }
+            if site.pinned {
+                let emit = host.host.as_mut().expect("host emit");
+                if let Some(pin) = emit.pinned.values_mut().find(|pin| pin.task == *task_id) {
+                    pin.len += 1;
+                }
+            }
+        }
 
         host.line(format!(
             "%h = call ptr @mapal_par_begin(i32 {})",
@@ -254,6 +317,20 @@ impl<'a> FnEmit<'a> {
                 TaskKind::Split { n, .. } => (1, *n),
                 TaskKind::Seq { morphisms } => (0, morphisms.len().max(1) as u64),
             };
+            // cpu-track `panel-split`: the slice space is panel-major.
+            let panels = match &task.kind {
+                TaskKind::Split { site, .. } => host
+                    .tile_plan
+                    .as_ref()
+                    .and_then(|plan| plan.sites.get(*site))
+                    .filter(|site| host.panel_split_site(site))
+                    .cloned(),
+                TaskKind::Seq { .. } => None,
+            };
+            let n = panels
+                .as_ref()
+                .filter(|_| kind == 1)
+                .map_or(n, |site| host.panel_units(site));
             // plan-s50 P3 — DO NOT DISPATCH WHAT CANNOT PAY FOR ITS OWN WAVE.
             //
             // A dispatch buys one lane's share of the task and costs a whole
@@ -284,13 +361,29 @@ impl<'a> FnEmit<'a> {
             // both inputs are compile-time facts — the recorded reuse structure
             // and the profile's tile factors. The lane count is NOT an input;
             // the runtime multiplies `oversub` by however many lanes it has.
-            let (min_slice, oversub) = match &task.kind {
-                TaskKind::Split { site, .. } => host
+            let (min_slice, oversub) = match (&task.kind, &panels) {
+                // cpu-track `panel-split`: one register block of rows of a panel
+                // is the quantum, and two pieces a lane: each slice packs every
+                // panel it touches (more pieces re-pack more panels), but the
+                // first slices of a wave run cold — 185–410 µs against 120–140
+                // warm for a quarter panel at 1024² (MAPAL_TRACE_SLICES) — and
+                // the second piece lets a lane that finished early take a late
+                // lane's (1024²: 0.50 against 0.93 ms at one piece a lane;
+                // 2048², 4096²: null).
+                (_, Some(_)) if kind == 1 => (profile.tile_i(), 2),
+                (TaskKind::Split { site, .. }, _) => host
                     .tile_plan
                     .as_ref()
                     .and_then(|plan| plan.sites.get(*site))
-                    .map_or((0, 0), |site| host.slice_sizing(site)),
-                TaskKind::Seq { .. } => (0, 0),
+                    .map_or_else(
+                        // cpu-track `move-nest`: whole move panels a slice; panels
+                        // share nothing across a slice boundary, so cutting finer
+                        // is free and gives stealing something to steal (the
+                        // `Invariant` reuse's four pieces a lane, `slice_sizing`).
+                        || host.move_quantum(*site, n).map_or((0, 0), |q| (q, 4)),
+                        |site| host.slice_sizing(site),
+                    ),
+                (TaskKind::Seq { .. }, _) => (0, 0),
             };
             // plan-s50 P0: a packed site's own body is now `@task{id}_slice`;
             // `@task{id}` no longer exists, because the wrapper it named is gone.
@@ -305,10 +398,80 @@ impl<'a> FnEmit<'a> {
             } else {
                 0
             };
+            // cpu-track `core-lanes`: a panel-split tile is compute-bound on one
+            // lane (its roofline: flops over the lane's FMA rate past its bytes
+            // over the lane's stream rate), so an SMT sibling adds no FMA issue
+            // and halves the core's L2: it runs one executor a physical core. The
+            // runtime's fence admits a width-`W` task's lanes `0..W` *and the
+            // host* (which helps at the join), and the host holds the lane
+            // order's first core — so `W = cores − 1` lanes (review: at
+            // `W = cores` lane `cores − 1` sat on the host core's sibling, the
+            // trace's two 3.6 ms pieces on core 0 against ~1.0 ms elsewhere;
+            // mm4096 0.97 [0.95, 0.97] of `W = cores`, the others null).
+            // `pin-task`: the registration says so (`mapal_par_core_lanes`),
+            // and the runtime pins each lane to its own core only while it
+            // runs this task — no other task, and no process for life. Off
+            // (`--gpu-off=core-lanes`): the whole pool, nothing pinned.
+            // `core-shared`: a shared-pack tile is the same micro-kernel, its
+            // one-lane roofline the same test (mm1024's whole-pool tile:
+            // 0.64 ms one lane a core, pinned while it runs, against 0.74 on
+            // the pool unpinned and 0.65 every lane pinned for life).
+            let shared = (!host.gpu_arms.off.core_shared && pack_task_of.contains_key(&task_id))
+                .then(|| match &task.kind {
+                    TaskKind::Split { site, .. } => host
+                        .tile_plan
+                        .as_ref()
+                        .and_then(|plan| plan.sites.get(*site))
+                        .cloned(),
+                    TaskKind::Seq { .. } => None,
+                })
+                .flatten();
+            let core_site = panels.clone().or(shared);
+            let core_width = match (&core_site, profile.dispatch, profile.cores()) {
+                (Some(site), Some(cost), Some(cores))
+                    if kind == 1 && !host.gpu_arms.off.core_lanes && cores < cost.lanes =>
+                {
+                    let flops = 2u64
+                        .saturating_mul(site.rows)
+                        .saturating_mul(site.c)
+                        .saturating_mul(site.k);
+                    let bytes = crate::profile::tile_bytes(site.rows, site.c, site.k, &site.elem);
+                    let compute =
+                        flops / cost.flops_per_ns.max(1) >= bytes / cost.bytes_per_ns.max(1);
+                    // A narrower width already decided stands (its lanes
+                    // are one a core too).
+                    let lanes = (cores - 1).max(1);
+                    compute.then_some(if width == 0 || width > lanes {
+                        lanes
+                    } else {
+                        width
+                    })
+                }
+                _ => None,
+            };
+            let width = core_width.unwrap_or(width);
             host.line(format!(
                 "call void @mapal_par_task(ptr %h, i32 {task_id}, i32 {kind}, ptr {body}, i64 {n}, i32 {}, i64 {min_slice}, i32 {oversub}, i32 {width})",
                 task.rank
             ));
+            if core_width.is_some() {
+                host.line(format!(
+                    "call void @mapal_par_core_lanes(ptr %h, i32 {task_id})"
+                ));
+            }
+            // ADR-0054: the task's placement descriptor — the roofline's
+            // serial ns, bytes and bound the width rule read (a split task
+            // the facts estimate; `--gpu-off=place-desc`: none, every task on
+            // the order's prefix).
+            if kind == 1
+                && !host.gpu_arms.off.place_desc
+                && let Some((ns, bytes, compute)) = host.task_desc(task)
+            {
+                host.line(format!(
+                    "call void @mapal_par_place(ptr %h, i32 {task_id}, i64 {ns}, i64 {bytes}, i32 {})",
+                    u32::from(compute)
+                ));
+            }
         }
         for (task_id, tiles, pack_bytes) in &packed_sites {
             let pack_id = pack_task_of[task_id];
@@ -333,6 +496,14 @@ impl<'a> FnEmit<'a> {
                 host.line(format!("call void @mapal_par_pin(ptr %h, i32 {task_id})"));
             }
         }
+        for (task_id, task) in plan.tasks.iter().enumerate() {
+            if task.release.is_some() && hold {
+                host.line(format!("call void @mapal_par_hold(ptr %h, i32 {task_id})"));
+            }
+        }
+        for pack_id in &held_packs {
+            host.line(format!("call void @mapal_par_hold(ptr %h, i32 {pack_id})"));
+        }
         for (after, task) in plan.tasks.iter().enumerate() {
             for &before in &task.deps {
                 host.line(format!(
@@ -344,7 +515,24 @@ impl<'a> FnEmit<'a> {
             let pack_id = pack_task_of[task_id];
             // The pack reads the same operand the matmul does, so it waits on
             // exactly what the matmul waited on — and the matmul now waits on it.
-            for &before in &plan.tasks[*task_id].deps {
+            // cpu-track `pack-deps`: on what writes the bytes it reads.
+            let writers = (!host.gpu_arms.off.pack_deps)
+                .then(|| pack_writers(&host, plan, *task_id))
+                .flatten();
+            let mut deps = writers.unwrap_or_else(|| plan.tasks[*task_id].deps.clone());
+            // clock-order: and on the clock reads the site waits for (every
+            // clock task before a task is its dependency, `path_plan`): the
+            // pack of a site written after `t0` runs after it, inside the
+            // bracket (`--gpu-off=clock-fence`: bytes only).
+            if hold {
+                for &d in &plan.tasks[*task_id].deps {
+                    if ir.clock_task(&plan.tasks[d]) && !deps.contains(&d) {
+                        deps.push(d);
+                    }
+                }
+                deps.sort_unstable();
+            }
+            for &before in &deps {
                 host.line(format!(
                     "call void @mapal_par_dep(ptr %h, i32 {before}, i32 {pack_id})"
                 ));
@@ -402,7 +590,9 @@ impl<'a> FnEmit<'a> {
                 let wait = task
                     .deps
                     .iter()
-                    .map(|&task| WaitEntry {
+                    .copied()
+                    .chain(pack_task_of.get(&task_id).copied())
+                    .map(|task| WaitEntry {
                         task,
                         threshold: None,
                     })
@@ -453,4 +643,62 @@ impl<'a> FnEmit<'a> {
         ));
         out
     }
+}
+
+/// cpu-track `pack-deps`: the tasks a packed site's pack must wait on — those
+/// the tile task waits on (transitively) whose members write the bytes `b`
+/// reads (`access_plan` writes against `slot_byte_sources`, by storage class)
+/// — or `None` (the tile task's own dependencies) where a byte source has no
+/// such writer (the host walk makes it: the tile task's dependencies order it).
+///
+/// Only a predecessor of the tile task can make the bytes it reads. A writer
+/// of `b`'s storage class that runs after the product — an in-place `Update`
+/// of `b` reading the product (`mut c <- b; c[q] <- y[r]`, a WAR on `b`) —
+/// already waits on the tile task, which waits on the pack: the pack waiting
+/// on it is a cycle in the registration (the program hangs; review of
+/// cpu-track, `tests/panel_split.rs` draws the shape).
+fn pack_writers(host: &FnEmit<'_>, plan: &PathPlan, task_id: usize) -> Option<Vec<usize>> {
+    let TaskKind::Split { site: m, .. } = &plan.tasks[task_id].kind else {
+        return None;
+    };
+    let site = host.tile_plan.as_ref()?.sites.get(*m)?;
+    let source = host.ir.morphism(*m)?.source;
+    let access = host.ir.access_plan(host.f);
+    // The tile task's transitive predecessors in the registration.
+    let mut before = vec![false; plan.tasks.len()];
+    let mut stack = plan.tasks[task_id].deps.clone();
+    while let Some(t) = stack.pop() {
+        if !std::mem::replace(&mut before[t], true) {
+            stack.extend(plan.tasks[t].deps.iter().copied());
+        }
+    }
+    let mut deps: Vec<usize> = Vec::new();
+    for o in host.ir.slot_byte_sources(source, site.b.slot) {
+        let writers: Vec<usize> = plan
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|&(t, _)| before[t])
+            .filter(|(_, task)| {
+                let members: &[MorphismId] = match &task.kind {
+                    TaskKind::Split { site, .. } => std::slice::from_ref(site),
+                    TaskKind::Seq { morphisms } => morphisms,
+                };
+                members
+                    .iter()
+                    .any(|&w| access.writes(w).iter().any(|&x| access.shares(x, o)))
+            })
+            .map(|(t, _)| t)
+            .collect();
+        if writers.is_empty() {
+            return None;
+        }
+        for t in writers {
+            if !deps.contains(&t) {
+                deps.push(t);
+            }
+        }
+    }
+    deps.sort_unstable();
+    Some(deps)
 }

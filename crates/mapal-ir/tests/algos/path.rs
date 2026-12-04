@@ -111,10 +111,9 @@ fn path_diamond_has_independent_maps_and_dataflow_join() {
     assert!(!plan.is_single_path());
 }
 
-/// plan-s49. Every consumer of a `PathPlan` needs it to be a DAG; the backend
-/// silently demotes a cyclic plan to a fully sequential emission
-/// (`llvm/src/lib.rs::path_plan_is_acyclic`), and `path_plan`'s own
-/// `debug_assert` is compiled out of release. So assert it here.
+/// plan-s49. Every consumer of a `PathPlan` needs it to be a DAG; `path_plan`
+/// asserts it on every build (`path_dag` repairs a cycle of the first
+/// grouping). Tests state it independently of that assertion.
 pub(super) fn assert_acyclic(plan: &PathPlan) {
     let mut remaining: Vec<usize> = plan.tasks.iter().map(|t| t.deps.len()).collect();
     let mut order: Vec<usize> = remaining

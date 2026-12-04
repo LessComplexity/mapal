@@ -1,0 +1,12 @@
+# Entry (`main`) plans that were cyclic before path-dag — the only plans the backend reads. Before: HEAD d671a479's path_plan (identical in the step-2 tree).
+# tasks: plan tasks; scc: tasks on the one dependency cycle (strongly connected); unranked: tasks Kahn's order never reached (the SCC and everything after it), left at rank 0 in release builds;
+# the backend then dropped the whole plan (`catch_unwind` + `path_plan_is_acyclic`): sequential CPU emission, no stream chains on a GPU target. After: tasks, components cut by stage, tasks merged.
+# cause: fanout = a scalar component before and after a bulk task (one scalar producer read by a fold's captures and a later map's captures); fence = clock fence keyed on source position over an inlined callee's morphisms.
+program	arm	tasks_before	scc_tasks	scc_morphisms	scc_ops	unranked_before	tasks_after	cut	merged	cause	timed
+crates/backends/llvm/tests/structure/llama_tiny_readable.mapal	nostatic	152	4	30	Fold 2, Pair 22, Add 2, Div 2, Mul 1, Index 1	7	153	1	0	fanout (rms_norm inlined)	no (test program)
+crates/backends/llvm/tests/structure/llama_tiny_readable.mapal	shipped	139	26	570	Map 13, Fold 2, Pair 549, Add 2, Div 2, Mul 1, Index 1	30	149	2	0	fanout (rms_norm inlined)	no (test program)
+examples/llama.mapal	nostatic	678	579	2127	Map 374, Pair 1582, Proj 148, Index 19, Fold 1, Iota 1, Read 1, TimeMs 1	581	857	5	0	fanout + fence (prefill forward inlined between submitted and first_token_time)	GPU build only (benches/model): GPU text identical before/after
+examples/llama.mapal	shipped	642	549	2191	Map 374, Pair 1646, Proj 148, Index 19, Fold 1, Iota 1, Read 1, TimeMs 1	551	853	7	0	fanout + fence	GPU build only: GPU text identical
+examples/softmax.mapal	nostatic	9	2	11	Fold 1, Pair 10	8	11	1	0	fanout (softmax inlined on an array literal)	no
+scratch:fence_inline.mapal	nostatic	9	5	7	Map 2, Pair 4, TimeMs 1	7	9	0	0	fence (an inlined callee's map inside the bracket)	no (reproducer)
+# review (2026-11-29, review.tsv): the stage split now also cuts a scalar component with work on both sides of a clock read. examples/llama.mapal's main gains one piece in each arm (raw 13 tasks, 1 cut; nostatic 858 tasks, 6 cut; shipped 854 tasks, 8 cut), GPU text still identical; every other committed plan unchanged

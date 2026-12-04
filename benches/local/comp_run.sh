@@ -4,8 +4,10 @@
 # 85 C, the timed CPUs under 10 % busy, every process pinned to CPUS. Legs do not depend on Mapal's commit: matrix.py takes
 # each leg from the newest results file that timed it. TORCH_MODES / COMP_LEGS pick the legs (empty: all; `none`:
 # skip that harness).
-# usage: comp_run.sh <bundle> <results file> [reps] -- <stem>...   (BENCH_LOCK, TORCH_PY; CPUS=0-7)
+# usage: comp_run.sh <bundle> <results file> [reps] -- <stem>...   (BENCH_LOCK, TORCH_PY; CPUS=0-7; MOJO_LEGS: the
+# hand-written Mojo harness, below)
 set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=$(cd "$1" && pwd); OUT=$2; REPS=${3:-30}; shift 3; [ "${1:-}" = -- ] && shift
 LOCK=${BENCH_LOCK:?BENCH_LOCK}; CPUS=${CPUS:-0-7}
 mkdir -p "$(dirname "$OUT")"; OUT=$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")
@@ -28,5 +30,10 @@ cd "$B" || exit 1
     torch_bench.py "$REPS" vals "$@" 2> "$OUT.torch.err" | grep -E '^torch ' >> "$OUT"
 [ "${COMP_LEGS:-}" = none ] || taskset -c "$CPUS" env COMP_LEGS="${COMP_LEGS:-}" "$TORCH_PY" comp_bench.py "$REPS" vals \
     "$@" 2> "$OUT.comp.err" | grep -E '^comp ' >> "$OUT"
+# hand-written Mojo (benches/gpu/mojo_bench.py, the repo's copy: it builds from benches/gpu/mojo/ into MOJO_BUILD —
+# run it once with MOJO_BUILD_ONLY=1 before a timed pass so nothing builds inside one). MOJO_LEGS=<leg,...> (`all`:
+# every leg) switches it on; unset, the harness is skipped.
+[ -z "${MOJO_LEGS:-}" ] || taskset -c "$CPUS" env MOJO_LEGS="${MOJO_LEGS/#all/}" "$TORCH_PY" \
+    "$ROOT/benches/gpu/mojo_bench.py" "$REPS" vals "$@" 2> "$OUT.mojo.err" | grep -E '^comp ' >> "$OUT"
 echo "== comp_run end $(date -u +%FT%TZ) tctl=$(tctl)C" >> "$OUT"
 flock -u 9

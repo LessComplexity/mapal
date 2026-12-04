@@ -103,6 +103,122 @@ fn main() { 7 -> map3 -> r; r[2] -> println; }
     assert_eq!(op_count(&out.ir, |op| op == Operation::Update), 0);
 }
 
+/// A trip that overwrites the accumulator without reading it (`c * 2 -> t`):
+/// the accumulator's state view sits outside the SCC, read only by the exit
+/// route. The lift retires it with the loop (replay used to rebuild it as a
+/// view of the retired merge and panic: "feeder … is not mapped").
+#[test]
+fn overwritten_accumulator_lifts_to_fold() {
+    let src = r#"
+fn g(n: i32) -> i32 {
+    mut c: i32 <- 0;
+    mut t: i32 <- n;
+    loop {
+        (c < 3) -> {
+            -false-> t -> ret;
+            -true-> {
+                c * 2 -> t;
+                c + 1 -> c;
+                -> loop;
+            }
+        }
+    }
+}
+fn main() { 5 -> g -> println; }
+"#;
+    let raw = lower_src(src);
+    let before = run(&raw, BUDGET);
+    assert_eq!(analyze_lift(&raw).lift.len(), 1);
+    let out = rewrite_with(raw, &[PassId::LiftLoops]);
+    assert!(validate(&out.ir).is_empty(), "{:?}", validate(&out.ir));
+    assert_eq!(run(&out.ir, BUDGET), before);
+    assert_eq!(loop_count(&out.ir), 0);
+    assert_eq!(
+        op_count(&out.ir, |op| matches!(op, Operation::Fold { .. })),
+        1
+    );
+}
+
+/// The same overwrite one level down a printing loop (the labeled nest's
+/// outlined level, and its keyword helper twin): the default rewrite lifts
+/// the inner loop and keeps the outer one's prints.
+#[test]
+fn overwritten_accumulator_under_a_printing_loop() {
+    let labeled = r#"
+fn f(n: i32) -> i32 {
+    mut c0: i32 <- 0;
+    mut c3: i32 <- 0;
+    mut t: i32 <- 0;
+    :outer {
+        (c0 < n) -> {
+            -false-> t -> ret;
+            -true-> {
+                c0 -> println;
+                0 -> c3;
+                :cols {
+                    (c3 < 2) -> {
+                        -true-> {
+                            c3 * 2 -> t;
+                            c3 + 1 -> c3;
+                            -> :cols;
+                        }
+                        -false-> {
+                            c0 + 1 -> c0;
+                            -> :outer;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+fn main() { 2 -> f -> println; }
+"#;
+    let helper = r#"
+fn cols(mut t: i32) -> i32 {
+    mut c3: i32 <- 0;
+    loop {
+        (c3 < 2) -> {
+            -false-> t -> ret;
+            -true-> {
+                c3 * 2 -> t;
+                c3 + 1 -> c3;
+                -> loop;
+            }
+        }
+    }
+}
+fn f(n: i32) -> i32 {
+    mut c0: i32 <- 0;
+    mut t: i32 <- 0;
+    loop {
+        (c0 < n) -> {
+            -false-> t -> ret;
+            -true-> {
+                t -> cols -> t;
+                c0 -> println;
+                c0 + 1 -> c0;
+                -> loop;
+            }
+        }
+    }
+}
+fn main() { 2 -> f -> println; }
+"#;
+    for (name, src) in [("labeled", labeled), ("helper", helper)] {
+        let raw = lower_src(src);
+        let before = run(&raw, BUDGET);
+        let out = mapal_rewrite::rewrite(raw);
+        assert!(
+            validate(&out.ir).is_empty(),
+            "{name}: {:?}",
+            validate(&out.ir)
+        );
+        assert_eq!(run(&out.ir, BUDGET), before, "{name}");
+        assert_eq!(loop_count(&out.ir), 1, "{name}: the inner loop lifts");
+    }
+}
+
 fn assert_stays_loop(name: &str, src: &str) {
     let ir = lower_src(src);
     let before = ir.to_mermaid();

@@ -231,8 +231,11 @@ pub(super) fn push_refs(ir: &CategoryIr, plan: &RewritePlan, f: FuncId, stack: &
             Operation::Map { body, .. } | Operation::Fold { body, .. } => (morph.target, body),
             _ => continue,
         };
-        // A dropped/aliased defining edge is not replayed ⇒ no reference.
-        if plan.drop.contains_key(target) || plan.alias.contains_key(target) {
+        // A dropped/aliased defining edge is not replayed ⇒ no reference —
+        // unless a lifted body holds it (`LiftSpec::moved`: dropped outside,
+        // replayed in the body, which references the callee).
+        let moved = || plan.lift.values().any(|s| s.moved.contains(&target));
+        if (plan.drop.contains_key(target) && !moved()) || plan.alias.contains_key(target) {
             continue;
         }
         if let Some(spec) = plan.fuse.get(m) {

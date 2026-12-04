@@ -154,13 +154,56 @@ impl CategoryIr {
     /// header in the order. The interp loop driver and straight-line backends
     /// rely on this: they read loop-invariant operands when the header fires
     /// (S12 fix; previously a multi-hop invariant like `x * 2` inside a loop
-    /// body was ordered after its `LoopEnter` and read-before-write).
+    /// body was ordered after its `LoopEnter` and read-before-write). An
+    /// invariant that is another loop's result is complete only once that
+    /// loop has run, and a loop is entered later than one whose entry state
+    /// was ready first (FIFO): so the next `LoopEnter` released is the first
+    /// deferred one whose loop's inputs ([`Self::loop_inputs`]) are complete —
+    /// the head of the queue wherever that already holds (effect-arms review:
+    /// `s1`, `s2` from `s1`, then a loop printing `s2` whose entry state was
+    /// ready at once ran before `s2` was written).
     ///
     /// **Clock reads cut the order** ([`Self::fence_clocks`], plan-s53): the
     /// work written before a `time` precedes it and the work written after it
     /// follows. A function without one keeps the order above byte for byte.
+    ///
+    /// **A token-bearing `Phi` follows its arms' inputs** (ADR-0053 G2,
+    /// [`TokenArms::inputs`]): its arms fire at the `Phi`, and an arm's dead
+    /// line may read a value no ancestor of the `Phi` writes (a deferred
+    /// loop's result, a value written after the guard), so the triple
+    /// completes only once every such object has. Seal refuses an input
+    /// written after the meet (I3: downstream of the `Phi`, or of a loop
+    /// around it leaving), so this adds no cycle; one written after a clock
+    /// read the `Phi` precedes, with no edge from the meet, runs before that
+    /// clock (the fence yields, [`Self::fence_caps`]). A function without a
+    /// token `Phi` keeps its order byte for byte.
     pub fn topo_order(&self, f: FuncId) -> Vec<MorphismId> {
         self.fact(f, |s| &s.topo_order, || self.topo_order_compute(f))
+    }
+
+    /// **The clock epoch of every morphism of `f`** (window-tiles `clock-fence`):
+    /// how many clock reads ([`Self::reads_clock`]: a `TimeMs`, or a call of
+    /// a function that reads the clock) come before it in
+    /// [`Self::topo_order`] — the walk's order, the one a program's `time`
+    /// brackets its work in (a clock read is itself counted after its own
+    /// position: the reads before it are its epoch). Work of two epochs is
+    /// two sides of a clock read: a rewrite that merges them (map fusion) or
+    /// a placement that moves one across (the zero hoist) changes what the
+    /// program times.
+    pub fn clock_epoch(&self, f: FuncId) -> SecondaryMap<MorphismId, u32> {
+        self.fact(
+            f,
+            |s| &s.clock_epoch,
+            || {
+                let mut out = SecondaryMap::new();
+                let mut n = 0u32;
+                for m in self.topo_order(f) {
+                    out.insert(m, n);
+                    n += u32::from(self.reads_clock(m));
+                }
+                out
+            },
+        )
     }
 
     pub(super) fn topo_order_compute(&self, f: FuncId) -> Vec<MorphismId> {
@@ -192,6 +235,23 @@ impl CategoryIr {
             remaining.insert(o, count);
         }
 
+        // ADR-0053 G2: a token `Phi`'s triple also waits for its arms'
+        // inputs (`waits`: triple → inputs; `waiters`: input → triples).
+        let waits = self.topo_waits(f);
+        let mut waiters: SecondaryMap<ObjectId, Vec<ObjectId>> = SecondaryMap::new();
+        for (t, inputs) in waits.iter() {
+            for &d in inputs {
+                if remaining.contains_key(d) && remaining.contains_key(t) {
+                    remaining[t] += 1;
+                    waiters
+                        .entry(d)
+                        .expect("a live object")
+                        .or_default()
+                        .push(t);
+                }
+            }
+        }
+
         // The tie-break key per object: source position, made total by the
         // object's insertion index. `nodes` is in insertion order, so the index
         // is also how we get back from a popped key to its object.
@@ -217,6 +277,7 @@ impl CategoryIr {
         // (the deferral rule above). FIFO in source-release order (deterministic).
         let mut deferred_enters: Vec<MorphismId> = Vec::new();
         let mut dcursor = 0;
+        let loop_inputs = self.loop_inputs(f, &nodes, &waits);
 
         // Process ready objects source-position-first. When the worklist drains,
         // release the next deferred LoopEnter and continue.
@@ -227,6 +288,13 @@ impl CategoryIr {
                     continue;
                 }
                 released.insert(o, true);
+                for &t in waiters.get(o).into_iter().flatten() {
+                    let r = remaining[t] - 1;
+                    remaining.insert(t, r);
+                    if r == 0 {
+                        ready.push(Reverse(pos[t]));
+                    }
+                }
 
                 for &m in self.out_edges(o) {
                     let morph = &self.morphisms[m];
@@ -257,8 +325,20 @@ impl CategoryIr {
                 }
             }
 
-            // Worklist drained: release the next deferred LoopEnter, if any.
+            // Worklist drained: release the next deferred LoopEnter whose loop's
+            // inputs are complete (the first, wherever none is), if any.
             if dcursor < deferred_enters.len() {
+                let inputs_done = |m: MorphismId| {
+                    loop_inputs
+                        .get(m)
+                        .is_none_or(|ins| ins.iter().all(|&o| released.get(o) == Some(&true)))
+                };
+                if let Some(k) = deferred_enters[dcursor..]
+                    .iter()
+                    .position(|&m| inputs_done(m))
+                {
+                    deferred_enters[dcursor..=dcursor + k].rotate_right(1);
+                }
                 let m = deferred_enters[dcursor];
                 dcursor += 1;
                 order.push(m);
@@ -278,7 +358,7 @@ impl CategoryIr {
             break;
         }
 
-        self.fence_clocks(f, order)
+        self.fence_clocks(f, order, &waits)
     }
 
     /// plan-s53 `clock-fence`: a clock read sits after the work written before
@@ -290,19 +370,31 @@ impl CategoryIr {
     /// is the same key for every walk of `topo_order` — the sequential emitter,
     /// the interpreter, and the plans that take positions from it.
     ///
+    /// "Written" is [`Self::text_pos`] (clock-order): an inlined callee's
+    /// work is written at its call site, a clock read inside the callee at
+    /// its place there — never at the callee body's own source positions,
+    /// which put a callee written above `main` before every clock of `main`
+    /// and one written below it after every clock.
+    ///
     /// `own(m)` = 2 × (clocks written before `m`), + 1 if `m` is itself a clock;
     /// `seg(m)` = max(`own(m)`, `seg` of every producer of `m.source`), to a
     /// fixpoint, and every morphism incident to a loop SCC takes the SCC's
     /// maximum — the loop runs as one unit at its header, so the header must
     /// follow everything the loop reads. `seg` never decreases along an edge,
     /// so the stable sort by it is still a topological order, and equal
-    /// segments keep Kahn's order. A clock inside a loop is not a cut: it reads
-    /// once per iteration, at its place in the cycle.
-    pub(super) fn fence_clocks(&self, f: FuncId, mut order: Vec<MorphismId>) -> Vec<MorphismId> {
-        if !order
-            .iter()
-            .any(|&m| self.morphisms[m].op == Operation::TimeMs)
-        {
+    /// segments keep Kahn's order. A clock inside a loop is not a cut of the
+    /// function: it reads once per iteration, at its place in the cycle —
+    /// which [`Self::fence_trips`] keeps (clock-order).
+    ///
+    /// A clock read is [`Self::reads_clock`]: a call of a helper that reads
+    /// the clock (kept as a call: one with a loop) cuts like a `TimeMs`.
+    pub(super) fn fence_clocks(
+        &self,
+        f: FuncId,
+        mut order: Vec<MorphismId>,
+        waits: &SecondaryMap<ObjectId, Vec<ObjectId>>,
+    ) -> Vec<MorphismId> {
+        if !order.iter().any(|&m| self.reads_clock(m)) {
             return order;
         }
         let loops = self.loop_structure(f);
@@ -314,21 +406,27 @@ impl CategoryIr {
         }
         let is_cut = |m: MorphismId| {
             let morph = &self.morphisms[m];
-            morph.op == Operation::TimeMs && !loop_of.contains_key(morph.source)
+            self.reads_clock(m) && !loop_of.contains_key(morph.source)
         };
-        let mut cuts: Vec<u32> = order
+        let mut cuts: Vec<Vec<u32>> = order
             .iter()
             .filter(|&&m| is_cut(m))
-            .map(|&m| self.morphisms[m].loc.start)
+            .map(|&m| self.text_pos(m))
             .collect();
         if cuts.is_empty() {
+            let seg = order.iter().map(|&m| (m, 0)).collect();
+            self.fence_trips(&mut order, &seg, &loops, &loop_of, waits);
             return order;
         }
         cuts.sort_unstable();
-        let own = |m: MorphismId| {
-            let before = cuts.partition_point(|&s| s < self.morphisms[m].loc.start) as u32;
-            2 * before + is_cut(m) as u32
-        };
+        let own: SecondaryMap<MorphismId, u32> = order
+            .iter()
+            .map(|&m| {
+                let at = self.text_pos(m);
+                let before = cuts.partition_point(|s| *s < at) as u32;
+                (m, 2 * before + is_cut(m) as u32)
+            })
+            .collect();
         let incident = |m: MorphismId| {
             let morph = &self.morphisms[m];
             loop_of
@@ -337,14 +435,17 @@ impl CategoryIr {
                 .copied()
         };
 
-        let mut seg: SecondaryMap<MorphismId, u32> = order.iter().map(|&m| (m, own(m))).collect();
+        // A cut stays in its own segment: what it must follow (a gate input
+        // written after it) is pulled before it (`fence_caps`).
+        let cap = self.fence_caps(&order, &own, is_cut, incident, waits);
+        let mut seg: SecondaryMap<MorphismId, u32> =
+            order.iter().map(|&m| (m, own[m].min(cap[m]))).collect();
         loop {
             let mut changed = false;
             for &m in &order {
                 let from = self
-                    .in_edges(self.morphisms[m].source)
-                    .iter()
-                    .filter_map(|&p| seg.get(p).copied())
+                    .order_preds(self.morphisms[m].source, waits)
+                    .filter_map(|p| seg.get(p).copied())
                     .max()
                     .unwrap_or(0);
                 if from > seg[m] {
@@ -371,11 +472,178 @@ impl CategoryIr {
             }
         }
         debug_assert!(
-            order.iter().all(|&m| !is_cut(m) || seg[m] == own(m)),
+            order.iter().all(|&m| !is_cut(m) || seg[m] == own[m]),
             "a clock read was pushed past its own segment"
         );
         order.sort_by_key(|&m| seg[m]);
+        self.fence_trips(&mut order, &seg, &loops, &loop_of, waits);
         order
+    }
+
+    /// clock-order: a clock read inside a loop cuts each trip as a clock of
+    /// the function cuts the function — the loop's work written before it
+    /// ([`Self::text_pos`]: an inlined callee's at its call site) runs before
+    /// it in the trip, the work written after it after (`now` after the
+    /// trip's `forward`, not before it: Kahn releases the read with its
+    /// token, at the trip's start). And work the loop does not read, written
+    /// after its first clock read (after the loop), runs after the loop —
+    /// not before its enter, where the deferral rule puts every ready
+    /// morphism, inside the first trip's bracket. Work the loop reads stays
+    /// before it, wherever written (loop-invariant work runs once, ahead).
+    ///
+    /// The run is `order` after the loop's `LoopEnter` up to the next
+    /// `LoopEnter`: everything the walk puts there is gated by this loop (an
+    /// enter is released only on a drained worklist). Within the loop's
+    /// segment (`seg`), `own(m)` = 2 × (the loop's clocks written before
+    /// `m`), + 1 for such a clock itself; `sub(m)` = max(`own(m)`, `sub` of
+    /// every producer in the run), the `LoopBack` edge aside (the next
+    /// trip's) — one pass in the run's order, a DAG without the back edge.
+    /// The moved work joins the run past every member of the loop (`sub` one
+    /// past the last trip's): after its `LoopBack` and `LoopExit`, so no
+    /// checkpoint inside the loop (`path_plan` hoists their waits to the
+    /// loop's entry) counts it as work before its place. The stable sort by
+    /// `(seg, sub)` is still a topological order; a loop without a clock
+    /// keeps its run byte for byte.
+    fn fence_trips(
+        &self,
+        order: &mut Vec<MorphismId>,
+        seg: &SecondaryMap<MorphismId, u32>,
+        loops: &[LoopScc],
+        loop_of: &SecondaryMap<ObjectId, usize>,
+        waits: &SecondaryMap<ObjectId, Vec<ObjectId>>,
+    ) {
+        for (i, scc) in loops.iter().enumerate() {
+            let [merge] = scc.merges[..] else {
+                continue;
+            };
+            let is_cut = |m: MorphismId| {
+                let morph = &self.morphisms[m];
+                self.reads_clock(m) && loop_of.get(morph.source) == Some(&i)
+            };
+            let mut cuts: Vec<Vec<u32>> = order
+                .iter()
+                .filter(|&&m| is_cut(m))
+                .map(|&m| self.text_pos(m))
+                .collect();
+            let Some(enter) = order.iter().position(|&m| {
+                let morph = &self.morphisms[m];
+                morph.op == Operation::LoopEnter && morph.target == merge
+            }) else {
+                continue;
+            };
+            if cuts.is_empty() {
+                continue;
+            }
+            cuts.sort_unstable();
+            let last = 2 * cuts.len() as u32;
+            let end = order[enter + 1..]
+                .iter()
+                .position(|&m| self.morphisms[m].op == Operation::LoopEnter)
+                .map_or(order.len(), |k| enter + 1 + k);
+            let base = seg[order[enter]];
+
+            // The loop's segment before its enter, and what of it the loop
+            // reads (through any chain of producers there): its enter and
+            // the run's body — the morphisms reached from the SCC without
+            // leaving by its `LoopExit` (the run's rest is work after it).
+            let lo = order[..enter].partition_point(|&m| seg[m] < base);
+            let prefix: SecondaryMap<MorphismId, ()> =
+                order[lo..enter].iter().map(|&m| (m, ())).collect();
+            let mut inside: SecondaryMap<ObjectId, ()> =
+                scc.objects.iter().map(|&o| (o, ())).collect();
+            let mut stack: Vec<ObjectId> = vec![self.morphisms[order[enter]].source];
+            for &m in &order[enter + 1..end] {
+                let morph = &self.morphisms[m];
+                // A triple waiting on the trip's state is the trip's (its
+                // `Phi` runs each trip, `loop_plan`'s variant set).
+                let waits_inside = || {
+                    waits
+                        .get(morph.source)
+                        .is_some_and(|ds| ds.iter().any(|&d| inside.contains_key(d)))
+                };
+                if morph.op != Operation::LoopExit
+                    && (inside.contains_key(morph.source) || waits_inside())
+                {
+                    inside.insert(morph.target, ());
+                    stack.push(morph.source);
+                }
+            }
+            let mut read: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+            while let Some(o) = stack.pop() {
+                for p in self.order_preds(o, waits) {
+                    if prefix.contains_key(p) && read.insert(p, ()).is_none() {
+                        stack.push(self.morphisms[p].source);
+                    }
+                }
+            }
+            // Written after the loop's first read and not read by it — with
+            // every consumer in the prefix (written after it, not read either).
+            let mut moved: SecondaryMap<MorphismId, ()> = SecondaryMap::new();
+            for &m in &order[lo..enter] {
+                let late = !read.contains_key(m)
+                    && (self.text_pos(m) > cuts[0]
+                        || self
+                            .order_preds(self.morphisms[m].source, waits)
+                            .any(|p| moved.contains_key(p)));
+                if late {
+                    moved.insert(m, ());
+                }
+            }
+
+            let mut run: Vec<MorphismId> = order[lo..enter]
+                .iter()
+                .copied()
+                .filter(|&m| moved.contains_key(m))
+                .collect();
+            run.extend_from_slice(&order[enter + 1..end]);
+            let own: SecondaryMap<MorphismId, u32> = run
+                .iter()
+                .map(|&m| {
+                    let at = self.text_pos(m);
+                    let own = match (seg[m] != base, moved.contains_key(m)) {
+                        (true, _) => 0,
+                        (false, true) => last + 1,
+                        (false, false) => {
+                            2 * cuts.partition_point(|c| *c < at) as u32 + u32::from(is_cut(m))
+                        }
+                    };
+                    (m, own)
+                })
+                .collect();
+            // As `fence_clocks`: a gate input written after a trip's clock
+            // its `Phi` precedes runs before that clock (`fence_caps`).
+            let cap = self.fence_caps(&run, &own, is_cut, |_| None, waits);
+            let mut sub: SecondaryMap<MorphismId, u32> = SecondaryMap::new();
+            for &m in &run {
+                if seg[m] != base {
+                    sub.insert(m, 0);
+                    continue;
+                }
+                let own = own[m].min(cap[m]);
+                let from = self
+                    .order_preds(self.morphisms[m].source, waits)
+                    .filter(|&p| self.morphisms[p].op != Operation::LoopBack)
+                    .filter_map(|p| sub.get(p).copied())
+                    .max()
+                    .unwrap_or(0);
+                debug_assert!(
+                    !is_cut(m) || from <= own,
+                    "a clock read of a trip was pushed past its own place"
+                );
+                sub.insert(m, own.max(from));
+            }
+            run.sort_by_key(|&m| (seg[m], sub[m]));
+            let enter_m = order[enter];
+            let kept: Vec<MorphismId> = order[lo..enter]
+                .iter()
+                .copied()
+                .filter(|&m| !moved.contains_key(m))
+                .collect();
+            order.splice(
+                lo..end,
+                kept.into_iter().chain(std::iter::once(enter_m)).chain(run),
+            );
+        }
     }
 
     /// Loop regions recovered by SCC (DESIGN §7/§13): one [`LoopScc`] per
@@ -421,7 +689,13 @@ impl CategoryIr {
     /// **Decide/advance split** (ADR-0016): the decide cone is every body
     /// morphism whose target is backward-reachable from `exit_route` (cond +
     /// exit-route feeders, incl. exit-feeding effects); the advance cone is the
-    /// rest (next-state), unreachable on the exit step.
+    /// rest (next-state), unreachable on the exit step. Backward reach goes
+    /// through a token `Phi`'s triple to its arms' inputs
+    /// ([`TokenArms::inputs`], the gate `topo_order` keeps): work that fires
+    /// at a `Phi` without being upstream of it reads them there (ADR-0053 G2).
+    /// The body's variant set follows the same edges forward: a `Phi` whose
+    /// triple waits on a variant object runs each trip, a body member though
+    /// dataflow alone makes it invariant (ADR-0053 step 2b review).
     pub fn loop_plan(&self, f: FuncId, merge: ObjectId) -> Option<LoopPlan> {
         let plans = |s: &crate::facts::FuncFacts| -> Option<LoopPlan> {
             s.loop_plans
@@ -528,8 +802,21 @@ impl CategoryIr {
         cone.insert(exit_route, ());
         let mut variant: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
         variant.insert(merge, ());
+        // A `Phi` whose arms fire on a trip's values is the trip's too
+        // (ADR-0053 step 2b review): its triple waits for what its arms'
+        // unused lines read (`topo_waits`), so where one of those is
+        // loop-variant the triple is — a guard written in the body whose
+        // condition and values the loop does not move still runs each trip,
+        // its arm's line reading that trip's state.
+        let waits = self.topo_waits(f);
         loop {
             let mut changed = false;
+            for (t, ds) in waits.iter() {
+                if !variant.contains_key(t) && ds.iter().any(|&d| variant.contains_key(d)) {
+                    variant.insert(t, ());
+                    changed = true;
+                }
+            }
             for (_, morph) in self.morphisms() {
                 if self.try_owner(morph.source) != Some(f) {
                     continue;
@@ -582,7 +869,12 @@ impl CategoryIr {
             .collect();
 
         // Decide set (ADR-0016): objects backward-reachable within body_order's
-        // edges from exit_route. Fixpoint over the (small) body.
+        // edges from exit_route. Fixpoint over the (small) body. A token
+        // `Phi`'s triple also reads what its arms read from outside
+        // (`topo_waits`, the gate `topo_order` keeps): the arms fire at the
+        // `Phi`, so a body value only an arm's dead line reads is computed in
+        // the `Phi`'s cone, not after it in the advance cone (step-2 review:
+        // the driver fired the arm on a never-written or last trip's value).
         let mut in_d: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
         in_d.insert(exit_route, ());
         loop {
@@ -591,6 +883,9 @@ impl CategoryIr {
                 let morph = &self.morphisms[m];
                 if in_d.contains_key(morph.target) && !in_d.contains_key(morph.source) {
                     in_d.insert(morph.source, ());
+                    for &d in waits.get(morph.source).into_iter().flatten() {
+                        in_d.insert(d, ());
+                    }
                     changed = true;
                 }
             }

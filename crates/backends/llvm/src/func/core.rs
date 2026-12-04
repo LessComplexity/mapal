@@ -61,7 +61,7 @@ impl<'a> FnEmit<'a> {
             perf_timing: false,
             tile_plan: tiling.then(|| ir.tile_plan(f)),
             device: if tiling {
-                gpu::placement(ir, f, &ir.tile_plan(f), profile, true, true)
+                gpu::placement(ir, f, &ir.tile_plan(f), profile, true, true, true)
             } else {
                 SecondaryMap::new()
             },
@@ -201,6 +201,7 @@ impl<'a> FnEmit<'a> {
                 self.profile,
                 rungs.window,
                 rungs.carry_made,
+                rungs.distinct_price,
             );
             self.tile_plan = Some(plan);
             self.retain = retain::retained_sites(self.ir, self.f, self.profile, rungs);
@@ -241,6 +242,7 @@ impl<'a> FnEmit<'a> {
                 self.profile,
                 rungs.window,
                 rungs.carry_made,
+                rungs.distinct_price,
             );
             if resident {
                 self.groups = self.epilogues();
@@ -292,7 +294,7 @@ impl<'a> FnEmit<'a> {
         self.perf_timing = perf_timing;
     }
 
-    pub(crate) fn set_task_body_site(&mut self, topo: u32) {
+    pub(crate) fn set_task_body_site(&mut self, topo: Option<u32>) {
         self.guard_flavor = GuardFlavor::TaskBody(topo);
     }
 

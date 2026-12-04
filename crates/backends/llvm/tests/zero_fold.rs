@@ -8,7 +8,7 @@
 //! (`testgen::zero_prog_strategy`).
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed, resolve_profile};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -130,19 +130,13 @@ fn site_flags(em: &Emission) -> Vec<u32> {
         .collect()
 }
 
-fn within(got: &str, want: &str) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0),
-                    _ => false,
-                }
-        })
+/// The default face's printed values within a relative tolerance of the
+/// interpreter's (an absolute floor below 1).
+/// A value past the range is among the values its realizations may take
+/// (`past`, `emu::past_lines` of the oracle's `run_bound`), else a special
+/// value equals the oracle's (`emu::within_face_by`, `mapal_ir::face_admits`).
+fn within(got: &str, want: &str, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face_by(got, want, |y| 1e-3 * y.abs().max(1.0), past)
 }
 
 fn zeros(err: &str) -> u64 {
@@ -268,7 +262,8 @@ fn decode_values_with_the_zero_in_the_query_kernel() {
         last = d - 1
     );
     let ir = lower(&src);
-    let rr = run(&ir, 4_000_000_000);
+    let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+    let rr_past = emu::past_lines(&rr_bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let on = emulated(&ir, true);
     let off = emulated(&ir, false);
@@ -287,11 +282,11 @@ fn decode_values_with_the_zero_in_the_query_kernel() {
         let (a, ea) = eon.run(&[("MAPAL_GPU_PICK", pick)]);
         let (b, eb) = eoff.run(&[("MAPAL_GPU_PICK", pick)]);
         assert!(
-            within(&a, &rr.output),
+            within(&a, &rr.output, &rr_past),
             "pick {pick} ON: {a:?} vs {:?}",
             rr.output
         );
-        assert!(within(&b, &rr.output), "pick {pick} OFF: {b:?}");
+        assert!(within(&b, &rr.output, &rr_past), "pick {pick} OFF: {b:?}");
         // A pick whose candidate adds into a zeroed output runs one zero
         // pass fewer a folded site and trip.
         assert!(
@@ -303,7 +298,10 @@ fn decode_values_with_the_zero_in_the_query_kernel() {
         fewer += usize::from(zeros(&ea) < zeros(&eb));
         for mode in ["1", "2"] {
             let (s, _) = eon.run(&[("MAPAL_GPU_PICK", pick), ("MAPAL_EMU_SERIAL", mode)]);
-            assert!(within(&s, &rr.output), "pick {pick} serial {mode}");
+            assert!(
+                within(&s, &rr.output, &rr_past),
+                "pick {pick} serial {mode}"
+            );
         }
     }
     assert!(fewer > 0, "an atomic pick runs on the tail's zero");
@@ -322,7 +320,7 @@ fn decode_values_with_the_zero_in_the_query_kernel() {
     ]);
     assert!(err.contains("op=trial "), "trials ran\n{err}");
     assert!(
-        within(&t, &rr.output),
+        within(&t, &rr.output, &rr_past),
         "after trials: {t:?} vs {:?}",
         rr.output
     );
@@ -338,7 +336,7 @@ fn decode_values_with_the_zero_in_the_query_kernel() {
     let bad = emu::build_emulated(&clang, &on.text, &dev);
     let caught = ["0", "1", "2", "3", "4", "5"]
         .iter()
-        .any(|p| !within(&bad.run(&[("MAPAL_GPU_PICK", p)]).0, &rr.output));
+        .any(|p| !within(&bad.run(&[("MAPAL_GPU_PICK", p)]).0, &rr.output, &rr_past));
     assert!(caught, "a missing zero tail must show");
 }
 
@@ -419,7 +417,8 @@ fn check_zero(clang: &str, z: usize, p: &testgen::ZeroProg) -> Cover {
         let mut cv = Cover::default();
         let src = testgen::zero_src(p);
         let ir = lower(&src);
-        let rr = run(&ir, 4_000_000_000);
+        let (rr, rr_bounds) = run_bound(&ir, 4_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
         assert!(matches!(rr.outcome, Outcome::Done(_)), "#{z}\n{src}");
         let on = emulated(&ir, true);
         let off = emulated(&ir, false);
@@ -484,15 +483,18 @@ fn check_zero(clang: &str, z: usize, p: &testgen::ZeroProg) -> Cover {
             let (a, ea) = &runs[0];
             let (b, eb) = eoff.run(&[("MAPAL_GPU_PICK", pick)]);
             assert!(
-                within(a, &rr.output),
+                within(a, &rr.output, &rr_past),
                 "#{z} pick {pick}: {a:?} vs {:?}\n{src}",
                 rr.output
             );
-            assert!(within(a, &b), "#{z} pick {pick}: ON {a:?} OFF {b:?}\n{src}");
+            assert!(
+                within(a, &b, &rr_past),
+                "#{z} pick {pick}: ON {a:?} OFF {b:?}\n{src}"
+            );
             assert!(zeros(ea) <= zeros(&eb), "#{z} pick {pick}");
             for (mode, (s, _)) in ["1", "2"].iter().zip(&runs[1..]) {
                 assert!(
-                    within(s, &rr.output),
+                    within(s, &rr.output, &rr_past),
                     "#{z} pick {pick} serial {mode}\n{src}"
                 );
             }

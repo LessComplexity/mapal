@@ -154,9 +154,19 @@ category. Each out-of-Core arrow is segregated as a partial-morphism site
 discriminated by its variant and rejected with a dedicated code: `Call`/`Question`/
 `Dynamic`/`StmtBlock`/`GuardDiscr::OutOfCore`/the `Error` sentinels are the exact
 branches where `emit`/`lower` return `Err` (L1000 backstop; the parser's P-codes
-are the upstream span-precise gate, C13). `LoopLabel::Custom` and `FanoutKind::Void`
-are gated **only** upstream (P0110/P0113) and silently tolerated by `lower` — so for
-those two, J3-cleanliness (not a `lower` Err arm) is the guarantee. The model's
+are the upstream span-precise gate, C13). `FanoutKind::Void` is gated **only**
+upstream (P0113) and silently tolerated by `lower` — so for it, J3-cleanliness (not a
+`lower` Err arm) is the guarantee. `LoopLabel::Custom` is Core since ADR-0012 was
+lifted (ADR-0052, proposed): a labeled block lowers as `loop` (a jump targets it), runs
+once (none does), or is outlined into its own function (its exit jumps to an enclosing
+label). The outlined function holds the loop alone: a value constant at its one call site
+is its own constant (the counter reset `0 -> j` is the loop's init), the loop exits through
+the return with the muts read after the call (`live.rs`: by the exit arm's steps or the loop
+they jump back to — not a counter reset before every call) and the body's values the exit
+arm reads, and the exit arm's steps run after the call — so the outer counter's advance stays affine in the outer loop
+and both loops keep the facts their one-level twins have (`labels_facts.rs`): the same
+`trip_split` intervals, the same own-counter `bounds_proof`, and the same rewrite (R-LF /
+R-LM lift each loop a hand-written helper's twin lifts, `testgen_labels.rs`). The model's
 honest statement: `dom(lower)` is the J3-clean sub-category, enforced jointly by the
 parser's P-codes and `lower`'s `Err` arms, not uniformly by `lower` alone.
 
@@ -305,8 +315,11 @@ binds); a `mut` rebind keeps the original `decl_seq` (LD4).
   before the routing guard). Inside guard arms the rule is restricted, because both
   Phi arms always compute (§4.4) and routing arms are *alternative* continuations:
   - **Phi-position arms:** assignment to an enclosing `mut` is **L1408** (an
-    unconditional rebind would leak the not-taken arm's update — review SF-1/PHI-1).
-    Arm-local `mut`s are fine.
+    unconditional rebind would leak the not-taken arm's update — review SF-1/PHI-1),
+    a block run once in the arm included. Arm-local `mut`s are fine. Each arm lowers
+    from a snapshot of the scope before the guard, restored after it (ADR-0053 step 3
+    review): nothing an arm binds, rebinds or poisons reaches a sibling arm; a name a
+    loop in some arm carried is poisoned after the guard (LD9).
   - **Routing-guard arms:** all arms lower against a **snapshot** of the bindings and
     the token register taken at the guard; jump-arm rebinds are **arm-local** and feed
     only that arm's back-edge pack; exit arms read the snapshot (= the merge-state
@@ -367,37 +380,44 @@ available (§10). Catalogue (each gets ≥1 rejection test, §14):
 | L1104 | AssignImmutable | `e -> x` where `x` is not `mut` |
 | L1105 | FunctionAsValue | function name in expression position |
 | L1106 | NamedParamApplication | `v -> f.p` partial application (Core+1; HANDOFF §4.1 lists only tuple-input + pipeline calls) |
-| L1107 | ReadAfterLoop | carried `mut` name read after its loop (LD9) |
+| L1107 | ReadAfterLoop | a `mut` a loop assigned, read after the loop where the loop's exit could not carry it. Since 2026-12-04 (drift-map D8.5, ADR-0053 "The guide's forms") a `mut` read after its loop holds its final value — the exit carries the assigned names `live::live_after` says the code after the loop reads — so this is left for a headless leaving arm (`-false-> -> c;` reads the routing condition in the loop) and a nested loop that stays in its outer loop's function |
 | L1108 | CaptureInBody | map/fold body references an enclosing local |
 | L1201 | TypeMismatch | operand/annotation/arg/field/elem/arm/state-ty disagreement (one code, specific messages) |
 | L1202 | LiteralOutOfRange | literal does not fit its resolved ty (incl. `u64` clamp artifacts; `i32::MIN` via fold is in range) |
 | L1203 | LiteralTypeConflict | literal-width unification clash (§7.2) |
 | L1204 | NotAProduct | index on non-array, member on scalar, fold seed not `(init, array)` |
 | L1205 | SlotOutOfRange | `ret.k` / `x.k` out of bounds, or any index > `u32::MAX` (the Session-04 truncation lesson) |
-| L1206 | StrOutsidePrint | string literal anywhere but directly feeding `print` |
+| L1206 | StrOutsidePrint | a string passed, stored, returned or computed on: a string literal may only be printed, compared (`==` / `!=`) or matched by a guard's string arms (`-"a"->`) |
 | L1207 | Unprintable | `print` of a non-(numeric/bool/str) value |
 | L1208 | EmptyArray | array literal/type of size 0 |
 | L1209 | TypeTooDeep | any ty (declared or synthesized) nested deeper than mapal-ir's `MAX_TY_DEPTH = 64` — the parser guards only at 128, so depths 65–128 are parse-clean user input, not lower bugs (review SF-8) |
 | L1301 | HeadlessChain | statement-level headless chain other than `-> ret;` (`-> loop;` is legal only as a jump-arm terminal — L1304); **or `()` in a value position** — `()` produces no object, its only use is the wire-less head of `() -> time` (plan-time-builtin; the message names that one use) |
 | L1302 | ExprStage | stage expression that does not consume the piped value (general E4 stages, tuple stages; OQ2); **or a wire fed to `time`** (`5 -> time`) — the one stage that takes no value |
 | L1303 | RetMidChain | stages after `-> ret` in one chain |
-| L1304 | JumpMisplaced | `-> loop` outside a loop body, in a headed chain, in non-terminal position, or as an unconditional statement (a `LoopBack` needs a Bool cond; the only legal position is a routing-guard jump-arm terminal — review CP-8) |
+| L1304 | JumpMisplaced | the arrow back (`-> loop`, `-> :label`) chained onto a value (a headed chain, a stage after another; straight after a guard's `}` it is the next step since the review of 2026-12-05), or with no guard arm between its block and it (every trip would reach it: the block would never end). Since 2026-12-04 (drift-map D8.4) the arrow back is a statement: any other placement is legal — before other steps of its arm, in a nested guard, in a one-arm guard, in an inner block naming an enclosing one |
 | L1305 | FanoutNoValue | chain continues after a fanout but some branch produces no value |
 | L1306 | IncompleteReturn | non-Unit declared output with no return write; partial/duplicate `ret.k` slot coverage; mixed bare-`ret`/`ret.k` in one fn; bare value-less `-> ret` where output is non-Unit. Checked in D1 (syntactic presence — sound for Core because L1405 bans ret in Phi arms and loop exits count); keeps `RetSlotMissing`-class IrErrors out of the user path (review RET-2/CP-3) |
 | L1307 | EffectfulReturnShape | in an effectful fn: surface `ret.k` writes (a loop exit's slot-wise arm runs after its loop, packed into one return; one that cannot is L1307), or >1 surface ret-write, or token use after a ret-terminal loop exit — each write consumes *the* final token, so at most one surface return site exists (review IR-1; ADR-candidate if surface demand appears) |
-| L1401 | GuardArmMissing | bool guard without both poles (default may stand for the missing pole), or value-match without `-_->` |
+| L1401 | GuardArmMissing | a guard whose value flows on (its chain continues, or it ends a block whose value is read) without both poles (default may stand for the missing pole), or a value-match without `-_->`; a `-_->` alone in a bool guard, statement or not (ADR-0053 D2: in a statement guard a case no arm names does nothing) |
 | L1402 | GuardArmDuplicate | duplicate discriminant |
 | L1403 | GuardArmMixed | bool and integer discriminants in one guard |
-| L1404 | GuardArmEffectful | `print`/effectful call in a Phi-position arm (honest coproducts are Core+1; tokens cannot pass Phi); or in a loop exit arm that cannot run after its loop (a headless binding of the condition) — the exit route is decided every trip |
-| L1405 | GuardRetInPhiArm | `-> ret` inside a Phi-position arm (OQ3) |
+| L1404 | GuardArmEffectful | an arm that acts (its token moved: a print, the clock, a `read`, an effectful call, a printing loop) in a guard whose value flows on — until ADR-0053 slice 2 (`(IoToken, V)` arms); an effect in a parallel fanout branch inside an arm (ADR-0003); or an effect in a loop exit arm that cannot run after its loop (a headless binding of the condition) — the exit route is decided every trip. A statement guard's arms act (ADR-0053 D2: the right-folded token `Phi`) |
+| L1405 | GuardRetInPhiArm | `-> ret` inside a guard arm, a loop in the arm included (OQ3; ADR-0053 D5, until slice 3) |
 | L1406 | GuardScrutineeType | integer discrs on non-integer scrutinee / bool arms on non-bool scrutinee |
-| L1407 | RoutingGuardShape | routing guard not the final body item (statement **or tail**) of the loop body, or a routing-guard arm that neither jumps nor exits |
-| L1408 | AssignInPhiArm | assignment to an enclosing `mut` inside a Phi-position arm (both arms always compute; the rebind would apply unconditionally — review SF-1) |
-| L1409 | RoutingGuardArms | routing guard with discriminants other than exactly one jump pole + one exit pole of `{true, false}` (`-_->` may stand for one pole); integer-discr routing arms are Core+1 (multi-route loops are IR-expressible but their cond/polarity/token-fork surface rules need an ADR — reviews SF-4/GD-1/TK-1/CP-9; OQ7) |
+| L1407 | RoutingGuardShape | a leaving arm with no terminal. (Since 2026-12-04 a guard holding the arrow back that is not the body's final item is the flag form, legal; a `-> ret` in such a guard's other arm is L1405) |
+| L1408 | AssignInPhiArm | **retired 2026-12-04** (drift-map D8.2): an arm may write a `mut` declared before its guard; after the guard the name holds the merge of "written" and "kept" (`emit/effect_guards.rs` `join_arms`: one more component of the guard's join). The code is kept, nothing raises it |
+| L1409 | RoutingGuardArms | a guard naming every case each of whose arms reaches the arrow back to one block, outside every other arm (the block would never end); a routing guard with no concrete pole. Since 2026-12-04 (drift-map D8.4) a one-line guard may hold the arrow back, and integer / string arms, three arms or two continuing arms are the flag form, legal |
+| L1410 | GuardArmNoValue | an arm that gives no value (a block with no tail, a chain ending in a print) in a guard whose value flows on (ADR-0053 D2) |
+| L1411 | OneLineValue | a one-line guard (`s -3-> { … }`, chained arrows included) whose value is used: a stage after it (`… } -> r;`, `-> ret`), or it ends a chain whose value is read (ADR-0053 D3; `one_line::check`, and `emit_stage` where the value is needed). Fix-it: `s -> { -3-> 7; -_-> 0; } -> r;` |
+| L1412 | OneLineDefault | a one-line guard whose first arrow is `-_->`: it always runs — write the block without the guard (ADR-0053 D3) |
+| L1413 | GuardDoesNothing | a statement guard none of whose arms acts and some of whose arms give no value (or that names some cases only): it neither acts nor gives a value (ADR-0053 D2; an unused line in an arm, even one that may trap, does not make it act). A pure statement guard whose every arm gives a value stays legal (its value is dead) |
+| L1414 | (warning, `mapal-check`) | an unused named value in a guard arm: it runs when, and only when, its arm is taken (ADR-0053 D5, the arm stamp) |
 | L1501 | LoopNoExit | no routing guard exits (incl. `loop { -> loop; }`-shaped bodies; OQ1) |
 | L1502 | LoopNoState | loop assigns no enclosing-scope `mut` var (a token alone cannot drive a guard — its carried set is vacuous for termination; review DG-1) |
 | L1503 | LoopGuardShape | the routing guard's cond, or every component of a jump arm's next-state, fails the *derives-from-merge* test (§7.3). Deliberately **stricter** than seal (a merge-derived exit payload alone keeps the graph seal-clean — review DG-1/IR-2): a non-derived cond means a vacuous or unconditionally-divergent loop, and a fully non-derived next-state is seal `LoopBackOutsideScc` |
-| L1504 | NestedLoopShape | inner loop assigns a `mut` carried by an enclosing loop; an inner-loop exit arm not terminating in `-> ret`; or any nested loop inside a token-carrying loop body — the only nested shape both I5 and the I4 token fork admit is "inner exits via ret" (ir/DESIGN §7; reviews SF-1ir/LP-2/SF-11; OQ7) |
+| L1504 | NestedLoopShape | a nested loop whose leaving arm returns (`-> ret`: it stays in its outer loop's function) assigning a `mut` the outer loop also assigns, or standing inside a token-carrying loop; `-> ret` inside a loop that stands as its own function. Since 2026-12-04 every other nested loop is lowered as a function of its own, called where it stands (`emit/labeled.rs`), sharing `mut`s and the token with its outer loop through the call |
+| L1505 | LabelUnknown | a jump to a label no block around it carries (ADR-0012): an unknown label, a jump from outside its labeled block (a sibling, a map/fold body), or `-> loop` with no keyword `loop` around it — labeled blocks or none, at the top of a function or in a guard arm (since the review of 2026-12-05; before, an arm's `-> loop` outside every block set a flag no block owned and was accepted) |
+| L1506 | LabelShadow | a labeled block reusing the label of a block around it (a jump must name one block) |
 | L1601 | BlockArity | map block ≠ 1 param, fold block ≠ 2 params (lower enforces; supersedes W19's deferral — arity is structural for lowering, LD11) |
 | L1602 | MapNonArray | map applied to a non-array wire |
 | L1603 | FoldShape | fold wire not a 2-tuple `(init, array)` |
@@ -592,7 +612,7 @@ flagship shape).
 
 | `ExprKind` | recipe |
 | --- | --- |
-| `Int`/`Float`/`Bool`/`Str` | `constant(value, loc)` with the §7-resolved ty; `Str` only when the consumer is `print` (else L1206) |
+| `Int`/`Float`/`Bool`/`Str` | `constant(value, loc)` with the §7-resolved ty; `Str` only when the consumer is `print`, a string comparison or a string guard's scrutinee (else L1206) |
 | `Var` | symbol lookup (L1101); function name → L1105 |
 | `Unit` (`()`) | **no object**: the wire-LESS chain head — `emit_chain` seeds `cur = None` before any expression is emitted (plan-time-builtin), so only `() -> time` consumes it and every other stage then reports L1301 ("no wire"). Reaching the expression recipe at all means `()` was used as a *value* → L1301 |
 | `Hole` | the substituted wire value (§8.3 OpShorthand) |
@@ -680,7 +700,12 @@ The guard stage's value (`cur` afterwards) is the outermost phi object.
 that are assigned anywhere in the loop body (nested arms/blocks included; nested-loop
 interiors cannot assign them — L1504), in **declaration order** (params in param order
 first, then bindings), plus — iff the loop body contains effects — the **token, last**.
-Body-local `mut`s are ordinary per-iteration rebinds, never carried. Empty mut set →
+Body-local `mut`s are ordinary per-iteration rebinds, never carried. Of those names the
+loop carries only the ones some path from its head reads before writing (`live.rs`: the
+least fixpoint of backward liveness over the function's tree, jumps continuing at their
+block's head) — a counter reset before every use or a value made anew each trip is not
+state, as in the helper function a programmer would write; every assigned name is still
+poisoned after the loop and enclosing-carried for L1504. Empty mut set →
 L1502 (a token alone cannot drive the guard). `U` = the single carried ty, or `Tuple`
 of the carried tys (LD5). The L1503 derivation requirements on the guard cond and the
 next-state are defined in §7.3 — deliberately stricter than seal (LD20).
@@ -734,15 +759,39 @@ next-state are defined in §7.3 — deliberately stricter than seal (LD20).
    (LD9/L1107).
 
 **Nested loops (LD20, reviews SF-1ir/LP-2/SF-11):** `-> loop` targets the innermost
-loop (ADR-0011; labels are Core+1). An inner loop is a statement of the outer body with
-an independently-discovered carried set, but Core admits only the shape ir/DESIGN §7
-pins as I5-compatible — **inner exits terminate in `-> ret`** (the function returns
-from inside the inner loop). Everything else is L1504: an inner-loop assignment to an
+keyword loop, `-> :name` the enclosing labeled block `:name` (ADR-0011, ADR-0012; labels
+in Core per ADR-0052). An inner loop is a statement of the outer body with
+an independently-discovered carried set, but within ONE function Core admits only the shape
+ir/DESIGN §7 pins as I5-compatible — **inner exits terminate in `-> ret`** (the function
+returns from inside the inner loop). An inner loop whose exit arm jumps to an enclosing
+label instead is outlined into its own function (one loop per function, §0 above): its
+call is a statement of the outer body, and its exit arm's steps run after the call. A loop (or a block run once) that
+ends an exit arm is no inner loop: the arm runs once, after its loop (`defer_exit_arm` → `defer_after_loop`), so
+that loop runs after it, in sequence, outside it for the nesting rules; a name its exit binds is the arm's, bound in
+the scope around the loop (ADR-0052 D4). A loop threading no token that returns from an effectful function returns
+after its exit too, with the token there (`ret_with_token`). Everything else is L1504: an inner-loop assignment to an
 outer-carried `mut` or an inner exit feeding the outer next-state closes a cycle
 through both merges (the inner `LoopEnter`'s source lands inside the merged SCC — seal
 `LoopBackOutsideScc`); a nested loop inside a token-carrying loop gives the token a
 third route consumer (I4 sanctions exactly two). Lifting these needs an mapal-ir ADR
 (OQ7).
+
+#### 8.5.1 Steps after the deciding guard (`normal.rs`, 2026-12-05)
+
+Before typing, `normal::normal_program` rewrites each block `{ S; (c) -true-> { A; -> label; } B; }` — a one-arm
+`true` / `false` guard, a step of the block itself, whose arm accounts for every arrow back to the block
+(`labels::deciding_arm`), with steps `B` after it — as `{ S; (c) -> { -true-> { A; -> label; B } -false-> { B } } }`.
+The arrow back is a statement (drift-map D8.4), so the two are one program; the second has a routing guard and
+lowers to the canonical loop (§8.5), `B` in the advance cone on the trips that continue and, as the leaving arm's
+steps, once after the loop on the trip that leaves. The checks that read the program as written (`one_line`,
+`labels::check`, `labels::check_routing`) run before it; every later pass sees the rewritten tree. Left alone: a
+guard with a leaving arm of its own; `B` holding a block, a loop, a return, an arrow or a guard-arm item; an arm
+that declares a name `B` mentions (scope); a `B` whose last step binds a name (in a leaving arm that binding would
+name the loop's result, seen after the loop). Those blocks lower through the flag.
+
+A leaving arm's steps run after the loop on its exit (`exit_with_reads`): the exit carries the loop-varying names
+they read **and the ones they write** (a write under a guard, or of one element, reads the value before it), and a
+name they write is readable after the loop even where the loop's own exit kept no value of it.
 
 ### 8.6 Fanout (`Plain`)
 
@@ -990,7 +1039,7 @@ clean tree + bounded recursion + fail-fast emission ⇒ never panics/hangs.
 | LD4 | Carried state = enclosing-scope `mut` names (params incl.) assigned in body; params-then-bindings declaration order; token last; body-local muts never carried | determinism; d′ (`i`, `acc`) and h (`(i32, io)`) shapes; reviews CP-7/SF-11 |
 | LD5 | \|U\|=1 ⇒ no init/next packs, bindings read merge directly | golden d's exact shape (no gratuitous Proj) |
 | LD6 | Routing iff an arm's final item-or-tail chain is headless ending in LoopJump; routing guard = loop body's final item; non-jump arm = exit | §0-A obligation (arm reaching `-> loop` is routing, never Phi); CP-1/CP-5: the flagship guards live in `Block.tail` |
-| LD7 | Phi arms: no ret-writes (L1405), no effects (L1404), no enclosing-mut assignment (L1408); bool arms positional by discr; value-match right-folded, default required | pin 4; TokenInPhi is structural; both-arms-compute makes leaked rebinds unconditional (SF-1); exclusivity unresolved (OQ3) |
+| LD7 | Phi arms: no ret-writes (L1405), no effects (L1404), no enclosing-mut assignment (L1408); bool arms positional by discr; value-match right-folded, default required | pin 4; `TokenPhiNotJoin` (the renamed `TokenInPhi`) is structural — since ADR-0053 step 2 the IR admits a token `Phi` at the meet of one token fork, and L1404 keeps lowering from building one until step 3; both-arms-compute makes leaked rebinds unconditional (SF-1); exclusivity unresolved (OQ3) |
 | LD8 | Guard arms/loop bodies = child scopes; routing-guard arms lower against a snapshot, jump-arm rebinds arm-local; fanout branches = enclosing scope | fanout.mapal uses `sq`/`db` after the join; arm locals (`bounded`) don't escape; the snapshot is pin 5's mechanism (SF-2c: 55, not 66) |
 | LD9 | Carried names poisoned after the loop (L1107) | exit object carries the value; rebinding would force full-state exit payloads, contradicting d/d′ |
 | LD10 | Exit payload = arm chain value from the guard snapshot (+ token packed first); exit binding lands in enclosing scope; bare-value exits in token loops still rebind the token register | pin 5 + TL-3 + I4b (TK-2); validate attributes exits by merge-reachability (verified in validate.rs `check_loops`), so derived payloads are legal |
@@ -1003,7 +1052,7 @@ clean tree + bounded recursion + fail-fast emission ⇒ never panics/hangs.
 | LD17 | Object names = surface-bound identifiers only; goldens are shape-contracts not label-contracts | ir goldens' `init`/`next`/`cond` names were hand-built cosmetics |
 | LD18 | Effectful returns with B present: every surface ret-write = `pack(tok, value)` → full `Dest::Ret`; ≤1 surface return site; `ret.k`/extra sites = L1307 | matches the loop-exit shape (no `RetMixedWriters`); each write consumes *the* token (IR-1); TL-1's `(IoToken × B)` order |
 | LD19 | Routing guards: exactly two arms over the bool poles (one jump + one exit); else L1409 | makes cond/polarity total and keeps the token inside I4's two-consumer fork (SF-4/GD-1/TK-1/CP-9); D7's canonical form; multi-route surface needs an ADR (OQ7) |
-| LD20 | Nested loops: inner exits must `-> ret`; no assignment to enclosing-carried muts; none inside token-carrying loops; else L1504 | the only I5-compatible nested shape (ir/DESIGN §7); anything else closes a cross-merge cycle or over-forks the token (SF-1ir/LP-2) |
+| LD20 | Nested loops in one function: inner exits must `-> ret`; no assignment to enclosing-carried muts; none inside token-carrying loops; else L1504 — an inner exit jumping to an enclosing label (ADR-0012) is outlined into its own function instead | the only I5-compatible nested shape (ir/DESIGN §7); anything else closes a cross-merge cycle or over-forks the token (SF-1ir/LP-2) |
 | LD21 | Block tail = final item for classification and emission; tail value: arm/body value, fn-body virtual ret (non-Unit), else none | W11; sum_to_n/fir carry the routing guard as `Block.tail` (CP-1); fn-body tails parse clean (CP-2; OQ8) |
 | LD22 | L1503 is derivation-based (derives-from-merge tags, §7.3) and deliberately stricter than seal | name-based reads have false positives/negatives (DG-1/IR-2); non-derived next-state is seal `LoopBackOutsideScc` |
 | LD23 | Params bind with `mutable = mut_span.is_some()`; mut params are carried-state-eligible | user-guide §3.5 countdown is golden h's surface (SF-3/CP-6) |
@@ -1069,7 +1118,8 @@ re-verify against the spec when writing the real DESIGN; the authoritative tree 
 `StageKind::OpShorthand`, leftmost leaf = the piped value as left operand). Out-of-Core
 surface never reaches lower: the parser rejects it with P-codes (syntax DESIGN §16), so
 the obligations below cover Core forms only. ADR-0012 (labeled blocks `:label`) is
-Core+1; lower sees only the `loop` keyword form through M5.
+Core: lower resolves `-> :label` lexically (L1505 / L1506) and lowers each labeled
+loop to the canonical loop `loop` gives.
 
 ## §0-A. PARSE-TREE OBLIGATIONS
 

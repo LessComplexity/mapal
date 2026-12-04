@@ -509,19 +509,11 @@ impl Server {
         let a = &d.analysis;
         let (span, markdown) = if let Some(o) = a.occ_at(off) {
             (o.span, hover_def(a, o.def))
+        } else if let Some(g) = a.guard_at(off) {
+            g
         } else {
             let (span, class) = a.lexical_at(off)?;
-            let name = a.slice(span);
-            let what = match class {
-                Class::Builtin => {
-                    format!("builtin `{name}`\n\n{}", docs::builtin(name).unwrap_or(""))
-                }
-                _ => format!(
-                    "primitive type `{name}`\n\n{}",
-                    docs::primitive(name).unwrap_or("")
-                ),
-            };
-            (span, what)
+            (span, docs::lexical(class == Class::Builtin, a.slice(span)))
         };
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -722,6 +714,8 @@ pub fn hover_def(a: &Analysis, def: DefId) -> String {
     let code = |s: &str| format!("```mapal\n{s}\n```");
     let mut out = match d.kind {
         DefKind::Function | DefKind::Type => code(&detail(a, def)),
+        // A label names a block, not a value.
+        DefKind::Label => code(&format!(":{} {{ … }}", d.name)),
         _ => code(&format!(
             "{}{}: {}",
             if d.mutable { "mut " } else { "" },
@@ -755,6 +749,10 @@ pub fn hover_def(a: &Analysis, def: DefId) -> String {
             Some(f) => format!("parameter of `fn {}`", a.defs[f].name),
             None => "parameter".into(),
         },
+        DefKind::Label => format!(
+            "labeled block — `-> :{}` inside it says the block has another trip (ADR-0012)",
+            d.name
+        ),
         k => k.describe().to_string(),
     };
     out.push_str(&format!("\n\n{what}"));

@@ -1,0 +1,7 @@
+== shapes local ==
+machine: AMD Ryzen Threadripper 9970X 32-Cores · 64 logical
+clang:   clang version 23.1.5
+numpy:   2.5.5 [('openblas', '0.3.34.237.2', 'SkylakeX')]
+mojo:    Mojo 1.2.0 (2016d0cd)
+target=native PAR=64 P1CPU=4 CYCLES=31
+git: d671a479 99 dirty crate files

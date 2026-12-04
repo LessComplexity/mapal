@@ -11,6 +11,31 @@ impl<'a> FnEmit<'a> {
         site: &TileSite,
         packed: &PackedBuffer,
     ) {
+        let tiles = self.profile.tile_j(&site.elem);
+        let tiles = site.c.div_ceil(tiles);
+        // plan-s43-parallel-bpack §2: the j-tile axis is the pack's OWN split
+        // axis. Panels are disjoint by construction (`panel_base = jt·k·tile_j`,
+        // reads shared read-only), so any cut at a whole `jt` is sound. At
+        // `split_range == false` this is character-identical to the `0`/`tiles`
+        // literals it replaces, which is what keeps the sequential inline pack
+        // (`bulk.rs`) byte-for-byte unchanged.
+        let (jt_lo, jt_hi) = self.bulk_bounds(tiles);
+        self.emit_pack_panels(source, site, packed, &jt_lo, &jt_hi, None);
+    }
+
+    /// Pack the j-tiles `[jt_lo, jt_hi)` of `site.b` into `packed`: panel `jt`
+    /// at `(jt − base)·k·tile_j` (`base`: `None` = 0, the whole packed `b`;
+    /// cpu-track `panel-split` passes the slice's own first panel, so its lane
+    /// buffer holds only the panels it consumes).
+    pub(in crate::func) fn emit_pack_panels(
+        &mut self,
+        source: ObjectId,
+        site: &TileSite,
+        packed: &PackedBuffer,
+        jt_lo: &str,
+        jt_hi: &str,
+        base: Option<&str>,
+    ) {
         debug_assert!(packing_site(site, self.profile, self.contract));
         let source_ty = self.obj_ty(source);
         let b_ty = source_ty
@@ -23,7 +48,6 @@ impl<'a> FnEmit<'a> {
             .array_operand_ptr(source, Some(site.b.slot))
             .expect("tile b ptr");
         let tile_j = self.profile.tile_j(&site.elem);
-        let tiles = site.c.div_ceil(tile_j);
         let panel_elems = site.k * tile_j;
         let jt_ctr = self.scratch("i64");
         let k_ctr = self.scratch("i64");
@@ -33,13 +57,6 @@ impl<'a> FnEmit<'a> {
         let (lane_head, lane_body, lane_done) = (self.label(), self.label(), self.label());
         let (load, pad, store_done) = (self.label(), self.label(), self.label());
 
-        // plan-s43-parallel-bpack §2: the j-tile axis is the pack's OWN split
-        // axis. Panels are disjoint by construction (`panel_base = jt·k·tile_j`,
-        // reads shared read-only), so any cut at a whole `jt` is sound. At
-        // `split_range == false` this is character-identical to the `0`/`tiles`
-        // literals it replaces, which is what keeps the sequential inline pack
-        // (`bulk.rs`) byte-for-byte unchanged.
-        let (jt_lo, jt_hi) = self.bulk_bounds(tiles);
         self.line(format!("store i64 {jt_lo}, ptr {jt_ctr}"));
         self.line(format!("br label %{jt_head}"));
         self.label_line(&jt_head);
@@ -54,7 +71,14 @@ impl<'a> FnEmit<'a> {
         let j0 = self.tmp();
         self.line(format!("{j0} = mul i64 {jt}, {tile_j}"));
         let panel_base = self.tmp();
-        self.line(format!("{panel_base} = mul i64 {jt}, {panel_elems}"));
+        match base {
+            None => self.line(format!("{panel_base} = mul i64 {jt}, {panel_elems}")),
+            Some(base) => {
+                let local = self.tmp();
+                self.line(format!("{local} = sub i64 {jt}, {base}"));
+                self.line(format!("{panel_base} = mul i64 {local}, {panel_elems}"));
+            }
+        }
         self.line(format!("store i64 0, ptr {k_ctr}"));
         self.line(format!("br label %{k_head}"));
 
@@ -305,11 +329,28 @@ impl<'a> FnEmit<'a> {
         self.label_line(&cont);
     }
 
-    pub(in crate::func) fn task_site(&self, m: MorphismId) -> u32 {
+    /// `m`'s trap position as an `i64` operand: the site's topo position, or
+    /// for a body several sites share the running site's (`@mapal_site`).
+    pub(in crate::func) fn task_site(&mut self, m: MorphismId) -> String {
         match self.guard_flavor {
             GuardFlavor::Host => unreachable!("host guard has no task site"),
-            GuardFlavor::TaskBody(topo) => topo,
-            GuardFlavor::Task => self
+            GuardFlavor::TaskBody(Some(topo)) => topo.to_string(),
+            GuardFlavor::TaskBody(None) => {
+                let t = self.tmp();
+                self.line(format!("{t} = load i64, ptr @mapal_site"));
+                t
+            }
+            GuardFlavor::Task => self.task_pos(m).to_string(),
+        }
+    }
+
+    /// Task-flavor `m`'s topo position. clock-order: a gated arm's own work
+    /// at the `Phi` firing it — where it runs, and where `path_plan` puts its
+    /// trap sites.
+    pub(in crate::func) fn task_pos(&self, m: MorphismId) -> u32 {
+        match self.par.as_ref().and_then(|par| par.fired_at(m)) {
+            Some(at) => at,
+            None => self
                 .ir
                 .topo_order(self.f)
                 .iter()
@@ -319,6 +360,12 @@ impl<'a> FnEmit<'a> {
     }
 
     pub(in crate::func) fn record_trap(&mut self, m: MorphismId, kind: u32) {
+        // A shared body's sites store `@mapal_site` only where this predicate
+        // says the body records (`ParOrder::sets_site`): the two never drift.
+        debug_assert!(
+            crate::func::frame::body_records_trap(self.ir, &self.bp, m),
+            "a trap recorded where body_records_trap says none"
+        );
         let topo = self.task_site(m);
         // bf16-class `device-trap`: a device body records into the module's
         // trap word (`gpu::trap_variant`).

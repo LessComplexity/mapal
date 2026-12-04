@@ -1,0 +1,9 @@
+// A type with variants.
+type Shape {
+    -Circle(f32)
+    -Square(f32)
+}
+
+fn main() {
+    1 -> println;
+}

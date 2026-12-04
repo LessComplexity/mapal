@@ -165,6 +165,28 @@ impl<'a> Walker<'a> {
         id
     }
 
+    /// A labeled block's label (ADR-0012), declared over the block: pushed on
+    /// the label stack (the caller pops it). `false` for the keyword loop.
+    pub(super) fn label(&mut self, l: &mapal_syntax::LoopStmt) -> bool {
+        let mapal_syntax::LoopLabel::Custom(n) = &l.label else {
+            return false;
+        };
+        let text = self.name(*n).to_string();
+        let id = self.def(Def {
+            name: text.clone(),
+            kind: DefKind::Label,
+            name_span: n.span,
+            span: l.span,
+            ty: Ty::Unknown,
+            mutable: false,
+            container: None,
+            visible: l.span,
+        });
+        self.occ(n.span, id, Role::Decl);
+        self.labels.push((text, id));
+        true
+    }
+
     /// The frame a routing guard's exit binding lands in: the one enclosing
     /// the innermost loop.
     pub(super) fn loop_exit_frame(&self) -> Option<usize> {

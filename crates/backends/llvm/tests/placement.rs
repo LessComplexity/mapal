@@ -75,6 +75,33 @@ const MODES: [[(&str, &str); 2]; 4] = [
     [("MAPAL_EMU_SERIAL", "0"), ("MAPAL_EMU_REVERSE", "1")],
 ];
 
+/// The unrolled loops (`!llvm.loop` references) of the device text's kernels
+/// other than the streamed units': a stream's FFMA loops carry their own
+/// planned count (mojo-gaps `stream-regs`, whatever `lanes-unroll` says), a
+/// warp-a-cell fold's only under `lanes-unroll`.
+fn lane_unrolls(dev: &str) -> u64 {
+    let streams: Vec<String> = dev
+        .lines()
+        .filter(|l| l.starts_with("; mapal.flow kernel=") && l.contains(" stream="))
+        .filter_map(|l| {
+            l.split_whitespace()
+                .find_map(|f| f.strip_prefix("kernel="))
+                .map(|k| format!("@{k}("))
+        })
+        .collect();
+    let mut skip = false;
+    let mut n = 0;
+    for l in dev.lines() {
+        if let Some(head) = l.strip_prefix("define ") {
+            skip = streams.iter().any(|k| head.contains(k.as_str()));
+        }
+        if !skip {
+            n += l.matches("!llvm.loop !").count() as u64;
+        }
+    }
+    n
+}
+
 /// The entry's loop movement lines (`; mapal.move loop=…`).
 fn moves(em: &Emission) -> Vec<&str> {
     em.text
@@ -135,7 +162,7 @@ fn check(clang: &str, i: usize, g: &testgen::DecodeProg) -> Vec<(&'static str, u
         !dev.contains("@UNROLL@"),
         "a loop id left unnumbered\n{src}"
     );
-    let unrolled = dev.matches("llvm.loop.unroll.count").count() as u64;
+    let unrolled = lane_unrolls(dev);
     if unrolled > 0 {
         c.push(("unrolled-lane-loops", unrolled));
     }
@@ -177,10 +204,7 @@ fn check(clang: &str, i: usize, g: &testgen::DecodeProg) -> Vec<(&'static str, u
         let off = device_emission(&ir, &[arm]);
         let off_dev = off.device.as_deref().unwrap_or("");
         if arm == "lanes-unroll" {
-            assert!(
-                !off_dev.contains("llvm.loop.unroll.count"),
-                "{arm} off\n{src}"
-            );
+            assert_eq!(lane_unrolls(off_dev), 0, "{arm} off\n{src}");
         }
         if arm == "fly-unroll" {
             assert!(
@@ -595,7 +619,7 @@ fn cand_made_places_generated_prompt_heads() {
             assert_eq!(g.len(), w.len(), "{what}\n{src}");
             for (x, y) in g.iter().zip(&w) {
                 assert!(
-                    (x - y).abs() <= 2f64.powi(-12) * y.abs().max(1.0),
+                    mapal_ir::face_admits(*x, *y, 2f64.powi(-12) * y.abs().max(1.0), None),
                     "{what}: {x} vs {y}\n{src}"
                 );
             }

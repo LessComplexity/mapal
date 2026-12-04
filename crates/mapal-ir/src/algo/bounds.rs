@@ -33,6 +33,7 @@ use crate::graph::{CategoryIr, FuncId, MorphismId, ObjectId, ObjectKind, Operati
 use crate::ty::{Ty, Value};
 
 mod compute;
+mod merge_steps;
 
 /// A value range: a closed signed interval, or an enumerate element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,14 @@ pub struct BoundsProof {
     /// ADR-0051 D4: each `Widen` of an integer — its source's range where it
     /// runs (the exactness of `widen<f32>` of an `i32`).
     widen: SecondaryMap<MorphismId, (i128, i128)>,
+    /// cpu-track `unsigned-div`: each integer `Div` / `Mod` — its dividend's
+    /// range where it runs.
+    dividend: SecondaryMap<MorphismId, (i128, i128)>,
+    /// ADR-0053 G5: the integer `Div` / `Mod`s whose divisor ranges outside
+    /// {0, −1} where they run (they never trap). A hash set, not a
+    /// `SecondaryMap`: consumers clone the proof per query, and a slot map
+    /// clones a slot per morphism id of the graph (llama: +20% emit time).
+    divisor_total: std::collections::HashSet<MorphismId>,
 }
 
 impl BoundsProof {
@@ -75,6 +84,21 @@ impl BoundsProof {
     /// boundary `Pair` edge is `edge` (the arm must run gated).
     pub fn arm_used(&self, edge: MorphismId) -> bool {
         self.arms.contains_key(edge)
+    }
+
+    /// cpu-track `unsigned-div`: the range of integer `Div` / `Mod` `m`'s
+    /// dividend where `m` runs, if known — with a positive divisor and a
+    /// dividend proven ≥ 0, `/` and `%` are the unsigned quotient and
+    /// remainder (no sign fix-up).
+    pub fn dividend_range(&self, m: MorphismId) -> Option<(i128, i128)> {
+        self.dividend.get(m).copied()
+    }
+
+    /// ADR-0053 G5: whether integer `Div` / `Mod` `m`'s divisor is proven
+    /// outside {0, −1} where `m` runs (its range misses both): `m` never
+    /// traps there.
+    pub fn divisor_total(&self, m: MorphismId) -> bool {
+        self.divisor_total.contains(&m)
     }
 
     /// The range of `m`'s index where `m` runs (`m` an `Index`), if known.
@@ -110,7 +134,35 @@ type Cond = (ObjectId, bool);
 type CtxLink = (ObjectId, bool, Option<MorphismId>);
 
 type RngMap = SecondaryMap<ObjectId, Rng>;
-type Pins = SecondaryMap<ObjectId, (i128, i128)>;
+/// A context's pins: a few objects, so a hash map — a `SecondaryMap` sized
+/// to the function's largest object id would cost every `Phi`'s arm
+/// re-evaluation a pass over the function (guard-dense compile time).
+type Pins = std::collections::HashMap<ObjectId, (i128, i128)>;
+
+/// A range lookup: the function's map, or a cone's re-evaluation over it.
+trait Ranges {
+    fn at(&self, o: ObjectId) -> Option<Rng>;
+}
+
+impl Ranges for RngMap {
+    fn at(&self, o: ObjectId) -> Option<Rng> {
+        self.get(o).copied()
+    }
+}
+
+/// [`Eval::under`]'s ranges: its cone's re-evaluation and its pins over the
+/// map it reads (no copy of that map: every `Phi` re-evaluates its arms'
+/// cones once per forward pass).
+struct Overlay<'a> {
+    base: &'a dyn Ranges,
+    top: std::collections::HashMap<ObjectId, Rng>,
+}
+
+impl Ranges for Overlay<'_> {
+    fn at(&self, o: ObjectId) -> Option<Rng> {
+        self.top.get(&o).copied().or_else(|| self.base.at(o))
+    }
+}
 
 /// The `[min, max]` of an int type (`None`: not an int).
 fn type_range(ty: &Ty) -> Option<(i128, i128)> {
@@ -238,11 +290,11 @@ impl Eval<'_> {
 
     /// One morphism's target range from the current map (`depth > 0`: a cone
     /// re-evaluation — `Phi` and exits keep the map's value).
-    fn step(&self, m: MorphismId, rng: &RngMap, depth: u32) -> Option<Rng> {
+    fn step(&self, m: MorphismId, rng: &dyn Ranges, depth: u32) -> Option<Rng> {
         let ir = self.ir;
         let morph = &ir.morphisms[m];
         let t = morph.target;
-        let get = |o: Option<ObjectId>| o.and_then(|o| int(rng.get(o).copied()));
+        let get = |o: Option<ObjectId>| o.and_then(|o| int(rng.at(o)));
         match morph.op {
             Operation::Add | Operation::Sub | Operation::Mul | Operation::Div | Operation::Mod => {
                 let x = self.slot(morph.source, 0);
@@ -277,7 +329,7 @@ impl Eval<'_> {
                         .flatten()
                         .map(|(l, h)| Rng::Int(l, h));
                 }
-                if let Some(Rng::EnumIdx(n)) = rng.get(src).copied()
+                if let Some(Rng::EnumIdx(n)) = rng.at(src)
                     && index == 0
                 {
                     return Some(Rng::Int(0, n as i128 - 1));
@@ -297,11 +349,8 @@ impl Eval<'_> {
                 // the same slot passed on (`narrow`); a component of a
                 // selecting fold's result: its `select_range`.
                 match self.slot(src, index) {
-                    Some(s) => rng.get(s).copied(),
-                    None => rng
-                        .get(t)
-                        .copied()
-                        .or_else(|| self.select_range(rng, src, index)),
+                    Some(s) => rng.at(s),
+                    None => rng.at(t).or_else(|| self.select_range(rng, src, index)),
                 }
             }
             Operation::Index => {
@@ -343,7 +392,7 @@ impl Eval<'_> {
     /// or a constant (an argmax / argmin / first-match index). Its range is
     /// the hull of the seed's component, the items' element range and those
     /// constants — the values it can ever hold.
-    fn select_range(&self, rng: &RngMap, folded: ObjectId, k: u32) -> Option<Rng> {
+    fn select_range(&self, rng: &dyn Ranges, folded: ObjectId, k: u32) -> Option<Rng> {
         let ir = self.ir;
         let m = self.def(folded)?;
         let Operation::Fold { body, captures } = ir.morphisms[m].op else {
@@ -352,7 +401,7 @@ impl Eval<'_> {
         let src = ir.morphisms[m].source;
         let seed = self.slot(src, captures)?;
         let items = self.slot(src, captures + 1)?;
-        let mut range = int(rng.get(self.slot(seed, k)?).copied())?;
+        let mut range = int(rng.at(self.slot(seed, k)?))?;
         let bd = ir.func(body)?;
         let input = bd.input;
         // The body param a view `Proj{slot}` of the body's input stands for.
@@ -414,7 +463,7 @@ impl Eval<'_> {
     /// result met with its pin.
     fn forward(&self, pins: &Pins) -> RngMap {
         let mut rng = self.seeds.clone();
-        for (o, &p) in pins.iter() {
+        for (&o, &p) in pins.iter() {
             let r = match int(rng.get(o).copied()) {
                 Some(cur) => meet(cur, p).unwrap_or(cur),
                 None => p,
@@ -424,7 +473,7 @@ impl Eval<'_> {
         for &m in &self.topo {
             let t = self.ir.morphisms[m].target;
             if let Some(r) = self.step(m, &rng, 0) {
-                rng.insert(t, Self::pinned(r, pins.get(t).copied()));
+                rng.insert(t, Self::pinned(r, pins.get(&t).copied()));
             }
         }
         rng
@@ -459,13 +508,13 @@ impl Eval<'_> {
 
     /// The range of `v` under `conds`: pins, then a re-evaluation of `v`'s
     /// backward cone only (`Phi`s and exits inside keep their range).
-    fn under(&self, rng: &RngMap, v: ObjectId, conds: &[Cond]) -> Option<Rng> {
+    fn under(&self, rng: &dyn Ranges, v: ObjectId, conds: &[Cond]) -> Option<Rng> {
         let pins = self.constrain(rng, conds);
         let mut cone: Vec<MorphismId> = Vec::new();
-        let mut seen: SecondaryMap<ObjectId, ()> = SecondaryMap::new();
+        let mut seen: std::collections::HashSet<ObjectId> = std::collections::HashSet::new();
         let mut stack = vec![v];
         while let Some(o) = stack.pop() {
-            if seen.insert(o, ()).is_some() || cone.len() > 512 {
+            if !seen.insert(o) || cone.len() > 512 {
                 continue;
             }
             if let Some(m) = self.def(o) {
@@ -485,27 +534,30 @@ impl Eval<'_> {
             }
         }
         cone.sort_by_key(|m| self.pos[*m]);
-        let mut local = rng.clone();
-        for (o, &p) in pins.iter() {
+        let mut local = Overlay {
+            base: rng,
+            top: std::collections::HashMap::new(),
+        };
+        for (&o, &p) in pins.iter() {
             if self.def(o).is_none() || !cone.contains(&self.def(o).unwrap()) {
-                let r = match int(local.get(o).copied()) {
+                let r = match int(local.at(o)) {
                     Some(cur) => meet(cur, p).unwrap_or(cur),
                     None => p,
                 };
-                local.insert(o, Rng::Int(r.0, r.1));
+                local.top.insert(o, Rng::Int(r.0, r.1));
             }
         }
         for m in cone {
             let t = self.ir.morphisms[m].target;
             if let Some(r) = self.step(m, &local, 1) {
-                local.insert(t, Self::pinned(r, pins.get(t).copied()));
+                local.top.insert(t, Self::pinned(r, pins.get(&t).copied()));
             }
         }
-        local.get(v).copied()
+        local.at(v)
     }
 
     /// Pins implied by `conds` holding, against the ranges in `rng`.
-    fn constrain(&self, rng: &RngMap, conds: &[Cond]) -> Pins {
+    fn constrain(&self, rng: &dyn Ranges, conds: &[Cond]) -> Pins {
         let mut pins = Pins::new();
         for &(c, pole) in conds {
             self.assume(rng, &mut pins, c, pole, 0);
@@ -515,9 +567,9 @@ impl Eval<'_> {
 
     /// The current range of `o`: its pin met with its range, else either,
     /// else its type's whole range.
-    fn cur(&self, rng: &RngMap, pins: &Pins, o: ObjectId) -> Option<(i128, i128)> {
-        let r = int(rng.get(o).copied());
-        match (r, pins.get(o).copied()) {
+    fn cur(&self, rng: &dyn Ranges, pins: &Pins, o: ObjectId) -> Option<(i128, i128)> {
+        let r = int(rng.at(o));
+        match (r, pins.get(&o).copied()) {
             (Some(r), Some(p)) => Some(meet(r, p).unwrap_or(r)),
             (Some(r), None) => Some(r),
             (None, Some(p)) => Some(p),
@@ -525,7 +577,7 @@ impl Eval<'_> {
         }
     }
 
-    fn assume(&self, rng: &RngMap, pins: &mut Pins, c: ObjectId, pole: bool, depth: u32) {
+    fn assume(&self, rng: &dyn Ranges, pins: &mut Pins, c: ObjectId, pole: bool, depth: u32) {
         if depth > 16 {
             return;
         }
@@ -598,7 +650,7 @@ impl Eval<'_> {
 
     /// Pin `o` to `r` (met with its current range) and run the narrowing back
     /// through `o`'s definition.
-    fn narrow(&self, rng: &RngMap, pins: &mut Pins, o: ObjectId, r: (i128, i128), depth: u32) {
+    fn narrow(&self, rng: &dyn Ranges, pins: &mut Pins, o: ObjectId, r: (i128, i128), depth: u32) {
         if depth > 16 {
             return;
         }
@@ -607,7 +659,7 @@ impl Eval<'_> {
         };
         // An empty meet is an infeasible context: keep the range (sound).
         let Some(new) = meet(cur, r) else { return };
-        if pins.get(o) == Some(&new) {
+        if pins.get(&o) == Some(&new) {
             return;
         }
         pins.insert(o, new);
@@ -615,7 +667,7 @@ impl Eval<'_> {
         let morph = &self.ir.morphisms[m];
         let (a, b) = (self.slot(morph.source, 0), self.slot(morph.source, 1));
         // The forward range must exist (no wrap) for the inverse to be exact.
-        let exact = int(rng.get(o).copied()).is_some();
+        let exact = int(rng.at(o)).is_some();
         let cur_of = |x: Option<ObjectId>| x.and_then(|x| self.cur(rng, pins, x));
         match morph.op {
             Operation::Add | Operation::Sub if exact => {
@@ -715,7 +767,9 @@ impl Eval<'_> {
     /// `I`, next `t + c` (`c` constant), and the continue condition's bound on
     /// `t` (`t ≤ U` for `c > 0`, `t ≥ L` for `c < 0`) give `[I.lo, max(I.hi,
     /// U + c)]` (resp. `[min(I.lo, L + c), I.hi]`), unranged when `U + c`
-    /// leaves the type; a constant next `b` gives `I ∪ {b}`.
+    /// leaves the type; a unit step continued while `t ≠ K` from K's side
+    /// gives `[I.lo, K]` (resp. `[K, I.hi]`); a constant next `b` gives
+    /// `I ∪ {b}`.
     fn loop_ranges(&mut self, rng: &RngMap) {
         let ir = self.ir;
         for scc in ir.loop_structure(self.f) {
@@ -761,6 +815,29 @@ impl Eval<'_> {
                 }
                 self.merges.insert(merge, slots);
             }
+        }
+    }
+
+    /// The constant `K` when condition `c` holding as `pole` says exactly
+    /// `t ≠ K` of a view `t` (through `Not`).
+    fn disequal(&self, c: ObjectId, pole: bool, views: &[ObjectId], depth: u32) -> Option<i128> {
+        if depth > 16 {
+            return None;
+        }
+        let morph = &self.ir.morphisms[self.def(c)?];
+        match (morph.op, pole) {
+            (Operation::Not, _) => self.disequal(morph.source, !pole, views, depth + 1),
+            (Operation::Neq, true) | (Operation::Eq, false) => {
+                let (a, b) = (self.slot(morph.source, 0)?, self.slot(morph.source, 1)?);
+                if views.contains(&a) {
+                    const_int(self.ir, b)
+                } else if views.contains(&b) {
+                    const_int(self.ir, a)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
     }
 
@@ -814,7 +891,10 @@ impl Eval<'_> {
     ) -> Option<(i128, i128)> {
         let ty = type_range(&self.ir.objects[*views.first()?].ty)?;
         let i = int(rng.get(init?).copied())?;
-        let (a, c) = self.affine(next?, merge, views, 0)?;
+        let Some((a, c)) = self.affine(next?, merge, views, 0) else {
+            // A step written under guards: a merge of affine leaves.
+            return self.merged_slot_range(rng, merge, next?, views, cond, i, ty);
+        };
         if a == 0 {
             return (c >= ty.0 && c <= ty.1).then_some(hull(i, (c, c)));
         }
@@ -829,10 +909,21 @@ impl Eval<'_> {
         for &v in views {
             open.insert(v, Rng::Int(ty.0, ty.1));
         }
+        // A unit step continued while `t ≠ K` from K's side stops at K
+        // exactly (`(j == n) -> { -true-> exit … }`): the trips stay on
+        // that side, K the exit's value.
+        if let Some(k) = self.disequal(cond, true, views, 0) {
+            if c == 1 && i.1 <= k {
+                return Some((i.0, k));
+            }
+            if c == -1 && i.0 >= k {
+                return Some((k, i.1));
+            }
+        }
         let pins = self.constrain(&open, &[(cond, true)]);
         let mut b = ty;
         for &v in views {
-            if let Some(p) = pins.get(v) {
+            if let Some(p) = pins.get(&v) {
                 b = meet(b, *p)?;
             }
         }

@@ -1,0 +1,53 @@
+== sum (small, N=1000000): MATCH over 6 implementations
+   checksum: 1000000 | 3998750656
+   goose sum.goose [gcc]: goose->C 0.00s, gcc 0.14s, run 0.00s (smoke, busy machine, not a result)
+== push (small, N=1000000): MATCH over 7 implementations
+   checksum: 1000000 | 15625 | 499758894813 | 750050
+   goose push.goose [gcc]: goose->C 0.00s, gcc 0.15s, run 0.00s (smoke, busy machine, not a result)
+== strlist (small, N=200000): MATCH over 8 implementations
+   checksum: 200000 | 184370712
+   goose strlist.goose [gcc]: goose->C 0.01s, gcc 0.17s, run 0.01s (smoke, busy machine, not a result)
+== records (small, N=500000): MATCH over 7 implementations
+   checksum: 500000 | 87531239268
+   goose records_var.goose [gcc]: goose->C 0.00s, gcc 0.17s, run 0.02s (smoke, busy machine, not a result)
+== tree (small, depth=16): MATCH over 8 implementations
+   checksum: 131071 | 522963940
+   goose tree.goose [gcc]: goose->C 0.00s, gcc 0.16s, run 0.00s (smoke, busy machine, not a result)
+== interp (small, depth=16): MATCH over 8 implementations
+   checksum: 36407 | 675881
+   goose interp.goose [gcc]: goose->C 0.00s, gcc 0.18s, run 0.00s (smoke, busy machine, not a result)
+== graph (small, V=100000): MATCH over 12 implementations
+   checksum: 900000 | 2296959
+   goose graph.goose [gcc]: goose->C 0.01s, gcc 0.17s, run 0.03s (smoke, busy machine, not a result)
+   goose graph_csr.goose [gcc]: goose->C 0.01s, gcc 0.18s, run 0.02s (smoke, busy machine, not a result)
+== words (small, N=500000): MATCH over 11 implementations
+   checksum: 500000 | 37227 | 58988349
+   goose words.goose [gcc]: goose->C 0.01s, gcc 0.23s, run 0.02s (smoke, busy machine, not a result)
+   goose words_dictionary.goose [gcc]: goose->C 0.01s, gcc 0.27s, run 0.02s (smoke, busy machine, not a result)
+== particles (small, N=100000): MATCH over 11 implementations
+   checksum: 100000 | 1930703251
+   goose particles.goose [gcc]: goose->C 0.00s, gcc 0.16s, run 0.02s (smoke, busy machine, not a result)
+   goose particles_scalar.goose [gcc]: goose->C 0.00s, gcc 0.16s, run 0.02s (smoke, busy machine, not a result)
+== sexp (small, N=20000): MATCH over 7 implementations
+   checksum: 9594225 | 1523168 | 20000 | 0 | 109567807650
+   goose sexp.goose [gcc]: goose->C 0.01s, gcc 0.25s, run 0.10s (smoke, busy machine, not a result)
+== lru (small, N=2000000): MATCH over 7 implementations
+   checksum: 1232608 | 641958 | 82565 | 250000 | 16746048090193918132 | 125422431
+   goose lru.goose [gcc]: goose->C 0.01s, gcc 0.22s, run 0.04s (smoke, busy machine, not a result)
+== scene (small, depth=12): MATCH over 7 implementations
+   checksum: 40724 | 2731850
+   goose scene.goose [gcc]: goose->C 0.01s, gcc 0.20s, run 0.01s (smoke, busy machine, not a result)
+== calc (small, N=100000): MATCH over 7 implementations
+   checksum: 4149826 | 1689408 | 64873 | 1451 | 15377 | 14237 | 4062 | 2440448890907290840
+   goose calc.goose [gcc]: goose->C 0.01s, gcc 0.27s, run 0.04s (smoke, busy machine, not a result)
+== bintrees (small, depth=15): MATCH over 7 implementations
+   checksum: 131071 | 32768 | 4 | 1015808 | 8192 | 6 | 1040384 | 2048 | 8 | 1046528 | 512 | 10 | 1048064 | 128 | 12 | 1048448 | 32 | 14 | 1048544 | 65535
+   goose bintrees.goose [gcc]: goose->C 0.00s, gcc 0.18s, run 0.01s (smoke, busy machine, not a result)
+== respond (small, N=100000): MATCH over 10 implementations
+   checksum: 100000 | 22983649 | 4263108621399969415
+   goose respond.goose [gcc]: goose->C 0.00s, gcc 0.25s, run 0.04s (smoke, busy machine, not a result)
+   goose respond_stream.goose [gcc]: goose->C 0.01s, gcc 0.18s, run 0.03s (smoke, busy machine, not a result)
+== blur (small, W=1024): MATCH over 10 implementations
+   checksum: 1024 | 125433619
+   goose blur.goose [gcc]: goose->C 0.00s, gcc 0.16s, run 0.02s (smoke, busy machine, not a result)
+   goose blur_rows.goose [gcc]: goose->C 0.00s, gcc 0.16s, run 0.02s (smoke, busy machine, not a result)

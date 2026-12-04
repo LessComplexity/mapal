@@ -1,0 +1,17 @@
+// bf16 keeps a number in half the bytes of an f32, with fewer digits.
+fn main() {
+    3.14159265 -> pi: f32;
+
+    // `to<bf16>` rounds into the small format; `widen<f32>` brings it back exactly.
+    pi -> to<bf16> -> small;
+    small -> widen<f32> -> back;
+
+    // The original, the rounded value, and what the rounding lost.
+    pi -> println;
+    back -> println;
+    pi - back -> println;
+
+    // A whole number becomes a float the same way.
+    7 -> widen<f32> -> seven;
+    seven / 2.0 -> println;
+}

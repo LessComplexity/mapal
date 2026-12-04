@@ -84,6 +84,29 @@ pub(crate) fn block_reads(
         .collect()
 }
 
+/// The names expression `e` reads (free names, functions aside), in first-use
+/// order.
+pub(crate) fn expr_reads(source: &str, e: &Expr, fn_sigs: &BTreeMap<String, FnSig>) -> Vec<String> {
+    let mut acc = BodyCaptures::default();
+    capture_expr(source, e, &Default::default(), fn_sigs, &mut acc);
+    acc.reads.into_iter().map(|(name, _)| name).collect()
+}
+
+/// The enclosing names a map / fold body with parameters `params` reads.
+pub(crate) fn body_reads(
+    source: &str,
+    body: &Block,
+    params: &[&str],
+    fn_sigs: &BTreeMap<String, FnSig>,
+) -> Vec<String> {
+    let params: std::collections::BTreeSet<&str> = params.iter().copied().collect();
+    body_captures(source, body, &params, fn_sigs)
+        .reads
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
 pub(super) fn body_captures(
     source: &str,
     block: &Block,
@@ -188,7 +211,7 @@ pub(super) fn loop_exit_bind_names(source: &str, body: &Block) -> Vec<String> {
     };
     let mut out = Vec::new();
     for arm in arms {
-        if arm_is_routing(&arm.payload) {
+        if arm_is_routing(source, &arm.payload) {
             continue; // the jump arm carries no exit binding
         }
         // The arm's final chain (tail wins over the last chain statement,

@@ -1,0 +1,20 @@
+// One function for any length `n`. You never pass `n`: each call works it out from
+// the array it gets, and inside the body `n` is an ordinary number.
+fn average<n>(xs: [f32; n]) -> f32 {
+    (0.0, xs) -> fold {
+        sum, x -> sum + x
+    } -> total;
+
+    // `widen<f32>` turns the whole number n into an f32, exactly, so it can divide.
+    n -> widen<f32> -> count;
+    total / count -> ret;
+}
+
+fn main() {
+    [1.0, 2.0, 3.0, 4.0] -> four: [f32; 4];
+    [5.0, 10.0] -> two: [f32; 2];
+
+    // n is 4 in the first call and 2 in the second.
+    four -> average -> println;
+    two -> average -> println;
+}

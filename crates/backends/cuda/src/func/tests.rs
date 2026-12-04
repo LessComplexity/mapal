@@ -250,6 +250,18 @@ fn str_print_passes_pointer_and_explicit_len() {
 }
 
 #[test]
+fn str_equality_compares_the_literals_bytes() {
+    // A string guard's equality on raw IR: equal lengths compare by
+    // `__builtin_memcmp`, unequal ones are unequal outright.
+    let cu = emit_src(
+        "fn main() {\n    \"ab\" -> s;\n    (s == \"ab\") -> println;\n    (s != \"abc\") -> println;\n}\n",
+    );
+    assert!(cu.contains("__builtin_memcmp(str"), "{cu}");
+    assert!(cu.contains(", 2) == 0"), "{cu}");
+    assert!(cu.contains("= true;"), "{cu}");
+}
+
+#[test]
 fn literals_render_at_width() {
     assert_eq!(const_literal(&Value::I32(7)), "7");
     assert_eq!(const_literal(&Value::I32(-7)), "-7");
@@ -569,4 +581,31 @@ fn in_place_update_dead_literal_source_writes_in_place() {
     // still there, and the launch/guard text is unchanged.
     assert!(def.contains("= (int32_t*)(arena0 + 0ULL);"), "{def}");
     assert!(def.contains("trap_check_after_launch();"), "{def}");
+}
+
+/// ADR-0053 D9: an arm that acts is the LLVM backend's. This emitter keeps
+/// some gated sites strict (both arms computed), so it refuses an acting
+/// site — a statement guard, a value match, one nested in a pure arm —
+/// instead of printing an untaken arm's line; a pure guard still emits.
+#[test]
+fn an_acting_guard_is_unsupported() {
+    let acting = [
+        "fn main() {\n    5 -> v;\n    (v > 0) -> {\n        -true-> {\n            1 -> println;\n        }\n        -false-> {\n            0 -> println;\n        }\n    }\n}\n",
+        "fn main() {\n    3 -> s;\n    s -> {\n        -3-> {\n            7 -> println;\n        }\n        -4-> {\n            8 -> println;\n        }\n    }\n}\n",
+        "fn main() {\n    5 -> v;\n    (v > 0) -> {\n        -true-> {\n            (v > 3) -> {\n                -true-> {\n                    1 -> println;\n                }\n                -false-> {\n                    2 -> println;\n                }\n            }\n        }\n        -false-> {\n            0 -> println;\n        }\n    }\n}\n",
+    ];
+    for src in acting {
+        match crate::emit(&lower_src(src)) {
+            Err(EmitError::Unsupported { feature, .. }) => {
+                assert!(feature.contains("arm acts"), "{feature}");
+            }
+            other => panic!("expected Unsupported, got {other:?}\n{src}"),
+        }
+    }
+    let pure = "fn main() {\n    5 -> v;\n    (v > 0) -> {\n        -true-> 100 / v;\n        -false-> 0;\n    } -> r;\n    r -> println;\n}\n";
+    let cu = emit_src(pure);
+    assert!(
+        cu.contains("if ("),
+        "the gated pure guard is a branch:\n{cu}"
+    );
 }

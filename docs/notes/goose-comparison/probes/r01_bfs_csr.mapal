@@ -1,0 +1,69 @@
+// r01: breadth-first search over a fixed-size CSR graph: Goose's `graph`
+// workload in miniature. Behaviour probe only (goose-compare report).
+// Graph: 0-1, 0-2, 1-3, 2-3, 3-4, 4-5, 5-6, 6-7 (undirected, 8 vertices).
+// Today's Core form: a conditional update is a value guard selecting what to
+// write (an enclosing `mut` cannot be assigned in a guard arm; a nested guard
+// cannot route a loop, L1409).
+// Expected: the sum of BFS distances from vertex 0 is 0+1+1+2+3+4+5+6 = 22.
+fn bfs<v, e>(off: [i32; v + 1], adj: [i32; e], src: i32) -> i32 {
+    v -> iota -> map {
+        i -> 0 - 1
+    } -> unseen;
+    mut dist: [i32; v] <- unseen;
+    mut queue: [i32; v] <- unseen;
+    dist[src] <- 0;
+    queue[0] <- src;
+    mut head: i32 <- 0;
+    mut tail: i32 <- 1;
+    mut k: i32 <- 0;
+    mut u: i32 <- 0;
+    mut total: i32 <- 0;
+    :pop {
+        (head < tail) -> {
+            -true-> {
+                queue[head] -> u;
+                head + 1 -> head;
+                total + dist[u] -> total;
+                off[u] -> k;
+                :edges {
+                    (k < off[u + 1]) -> {
+                        -true-> {
+                            adj[k] -> w;
+                            k + 1 -> k;
+                            (dist[w] < 0) -> fresh;
+                            fresh -> {
+                                -true-> dist[u] + 1;
+                                -false-> dist[w];
+                            } -> nd;
+                            dist[w] <- nd;
+                            fresh -> {
+                                -true-> tail;
+                                -false-> head - 1;
+                            } -> at;
+                            fresh -> {
+                                -true-> w;
+                                -false-> u;
+                            } -> qv;
+                            queue[at] <- qv;
+                            fresh -> {
+                                -true-> tail + 1;
+                                -false-> tail;
+                            } -> tail;
+                            -> :edges;
+                        }
+                        -false-> {
+                            -> :pop;
+                        }
+                    }
+                }
+            }
+            -false-> total -> ret;
+        }
+    }
+}
+
+fn main() {
+    [0, 2, 4, 6, 9, 11, 13, 15, 16] -> off;
+    [1, 2, 0, 3, 0, 3, 1, 2, 4, 3, 5, 4, 6, 5, 7, 6] -> adj;
+    (off, adj, 0) -> bfs -> println;
+}

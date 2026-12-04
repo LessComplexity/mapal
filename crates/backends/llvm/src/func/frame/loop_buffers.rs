@@ -177,7 +177,9 @@ impl<'a> FnEmit<'a> {
             let LoopBuf::Own { merge: m, path } = b else {
                 continue;
             };
-            if m != merge {
+            if m != merge || self.carried_state(merge, &path) {
+                // (A carried-through state writes its argument's buffer:
+                // `frame/carry.rs`.)
                 continue;
             }
             let llt = lower_ty(&self.state_ty(merge, &path)).expect("state lowers");

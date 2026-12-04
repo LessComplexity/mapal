@@ -10,7 +10,7 @@
 //! accelerator) the plain-operation references, same bytes.
 
 use mapal_backend_llvm::{Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -69,21 +69,12 @@ fn emission_on(
     emit_detailed(ir, &opts).expect("emits")
 }
 
-/// Every printed value within `tol` relative (or the same text: `inf`,
-/// `NaN`, `0`).
-fn within(got: &str, want: &str, tol: f64) -> bool {
-    let (g, w): (Vec<&str>, Vec<&str>) = (
-        got.split_whitespace().collect(),
-        want.split_whitespace().collect(),
-    );
-    g.len() == w.len()
-        && g.iter().zip(&w).all(|(a, b)| {
-            a == b
-                || match (a.parse::<f64>(), b.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-30),
-                    _ => false,
-                }
-        })
+/// Every printed value within `tol` relative of the exact face's (or the
+/// same text: `inf`, `NaN`, `0`): `emu::within_face`, each line's `past` its
+/// composed bound's — a builtin's special value is the same on every face
+/// unless a deviation may decide an overflow (`run_bound`).
+fn within(got: &str, want: &str, tol: f64, past: &[Vec<Option<mapal_ir::FaceValues>>]) -> bool {
+    emu::within_face(got, want, tol, past)
 }
 
 const MODES: [[(&str, &str); 2]; 4] = [
@@ -232,7 +223,8 @@ fn realization_per_side_and_face() {
 fn check_math(clang: &str, p: &testgen::MathProg) -> [u64; 10] {
     let src = testgen::math_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
+    let past = emu::past_lines(&bounds);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let want = rr.output.clone();
     for (host, target) in [
@@ -255,14 +247,14 @@ fn check_math(clang: &str, p: &testgen::MathProg) -> [u64; 10] {
     }
     let got = emu::run_emulated(clang, &pl.text, "");
     assert!(
-        within(&got, &want, 1e-4),
+        within(&got, &want, 1e-4, &past),
         "plain-fp default: {got:?} vs {want:?}\n{src}"
     );
     let on = emission(&ir, "rtx-5080", EmitOpts::default(), &[]);
     let dev = on.device.as_deref().unwrap_or("");
     let got = emu::run_emulated(clang, &on.text, dev);
     assert!(
-        within(&got, &want, 1e-4),
+        within(&got, &want, 1e-4, &past),
         "default: {got:?} vs {want:?}\n{src}"
     );
     let fns = testgen::math_fns(p);
@@ -322,7 +314,8 @@ fn exact_face_in_every_emulator_mode() {
     let p = prog(7, true, true);
     let src = testgen::math_src(&p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
+    let past = emu::past_lines(&bounds);
     let ex = emission(&ir, "rtx-5080", EmitOpts::exact(), &[]);
     let b = emu::build_emulated(&clang, &ex.text, ex.device.as_deref().unwrap());
     for mode in MODES {
@@ -333,7 +326,7 @@ fn exact_face_in_every_emulator_mode() {
     let b = emu::build_emulated(&clang, &on.text, on.device.as_deref().unwrap());
     for mode in MODES {
         let (got, _) = b.run(&mode);
-        assert!(within(&got, &rr.output, 1e-4), "{mode:?}");
+        assert!(within(&got, &rr.output, 1e-4, &past), "{mode:?}");
     }
 }
 

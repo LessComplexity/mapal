@@ -8,10 +8,14 @@ use proptest::prelude::*;
 
 const L: SourceLoc = SourceLoc { start: 0, end: 0 };
 
+#[path = "algos/arm_stamp.rs"]
+mod arm_stamp;
 #[path = "algos/bounds.rs"]
 mod bounds;
 #[path = "algos/cell.rs"]
 mod cell;
+#[path = "algos/clock_order.rs"]
+mod clock_order;
 #[path = "algos/delta_footprint.rs"]
 mod delta_footprint;
 #[path = "algos/elem_guard.rs"]
@@ -22,6 +26,8 @@ mod emission;
 mod last_use;
 #[path = "algos/path.rs"]
 mod path;
+#[path = "algos/path_dag.rs"]
+mod path_dag;
 #[path = "algos/scc.rs"]
 mod scc;
 #[path = "algos/tile.rs"]

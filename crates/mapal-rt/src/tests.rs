@@ -631,6 +631,39 @@ fn pinned_zero_dep_task_is_never_pool_seeded() {
     assert!(ranges.iter().all(|range| range.2 == frame.host));
 }
 
+/// clock-order: a held task never starts on its dependencies alone — only
+/// once the host releases it (`mapal_par_release`), then on the pool.
+#[test]
+fn held_task_starts_only_once_released() {
+    let frame = Box::new(PinnedFrame {
+        host: thread::current().id(),
+        ranges: Mutex::new(Vec::new()),
+        dependent_calls: AtomicU32::new(0),
+    });
+    let handle = allocate_run(3, Pool::with_workers(4, 4));
+    unsafe {
+        mapal_par_task(handle, 0, 0, pinned_dependent, 0, 0, 0, 0, 0);
+        mapal_par_task(handle, 1, 1, pinned_slice, GRAIN * 2 + 1, 0, 0, 0, 0);
+        mapal_par_task(handle, 2, 0, pinned_dependent, 0, 0, 0, 0, 0);
+        mapal_par_dep(handle, 0, 1);
+        mapal_par_dep(handle, 1, 2);
+        mapal_par_hold(handle, 1);
+        mapal_par_launch(handle, frame_ptr(&*frame));
+        let entries = [completion_entry(0)];
+        mapal_par_wait(handle, entries.as_ptr(), 1);
+        // Its dependency complete, the held task (and its dependent) waits.
+        assert!(lock(&frame.ranges).is_empty(), "a held task started");
+        assert_eq!(frame.dependent_calls.load(Ordering::SeqCst), 1);
+        mapal_par_release(handle, 1);
+        let entries = [completion_entry(2)];
+        mapal_par_wait(handle, entries.as_ptr(), 1);
+        mapal_par_finish(handle);
+    }
+    let ranges = lock(&frame.ranges);
+    assert_eq!(ranges.len(), 3, "the held split ran whole once released");
+    assert_eq!(frame.dependent_calls.load(Ordering::SeqCst), 2);
+}
+
 struct BlockFrame {
     entered: Mutex<bool>,
     entered_cv: Condvar,

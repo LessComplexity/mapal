@@ -248,7 +248,7 @@ impl NameWalk<'_> {
                     self.block_callees_only(body, scope);
                     scope.pop();
                 }
-                StageKind::Ret { .. } | StageKind::LoopJump => {}
+                StageKind::Ret { .. } | StageKind::LoopJump { .. } => {}
                 StageKind::StmtBlock(_) | StageKind::Error(_) => {}
             }
         }

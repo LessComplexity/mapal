@@ -4,6 +4,7 @@
 
 use super::*;
 
+mod carry;
 mod loop_buffers;
 mod views;
 
@@ -274,6 +275,7 @@ impl<'a> FnEmit<'a> {
                 if let TaskKind::Split { site: m, .. } = &task.kind
                     && let Some(site) = tile_plan.sites.get(*m)
                     && packing_site(site, self.profile, self.contract)
+                    && !self.panel_split_site(site)
                 {
                     packed.insert(
                         *m,
@@ -285,11 +287,75 @@ impl<'a> FnEmit<'a> {
                 }
             }
         }
-        FrameLayout {
+        let mut frame = FrameLayout {
             fields,
             order,
             packed,
+            pads: Vec::new(),
+            align: 0,
+        };
+        self.align_frame(&mut frame);
+        frame
+    }
+
+    /// cpu-track `line-align`: every bulk array of the frame starts on a cache
+    /// line (`TargetProfile::l1d` line bytes; the vector width when wider), and
+    /// the block is that aligned — the frame used to be allocated at 8 and its
+    /// arrays packed at their element alignment, so a `[N x float]` sat at 16 /
+    /// 24 / 48 mod 64 and every full-width vector access split two lines
+    /// (mojo-gaps CPU shapes: sum, saxpy), and two lanes writing adjacent
+    /// panels of one output shared its boundary lines (`panel-split`). A
+    /// profile without the L1d property keeps the old layout; so does
+    /// `--gpu-off=line-align`.
+    fn align_frame(&self, frame: &mut FrameLayout) {
+        frame.align = llt_align(&frame.struct_llt());
+        let Some(line) = self
+            .profile
+            .l1d
+            .map(|l| l.line_bytes.max(self.profile.vec_bytes))
+            .filter(|_| !self.gpu_arms.off.line_align)
+        else {
+            return;
+        };
+        let mut pads = vec![0u64; frame.order.len()];
+        let mut offset = 0u64;
+        for (i, o) in frame.order.iter().enumerate() {
+            let llt = &frame.fields[*o].llt;
+            let (size, natural) = (llt_bytes(llt), llt_align(llt).max(1));
+            let want = if llt.trim_start().starts_with('[') && size >= line {
+                line
+            } else {
+                natural
+            };
+            let at = offset.next_multiple_of(want);
+            if at > offset.next_multiple_of(natural) {
+                pads[i] = at - offset;
+            }
+            offset = at + size;
         }
+        // Each pad is a member before its field: shift every index past it.
+        let shift: Vec<u32> = pads
+            .iter()
+            .scan(0u32, |n, &p| {
+                *n += u32::from(p > 0);
+                Some(*n)
+            })
+            .collect();
+        let total = shift.last().copied().unwrap_or(0);
+        let len = frame.order.len() as u32;
+        let keys: Vec<ObjectId> = frame.fields.keys().collect();
+        for k in keys {
+            let field = &mut frame.fields[k];
+            if field.index < len {
+                field.index += shift[field.index as usize];
+            }
+        }
+        let packs: Vec<MorphismId> = frame.packed.keys().collect();
+        for m in packs {
+            frame.packed[m].index += total;
+        }
+        frame.pads = pads;
+        frame.align = frame.align.max(line);
     }
 
     pub(super) fn materialize_frame_slots(&mut self) {
@@ -341,15 +407,26 @@ pub(super) enum Root {
 }
 
 /// The parallel entry's task of each morphism and the plan's order of tasks
-/// (transitive): positions order one task, these order tasks.
+/// (transitive): positions order one task, these order tasks. And where a
+/// gated arm's own work records its traps (`PathPlan::fired_at`).
 #[derive(Debug)]
 pub(crate) struct ParOrder {
     task: SecondaryMap<MorphismId, usize>,
     before: Vec<Vec<bool>>,
+    fired_at: SecondaryMap<MorphismId, u32>,
+    /// The bodies sites at several positions run (`emit::parallel_body_sites`'s
+    /// `None`) whose closure records a trap: a site running one sets
+    /// `@mapal_site` first.
+    shared: SecondaryMap<FuncId, ()>,
 }
 
 impl ParOrder {
-    pub(crate) fn new(plan: &PathPlan) -> Self {
+    pub(crate) fn new(ir: &CategoryIr, f: FuncId, plan: &PathPlan) -> Self {
+        let shared = crate::emit::parallel_body_sites(ir, f, plan)
+            .iter()
+            .filter(|&(body, at)| at.is_none() && records_trap(ir, body))
+            .map(|(body, _)| (body, ()))
+            .collect();
         let n = plan.tasks.len();
         let (mut task, mut before) = (SecondaryMap::new(), vec![vec![false; n]; n]);
         for (t, tk) in plan.tasks.iter().enumerate() {
@@ -372,8 +449,76 @@ impl ParOrder {
                 }
             }
         }
-        ParOrder { task, before }
+        ParOrder {
+            task,
+            before,
+            fired_at: plan.fired_at.clone(),
+            shared,
+        }
     }
+
+    /// Whether a site running `body` sets `@mapal_site` (its body records a
+    /// trap at the running site's position).
+    pub(crate) fn sets_site(&self, body: FuncId) -> bool {
+        self.shared.contains_key(body)
+    }
+
+    /// clock-order: the topo position of the outermost gated `Phi` firing
+    /// `m` (a gated arm's own work runs there), if any.
+    pub(crate) fn fired_at(&self, m: MorphismId) -> Option<u32> {
+        self.fired_at.get(m).copied()
+    }
+}
+
+/// The #13 constant-divisor credit (S20): whether an integer `/` `%` on
+/// `source` keeps its zero guard — a literal non-zero divisor makes it dead.
+/// The one rule `ops.rs`' emission and [`body_records_trap`] read.
+pub(in crate::func) fn div_zero_live(ir: &CategoryIr, source: ObjectId) -> bool {
+    !matches!(const_int_operand(ir, source, 1), Some(v) if v != 0)
+}
+
+/// Whether `m`, emitted in a task or device body, records a trap: an integer
+/// `/` `%` whose zero guard is live ([`div_zero_live`]), an `Index` `bp` (its
+/// function's bounds proof) does not hold, an `Update`. [`records_trap`] reads
+/// it over a body's closure; `record_trap` asserts (debug) that every trap the
+/// emitter records is one, so the site's `@mapal_site` store and the body's
+/// trap cannot disagree.
+pub(in crate::func) fn body_records_trap(ir: &CategoryIr, bp: &BoundsProof, m: MorphismId) -> bool {
+    let morph = ir.morphism(m).expect("morphism resolves");
+    match morph.op {
+        Operation::Div | Operation::Mod => {
+            matches!(
+                ir.object(morph.target).expect("object resolves").ty,
+                Ty::Int { .. }
+            ) && div_zero_live(ir, morph.source)
+        }
+        Operation::Index => !bp.proven(m),
+        Operation::Update => true,
+        _ => false,
+    }
+}
+
+/// Whether `body` or a body it maps or folds with records a trap
+/// ([`body_records_trap`]). Only such a body reads `@mapal_site`; a callee
+/// traps where it runs.
+fn records_trap(ir: &CategoryIr, body: FuncId) -> bool {
+    let mut stack = vec![body];
+    let mut seen: Vec<FuncId> = Vec::new();
+    while let Some(g) = stack.pop() {
+        if seen.contains(&g) {
+            continue;
+        }
+        seen.push(g);
+        let bp = ir.bounds_proof(g);
+        for &m in &ir.func(g).expect("body resolves").morphisms {
+            match ir.morphism(m).expect("morphism resolves").op {
+                Operation::Map { body, .. } | Operation::Fold { body, .. } => stack.push(body),
+                _ if body_records_trap(ir, &bp, m) => return true,
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn ext(pre: &[u32], q: &[u32]) -> Vec<u32> {

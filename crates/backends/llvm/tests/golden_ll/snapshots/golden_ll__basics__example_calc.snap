@@ -434,7 +434,7 @@ entry:
   call void @mapal_par_pin(ptr %h, i32 4)
   call void @mapal_par_launch(ptr %h, ptr %frame)
   call void @mapal_par_wait(ptr %h, ptr @pin0_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 1)
+  call void @mapal_par_check(ptr %h, i64 4)
   call void @mapal_par_run_pinned(ptr %h, i32 0)
   call void @mapal_par_wait(ptr %h, ptr @ckpt1_entries, i32 1)
   call void @mapal_par_check(ptr %h, i64 9)
@@ -446,7 +446,7 @@ entry:
   %t1 = load i32, ptr %o6
   call void @mapal_print_i32(i32 %t1, i1 zeroext true)
   call void @mapal_par_wait(ptr %h, ptr @pin1_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 11)
+  call void @mapal_par_check(ptr %h, i64 14)
   call void @mapal_par_run_pinned(ptr %h, i32 1)
   call void @mapal_par_wait(ptr %h, ptr @ckpt3_entries, i32 2)
   call void @mapal_par_check(ptr %h, i64 19)
@@ -458,7 +458,7 @@ entry:
   %t3 = load i32, ptr %o12
   call void @mapal_print_i32(i32 %t3, i1 zeroext true)
   call void @mapal_par_wait(ptr %h, ptr @pin2_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 21)
+  call void @mapal_par_check(ptr %h, i64 24)
   call void @mapal_par_run_pinned(ptr %h, i32 2)
   call void @mapal_par_wait(ptr %h, ptr @ckpt5_entries, i32 3)
   call void @mapal_par_check(ptr %h, i64 29)
@@ -470,7 +470,7 @@ entry:
   %t5 = load i32, ptr %o18
   call void @mapal_print_i32(i32 %t5, i1 zeroext true)
   call void @mapal_par_wait(ptr %h, ptr @pin3_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 31)
+  call void @mapal_par_check(ptr %h, i64 34)
   call void @mapal_par_run_pinned(ptr %h, i32 3)
   call void @mapal_par_wait(ptr %h, ptr @ckpt7_entries, i32 4)
   call void @mapal_par_check(ptr %h, i64 39)
@@ -482,7 +482,7 @@ entry:
   %t7 = load i32, ptr %o24
   call void @mapal_print_i32(i32 %t7, i1 zeroext true)
   call void @mapal_par_wait(ptr %h, ptr @pin4_entries, i32 0)
-  call void @mapal_par_check(ptr %h, i64 41)
+  call void @mapal_par_check(ptr %h, i64 44)
   call void @mapal_par_run_pinned(ptr %h, i32 4)
   call void @mapal_par_wait(ptr %h, ptr @ckpt9_entries, i32 5)
   call void @mapal_par_check(ptr %h, i64 49)

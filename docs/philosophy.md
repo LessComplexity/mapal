@@ -1,23 +1,28 @@
 # Philosophy
 
-**A dataflow programming language.** You write what the data is and how it flows; the compiler works out how
-it runs: on the CPU, on the GPU, and across both. No threads, streams, kernels, tile sizes or intrinsics appear
+**A dataflow programming language.** You write the computation as data flowing through transformations; the compiler
+places that computation on the machine: on the CPU, on the GPU, and across both. The same source fits any machine. No threads, streams, kernels, tile sizes or intrinsics appear
 in the source.
 
 The [README](../README.md#the-ideas) says this in plain words; here it is with the decisions behind it.
 
 ## The idea
 
-- **The language is the flow.** A program states data and how it flows, `data -> transform -> result;`, not the
-  control that moves it. A `map` says every cell is independent, a `fold` says how values combine, a binding says
+- **The language is the flow.** A program states data and the computations it flows through,
+  `data -> transform -> result;`. That is a description of how the result is computed; what it leaves out is one
+  machine's control: the order, the threads, the placement. A `map` says every cell is independent, a `fold` says how values combine, a binding says
   who reads what.
 - **Data is category-theoretic.** Values are objects, transforms are morphisms, a program is their composition.
   The compiler's IR is that graph, and its rewrites are the category's laws
   ([`docs/spec/category-ir.md`](spec/category-ir.md)).
-- **Expressing the flow beats expressing control.** Because the source states only what depends on what, the
-  compiler derives what runs in parallel, what merges into one kernel, what stays in registers, shared memory or
+- **Expressing the flow beats expressing control.** Because the source states the computation as what is
+  computed from what, and no more order than that, the compiler derives what runs in parallel, what merges into one kernel, what stays in registers, shared memory or
   cache, and what moves between devices, from facts on the graph (independence, reuse, death points, footprints)
   against the hardware's properties. Control written by hand fixes each of those decisions for one machine.
+- **The machine can be anything; the code stays the same.** Positioning on a machine is generated, and the machine's
+  specifics are handled for you. The design allows facts and positioning for one specific machine to be given as
+  hints beside the program, addressed by that machine's backend and ignored by every other; the code itself never
+  changes for a machine. Hints are not built yet ([drift map](drift-map.md), D4.1).
 
 ## What follows from it
 

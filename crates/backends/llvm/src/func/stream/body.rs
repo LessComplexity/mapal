@@ -31,6 +31,12 @@ impl UnitGen<'_> {
             }
             None => {
                 let rg = self.op("udiv", "%l", g);
+                // `lane-stream`: the block holds `rep` copies of its row
+                // groups (each the same rows).
+                let rg = match st.lanes {
+                    0 => rg,
+                    _ => self.op("urem", &rg, st.b / rt),
+                };
                 let rl0 = self.op("mul", &rg, rt);
                 (
                     (0..rt).map(|y| self.op("add", &rl0, y)).collect(),
@@ -67,6 +73,11 @@ impl UnitGen<'_> {
                     for c in 0..rt * ct {
                         self.entry
                             .push_str(&format!("  %S{k}_{c} = alloca float\n"));
+                    }
+                    // `lane-stream`: a lane's partial for each block row.
+                    for y in 0..st.b * u64::from(st.lanes > 0) {
+                        self.entry
+                            .push_str(&format!("  %PL{k}_{y} = alloca float\n"));
                     }
                 }
                 (StreamRole::Consume { .. }, UKind::Tile { site }) => {
@@ -105,6 +116,22 @@ impl UnitGen<'_> {
         // tlo + band)` (rotated; a block that sees none walks them all).
         let skip = st.skip();
         match &skip {
+            Some(gd) if st.s > 1 => {
+                // `split-skip`: the rotated windows from the band's first in
+                // `s` slices of `nb ÷ s`; this block's visible ones the
+                // first `clamp(band − bz·(nb ÷ s), 0, nb ÷ s)` of its slice.
+                self.visible_band(st, gd);
+                let per = nb / st.s;
+                self.line(format!("%sz0 = mul i64 %bz, {per}"));
+                self.line("%sz1 = add i64 %tlov, %sz0");
+                self.line(format!("%tlo = urem i64 %sz1, {nb}"));
+                self.line("%sz2 = sub i64 %bandv, %sz0");
+                self.line("%sz3 = icmp ult i64 %bandv, %sz0");
+                self.line("%sz4 = select i1 %sz3, i64 0, i64 %sz2");
+                self.line(format!(
+                    "%band = call i64 @llvm.umin.i64(i64 %sz4, i64 {per})"
+                ));
+            }
             Some(gd) => self.visible_band(st, gd),
             // R3: this block's slice of the windows.
             None if st.s > 1 => {
@@ -212,26 +239,17 @@ impl UnitGen<'_> {
             if roles[k] != StreamRole::Produce {
                 continue;
             }
+            // `lane-stream`: the scores through shared memory, read back
+            // (and through the epilogue) after the barrier below.
+            if st.lanes > 0 {
+                self.produce_lanes(st, &lay, k);
+                continue;
+            }
             vals[k] = match st.mma {
                 Some(_) => self.produce_mma(st, &lay, k, &afrag[k], &x, &gq),
                 None => self.produce(st, &lay, k, &rloc, &jl),
             };
-            // `tile-post`: each cell through the site's body after its fold
-            // (a scale, a mask), at its own cell index.
-            let UKind::Tile { site } = &u.members[k].kind else {
-                unreachable!("a producer is a tile")
-            };
-            if site.post.is_some() {
-                let out = Addr::of(site, Operand::Out);
-                for y in 0..rt as usize {
-                    let row = self.member_row(st, k, &grow[y]);
-                    for z in 0..ct as usize {
-                        let t = self.addr_at(&out, &row, &jc[z], "0");
-                        let acc = vals[k][y * ct as usize + z].clone();
-                        vals[k][y * ct as usize + z] = self.post_call(k, &t, &acc, &[]);
-                    }
-                }
-            }
+            vals[k] = self.produce_post(st, k, &grow, &jc, &vals[k]);
         }
         if cp && nb > 1 {
             // Every thread is past its reads of this window's panels: the
@@ -247,6 +265,19 @@ impl UnitGen<'_> {
         }
         // One group a step whatever it holds: the waits count them.
         self.commit(cp);
+        // `lane-stream`: the scores' windows written (the barrier above, or
+        // this one), read at the thread's cells.
+        if st.lanes > 0 {
+            if !(cp && nb > 1) {
+                self.barrier();
+            }
+            for k in 0..n {
+                if roles[k] == StreamRole::Produce {
+                    let raw = self.lane_scores(&lay, k, &rloc, &jl);
+                    vals[k] = self.produce_post(st, k, &grow, &jc, &raw);
+                }
+            }
+        }
         // Per row: each shift fold's previous and new extreme this window.
         let mut ext: Vec<Vec<(String, String)>> = vec![Vec::new(); n];
         let mut first_consume = true;
@@ -472,6 +503,10 @@ impl UnitGen<'_> {
         self.label("W_e");
         // A skipped window's prefetch lands before the block leaves.
         self.wait(cp, 0);
+        // `lane-stream`: the consumer copies' keys combined.
+        if st.lanes > 0 && st.rep() > 1 {
+            self.reduce_copies(st, &lay, &rloc, &x);
+        }
         // R3: a slice's partial states to the workspace; the row block's last
         // block reads every slice's back, combined into its own states.
         if st.s > 1 {
@@ -558,6 +593,35 @@ impl UnitGen<'_> {
             self.label("SPx");
         }
         let _ = threads;
+    }
+
+    /// `tile-post`: producer `k`'s cells through the site's body after its
+    /// fold (a scale, a mask), each at its own cell index.
+    pub(super) fn produce_post(
+        &mut self,
+        st: &Stream,
+        k: usize,
+        grow: &[String],
+        jc: &[String],
+        vals: &[String],
+    ) -> Vals {
+        let UKind::Tile { site } = &self.u.members[k].kind else {
+            unreachable!("a producer is a tile")
+        };
+        let mut vals = vals.to_vec();
+        if site.post.is_some() {
+            let out = Addr::of(site, Operand::Out);
+            let ct = st.ct() as usize;
+            for y in 0..st.rt as usize {
+                let row = self.member_row(st, k, &grow[y]);
+                for z in 0..ct {
+                    let t = self.addr_at(&out, &row, &jc[z], "0");
+                    let acc = vals[y * ct + z].clone();
+                    vals[y * ct + z] = self.post_call(k, &t, &acc, &[]);
+                }
+            }
+        }
+        vals
     }
 
     /// R3 split-KV: the block's partial states — each fold's row value (its

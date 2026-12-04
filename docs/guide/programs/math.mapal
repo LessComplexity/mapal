@@ -1,0 +1,16 @@
+// Math functions are steps in a pipeline, like everything else: x -> sqrt, never sqrt(x).
+fn main() {
+    2.0 -> x: f32;
+    x -> sqrt -> println;
+    x -> exp -> println;
+
+    // sin and cos take an angle in radians.
+    0.5 -> angle: f32;
+    angle -> sin -> s;
+    angle -> cos -> c;
+    s -> println;
+    c -> println;
+
+    // A quick check: sin² + cos² is 1.
+    s * s + c * c -> println;
+}

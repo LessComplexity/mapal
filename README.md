@@ -57,11 +57,13 @@ A whole language model, Llama-3.2-1B, is one readable file:
 
 ## The ideas
 
-- **The program is the flow.** You describe the data and how it moves, not the steps a machine should take.
+- **The program is the flow.** You describe the computation as data flowing through transformations: what is computed from what. You
+  do not describe where and when one particular machine runs each piece.
 - **Data composes like mathematics.** Values and the transformations between them are built on category theory, so
   the compiler can reason about a program exactly.
-- **Describing the flow beats describing control.** Code that spells out the control is tuned for one machine. Code
-  that states the flow can be compiled well for each machine.
+- **Describing the flow beats describing control.** Code that spells out the control ties the computation to one
+  machine's way of running it. Code that states the flow is the same computation for any machine, and the compiler
+  places it on each one.
 - **The compiler knows both sides.** It knows your program (what depends on what) and the hardware (where data can
   live, what can compute it), and it matches the two. A new chip of a kind it already targets only needs its measured
   properties; a new kind of hardware needs its own backend. Programs never change.

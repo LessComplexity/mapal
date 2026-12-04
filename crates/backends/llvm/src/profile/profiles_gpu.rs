@@ -26,6 +26,7 @@ pub(super) const ADA_SM: Gpu = Gpu {
     mem_clock_khz: 10_501_000,
     mem_bus_bits: 192,
     schedulers: 4,
+    reg_alloc_unit: 256,
     // bugs-properties: the 4090's (the sm_89 SM; `calib.cu bar`, cross-arch
     // 5fcb401b: 57.2 cycles at 256 threads).
     bar_cycles: 57,

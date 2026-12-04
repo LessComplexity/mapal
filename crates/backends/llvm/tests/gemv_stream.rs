@@ -11,7 +11,7 @@
 //! programs' own small extents (the SM count overridden: `--cost=sms=`).
 
 use mapal_backend_llvm::{CostOver, DeviceCost, Emission, EmitOpts, GpuArms, emit_detailed};
-use mapal_interp::{Outcome, run};
+use mapal_interp::{Outcome, run_bound};
 use mapal_ir::CategoryIr;
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -89,10 +89,14 @@ fn field(line: &str, key: &str) -> Option<u64> {
         .and_then(|v| v.parse().ok())
 }
 
-fn close(a: &str, b: &str, tol: f64) -> bool {
+/// A printed value `a` of the default face against the exact face's `b`:
+/// [`mapal_ir::face_admits`] with the bound a relative `tol` of the exact
+/// value, `past` the line's composed bound's (`emu::past_lines`: the
+/// values a value past the range may take).
+fn close(a: &str, b: &str, tol: f64, past: Option<&mapal_ir::FaceValues>) -> bool {
     a == b
         || match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) => (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-30),
+            (Ok(x), Ok(y)) => mapal_ir::face_admits(x, y, tol * y.abs().max(1e-30), past),
             _ => false,
         }
 }
@@ -290,9 +294,14 @@ fn post_split_launches_through_its_table() {
                     && field(l, "gx").unwrap_or(0) * s >= sms),
                 "{target} cands {cands}: the planned split launched\n{posts:?}"
             );
+            // fill-along-k: an ordered candidate is the `k-groups` kernel
+            // (its fold cut inside the block, a block on most SMs), never
+            // the one-chain 16-block pass.
             assert!(
-                !posts.iter().any(|l| l.contains(" combine=none ")),
-                "{target} cands {cands}: no ordered post kernel\n{posts:?}"
+                !posts
+                    .iter()
+                    .any(|l| l.contains(" combine=none ") && field(l, "kg").unwrap_or(1) < 2),
+                "{target} cands {cands}: no one-chain ordered post kernel\n{posts:?}"
             );
             assert!(
                 dev.lines()
@@ -376,9 +385,10 @@ impl std::ops::AddAssign for Cover {
 fn check(clang: &str, p: &testgen::GemvProg) -> Cover {
     let src = testgen::gemv_src(p);
     let ir = lower(&src);
-    let rr = run(&ir, 2_000_000_000);
+    let (rr, bounds) = run_bound(&ir, 2_000_000_000);
     assert!(matches!(rr.outcome, Outcome::Done(_)), "{src}");
     let want = rr.output.clone();
+    let past = emu::past_lines(&bounds);
     let mut lines = Vec::new();
     // Exact face (one SM: the ordered kernel takes the vector cells): the
     // interpreter's bytes in every mode, and OFF.
@@ -399,7 +409,10 @@ fn check(clang: &str, p: &testgen::GemvProg) -> Cover {
         let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
         assert_eq!(g.len(), w.len(), "{what}\n{src}");
         for (i, (a, b)) in g.iter().zip(&w).enumerate() {
-            assert!(close(a, b, tol), "{what} line {i}: {a} vs {b}\n{src}");
+            assert!(
+                close(a, b, tol, emu::token_past(&past[i], 1, 0).as_ref()),
+                "{what} line {i}: {a} vs {b}\n{src}"
+            );
         }
     };
     // regressions `vec-spread`: at 6 and 8 SMs the RTX 5080's DRAM share an
