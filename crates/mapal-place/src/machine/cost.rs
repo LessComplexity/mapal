@@ -42,7 +42,7 @@ impl Machine {
         // Borrowed: the nearest measured row of the same kind, scaled to
         // this one by the bound that holds whichever way the hardware goes —
         // marked, naming the row.
-        if let Some((p, rf, lf)) = self.near(of) {
+        if let Some((p, rf, lf)) = self.prim_near(of) {
             return Cost {
                 marked: true,
                 borrowed: Some(p.name),
@@ -182,7 +182,7 @@ impl Machine {
     /// sectors against its own: a sector-throughput bound; a barrier's
     /// latency by its lanes against the row's: a cost a warp arriving).
     /// `None` where no row of the kind is measured.
-    pub fn near(&self, of: PrimOf) -> Option<(&Prim, f64, f64)> {
+    pub fn prim_near(&self, of: PrimOf) -> Option<(&Prim, f64, f64)> {
         // The row of `rows` (with its key) at most `want` and largest, else
         // the smallest — and whether it is the latter.
         fn below<'a>(rows: &[(&'a Prim, u64)], want: u64) -> Option<(&'a Prim, u64, bool)> {

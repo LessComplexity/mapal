@@ -57,6 +57,30 @@ impl L1d {
     }
 }
 
+/// **ADR-0055 D5.2: what the host's topology read says of the part** (the
+/// runtime's one reader, `mapal_rt::host_topology`), the facts the CPU
+/// machine's translation takes beyond the profile's own cache fields: the L3
+/// and how its domains sit over the cores, and the memory nodes.
+///
+/// `None` on a hand-written profile (it states what its author measured, and
+/// no L3); the detected Linux profile fills it with `queried: true`. No
+/// emitted text reads it — only the machine translation does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostTopo {
+    /// One L3 domain's bytes (0: the part's L3 was unread; no L3 place).
+    pub l3_bytes: u64,
+    /// Cores one domain holds (the most; domains may differ).
+    pub l3_cores: u64,
+    /// L3 domains.
+    pub domains: u64,
+    /// Physical cores the process may use.
+    pub cores: u64,
+    /// Memory nodes.
+    pub nodes: u64,
+    /// Read from the part (`true`), or written by hand.
+    pub queried: bool,
+}
+
 pub(super) fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }

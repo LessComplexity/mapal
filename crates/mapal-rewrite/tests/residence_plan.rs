@@ -4,7 +4,7 @@
 
 mod testgen;
 
-use mapal_ir::{CategoryIr, ObjectId, Residence};
+use mapal_ir::{CategoryIr, ObjectId};
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 
@@ -54,8 +54,9 @@ fn attention_rows_live_in_l2() {
     // `p` never meets `s` (dead at `ex`'s maker).
     assert!(plan.working_set(p) < plan.bytes(s) + plan.bytes(ex) + plan.bytes(p));
     for o in [s, ex, p] {
-        assert_eq!(plan.at(o, 64 * MB), Residence::L2);
-        assert_eq!(plan.at(o, 4 * MB), Residence::Dram);
+        assert!(plan.has_bytes(o));
+        assert!(plan.working_set(o) <= 64 * MB);
+        assert!(plan.working_set(o) > 4 * MB);
     }
     // A number: no array bytes.
     let iter_ms = ir
@@ -63,7 +64,8 @@ fn attention_rows_live_in_l2() {
         .find(|(_, o)| matches!(o.ty, mapal_ir::Ty::Float { .. }) && o.name.is_none())
         .map(|(id, _)| id)
         .unwrap();
-    assert_eq!(plan.at(iter_ms, 0), Residence::Chip);
+    assert!(!plan.has_bytes(iter_ms));
+    assert_eq!(plan.working_set(iter_ms), 0);
 }
 
 /// Over generated programs: every array's working set holds at least its
@@ -155,8 +157,7 @@ fn working_set_is_the_peak_of_the_live_bytes_on_generated_programs() {
             let w = plan.working_set(o);
             assert!(w >= b, "{src}");
             assert_eq!(w, peak, "{src}");
-            assert_eq!(plan.at(o, w), Residence::L2);
-            assert_eq!(plan.at(o, w - 1), Residence::Dram);
+            assert!(plan.has_bytes(o), "{src}");
             if w <= 64 * 1024 {
                 l2 += 1;
             } else {

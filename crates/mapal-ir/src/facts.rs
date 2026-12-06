@@ -78,6 +78,7 @@ pub(crate) struct FuncFacts {
     pub(crate) finite_plan: OnceLock<crate::algo::FinitePlan>,
     pub(crate) access_plan: OnceLock<crate::access::AccessPlan>,
     pub(crate) residence_plan: OnceLock<crate::residence::ResidencePlan>,
+    pub(crate) flow_plan: OnceLock<crate::flow_plan::FlowPlan>,
 }
 
 /// Measurement arms of the facts themselves: each switch turns one fact rule

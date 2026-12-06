@@ -176,6 +176,7 @@ pub(super) fn detect() -> Option<TargetProfile> {
             line_bytes: sysfs_u64(&format!("{l1}/coherency_line_size"))?,
             sets: sysfs_u64(&format!("{l1}/number_of_sets"))?,
         }),
+        host: host_topo(),
         vec_bytes: vec_geometry().0,
         vec_regs: vec_geometry().1,
         // local-rtx-5080: before this, Linux `native` carried no dispatch
@@ -184,6 +185,21 @@ pub(super) fn detect() -> Option<TargetProfile> {
         // SLOWER threaded than on one lane. They are this host's, so measured.
         dispatch: host_dispatch::get(),
         ..GENERIC
+    })
+}
+
+/// ADR-0055 D5.2: the runtime's topology read as the profile's `host` fact
+/// (queried); `None` where the runtime cannot read it.
+#[cfg(target_os = "linux")]
+fn host_topo() -> Option<HostTopo> {
+    let t = mapal_rt::host_topology()?;
+    Some(HostTopo {
+        l3_bytes: t.l3_bytes,
+        l3_cores: t.domain_cores.1,
+        domains: t.domains,
+        cores: t.cores,
+        nodes: t.nodes,
+        queried: true,
     })
 }
 

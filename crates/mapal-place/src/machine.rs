@@ -298,6 +298,11 @@ pub struct Place {
     pub per_slot: u64,
     pub backing: Option<PlaceId>,
     pub reach: Vec<Reach>,
+    /// The owning level addresses this place directly: its reach edge, with
+    /// no cost of its own (the cost is in the operation rows and pipes) —
+    /// registers, a scratchpad (ADR-0055 D1). The ADR-0050 evaluator does not
+    /// read it.
+    pub direct: bool,
 }
 
 impl Place {

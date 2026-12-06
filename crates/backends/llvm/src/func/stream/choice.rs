@@ -682,9 +682,10 @@ impl<'a> FnEmit<'a> {
             _ => 0.0,
         };
         let res = self.ir.residence_plan(self.f);
-        let rate = |o: ObjectId| match res.at(o, gpu.l2_bytes) {
-            mapal_ir::Residence::Dram => d.dram_bytes_per_ns.max(1) as f64,
-            _ => d.l2_bytes_per_ns.max(1) as f64,
+        let in_dram = crate::place::residence::backing_reads(self.profile, &res);
+        let rate = |o: ObjectId| match in_dram(o, gpu.l2_bytes) {
+            true => d.dram_bytes_per_ns.max(1) as f64,
+            false => d.l2_bytes_per_ns.max(1) as f64,
         };
         let bytes = |o: ObjectId| self.array_bytes(&self.obj_ty(o)) as f64;
         let mem_ns: f64 = gmem.iter().map(|&o| bytes(o) / rate(o)).sum::<f64>()
@@ -694,7 +695,7 @@ impl<'a> FnEmit<'a> {
                 .map(|mb| bytes(mb.out) / rate(mb.out))
                 .sum::<f64>();
         // The DRAM-resident share of those bytes (`sm-share`'s level).
-        let in_dram = |o: ObjectId| matches!(res.at(o, gpu.l2_bytes), mapal_ir::Residence::Dram);
+        let in_dram = |o: ObjectId| in_dram(o, gpu.l2_bytes);
         let dram_ns: f64 = gmem
             .iter()
             .copied()
@@ -764,9 +765,10 @@ impl<'a> FnEmit<'a> {
         let (gpu, d) = priced.plan_rates()?;
         let free = self.order == crate::Order::Free;
         let res = self.ir.residence_plan(self.f);
-        let at = |o: ObjectId| match res.at(o, gpu.l2_bytes) {
-            mapal_ir::Residence::Dram => d.dram_bytes_per_ns.max(1) as f64,
-            _ => d.l2_bytes_per_ns.max(1) as f64,
+        let in_dram = crate::place::residence::backing_reads(priced, &res);
+        let at = |o: ObjectId| match in_dram(o, gpu.l2_bytes) {
+            true => d.dram_bytes_per_ns.max(1) as f64,
+            false => d.l2_bytes_per_ns.max(1) as f64,
         };
         let roof = |f: u64, by_ns: f64| (f as f64 / d.flops_per_ns.max(1) as f64).max(by_ns);
         let launch = |prev: f64| {

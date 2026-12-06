@@ -29,6 +29,7 @@ mod algo;
 mod builder;
 pub mod exp;
 mod facts;
+mod flow_plan;
 mod graph;
 mod loc;
 pub mod math;
@@ -63,6 +64,7 @@ pub use algo::{
 };
 pub use builder::{Dest, FnBuilder, InlineScope, IrBuilder, IrError, LoopHandle};
 pub use facts::FactArms;
+pub use flow_plan::{FlowKind, FlowPlan, FlowStep, FlowValue, LoopFlow};
 pub use graph::{
     CategoryIr, FuncDef, FuncId, FuncKind, Morphism, MorphismId, Object, ObjectId, ObjectKind,
     Operation, Precision,
@@ -72,7 +74,7 @@ pub use math::MathFn;
 pub use mermaid::lint_mermaid;
 pub use mermaid_diagram::{DEdge, DNode, Diagram, EdgeKind, NodeKind};
 pub use mermaid_flow::{FlowAnchor, FlowGraph};
-pub use residence::{Residence, ResidencePlan};
+pub use residence::ResidencePlan;
 pub use stamp::{ArmKey, Stamp};
 pub use ty::{MAX_TY_DEPTH, NarrowFloat, Ty, Value, ty_contains_token, ty_label};
 pub use unit::{RowMap, UnitGroup, UnitKind, UnitMember, UnitPlan, out_rows};

@@ -73,6 +73,10 @@ pub struct TargetProfile {
     /// `sme_kc` through a new `Option` for a field rename, and a working SME leg
     /// is not worth that; the test makes the duplication unable to drift.
     pub l1d: Option<L1d>,
+    /// ADR-0055 D5.2: the host's topology as the runtime read it (`None`: a
+    /// hand-written profile, or a host that hides it). Read by the CPU
+    /// machine's translation only; no emitted text depends on it.
+    pub host: Option<HostTopo>,
     /// ADR-0046 D7: **the host's math units and definitions** (its IEEE
     /// `sqrt`, [`HOST_MATH`]); a host with none (an accelerator's control
     /// core) states [`mapal_ir::math::Target::NONE`] and runs every

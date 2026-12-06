@@ -43,7 +43,7 @@ pub fn machine(r: &[f64; 9]) -> Machine {
             per_parent: q(32),
         },
     ];
-    let place = |name, exec, cap, mgmt, reach| Place {
+    let place = |name, exec, cap, mgmt, reach, direct| Place {
         name,
         exec,
         capacity: q(cap),
@@ -54,6 +54,7 @@ pub fn machine(r: &[f64; 9]) -> Machine {
         per_slot: 0,
         backing: None,
         reach,
+        direct,
     };
     let edge = |from, bw: f64, total: f64, lat: f64| Reach {
         from,
@@ -63,8 +64,8 @@ pub fn machine(r: &[f64; 9]) -> Machine {
         granule: 32,
     };
     let places = vec![
-        place("regs", 4, 1020, Mgmt::Explicit, vec![]),
-        place("smem", 1, 100 << 10, Mgmt::Explicit, vec![]),
+        place("regs", 4, 1020, Mgmt::Explicit, vec![], true),
+        place("smem", 1, 100 << 10, Mgmt::Explicit, vec![], true),
         place(
             "l2",
             0,
@@ -86,6 +87,7 @@ pub fn machine(r: &[f64; 9]) -> Machine {
                 edge(0, 0.0, 2000.0 * r[0], 300.0 / r[1]),
                 edge(1, 80.0 * r[0], 0.0, 300.0 / r[1]),
             ],
+            false,
         ),
         place(
             "mem",
@@ -93,6 +95,7 @@ pub fn machine(r: &[f64; 9]) -> Machine {
             1 << 34,
             Mgmt::Explicit,
             vec![edge(0, 0.0, 600.0 * r[2], 500.0 / r[3])],
+            false,
         ),
     ];
     let res = vec![

@@ -1,0 +1,599 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Set}{\mathbf{Set}}
+\newcommand{\Fl}{\mathbf{Fl}}
+\newcommand{\Mp}{\mathbf{Map}}
+\newcommand{\Rw}{\mathbf{Rw}}
+\newcommand{\Arr}{\mathbf{Arr}}
+\newcommand{\Env}{\mathrm{Env}}
+\newcommand{\sem}[1]{[\![#1]\!]}
+\newcommand{\run}{\mathrm{run}}
+\newcommand{\spn}{\mathrm{span}}
+\newcommand{\own}{\mathrm{owner}}
+\newcommand{\room}{\mathrm{room}}
+\newcommand{\lev}{\mathrm{level}}
+
+\title{Compilation as a map of the category IR onto a machine graph\\[4pt]
+\large Definitions, laws and proofs}
+\author{Mapal project --- technical note}
+\date{5 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Mapal's intermediate representation is a graph of values and operations that denotes a morphism of a category of
+types and functions. This note states precisely what it means to \emph{compile} such a graph onto hardware when the
+hardware is described without kinds --- no ``CPU'', no ``GPU'', no named cache level --- as one graph of
+executors, places, reach edges and move edges. A compilation is a \emph{map}: an assignment of every operation to
+an executor instance and an interval of time, of every value to the place instances where its bytes stay, and of
+every read to a path that brings the bytes within reach. We define the map, state its five laws, and prove what
+they buy: a map that obeys the path law computes exactly what the program denotes (faithfulness); valid maps
+compose and restrict, so they form a category over the category of flows (composition); every family of valid
+maps is natural with respect to meaning-preserving rewrites of the program (naturality); and every valid map can
+be tightened, without lengthening it, to one in which an operation waits only for a resource the graph shows
+(independence). We say exactly what is proved here and what is left open.
+\end{abstract}
+
+\section{Introduction}
+
+A compiler for more than one kind of hardware usually carries one cost model and one set of rules per kind. The
+view developed here replaces the kinds by a single description: a machine is a graph with two sorts of node
+--- \emph{executors}, which compute, and \emph{places}, which hold bytes --- and two sorts of edge --- \emph{reach}
+edges from an executor to a place it can use, and \emph{move} edges from a place to a place bytes can go to. A CPU
+core, an SMT thread, a GPU's streaming multiprocessor, a pipeline stage of an FPGA are executors with different
+parameters; registers, a cache level, shared memory, RAM, VRAM are places with different capacities. Compiling is
+then one thing on every target: giving a map of the program's dataflow onto that graph.
+
+A map is asked to obey five laws: (1) edges go to paths, (2) composition, (3) naturality, (4) capacity,
+(5) independence is kept. Stated in words they are easy to agree with and hard to check. This note gives them a
+mathematical form and proves the properties that make them worth having: Sections~\ref{sec:flow}
+and~\ref{sec:machine} define the two sides, Section~\ref{sec:map} the map and its laws, and
+Sections~\ref{sec:faithful}--\ref{sec:tight} the four results.
+
+\paragraph{Status of the claims.} The statements labelled \emph{Theorem}, \emph{Proposition}, \emph{Lemma} and
+\emph{Corollary} are proved in this note, on paper; none is mechanized. What the note does not treat is listed in
+Section~\ref{sec:open}.
+
+\section{The source: flows}\label{sec:flow}
+
+\subsection{From the category IR to a flow}
+
+The category IR presents a program as a graph whose objects are values and whose morphisms are operations; it
+denotes a morphism of \emph{Mapal-Cat}, the category of Mapal types and pure total functions, which is cartesian.
+A product object of the graph is a view: it holds no bytes of its own. Dissolving the products turns each
+operation into an edge from the values it reads to the values it writes. That is the form a placement reads.
+
+\begin{definition}[Flow]\label{def:flow}
+A \emph{flow} $F$ consists of a finite set $V$ of \emph{values}, each with a number of bytes $b(v)\in\N$ and a set
+$\mathrm{Val}_v$ of possible data; a finite set $O$ of \emph{operations}, each with a set $R(o)\subseteq V$ of
+values it reads, a set $W(o)\subseteq V$ of values it writes, an amount of work $w(o)\in\N$ and a function
+$\varphi_o\colon \Env(R(o))\to\Env(W(o))$, where $\Env(S)=\prod_{v\in S}\mathrm{Val}_v$; such that
+\begin{enumerate}
+\item[(F1)] every value is written by at most one operation;
+\item[(F2)] $R(o)\cap W(o)=\emptyset$ for every $o$;
+\item[(F3)] the relation $o'\prec o :\Leftrightarrow W(o')\cap R(o)\neq\emptyset$ is acyclic.
+\end{enumerate}
+The \emph{inputs} are $I=V\setminus\bigcup_o W(o)$. For $v\notin I$ its \emph{producer} is the unique $o$ with
+$v\in W(o)$. We write $\preceq$ for the reflexive transitive closure of $\prec$, the \emph{dependence order}; two
+operations are \emph{independent} when neither precedes the other. A set $D\subseteq O$ is \emph{dependence-closed}
+when $o\in D$ and $o'\preceq o$ imply $o'\in D$.
+\end{definition}
+
+A token that orders effects is a value of zero bytes: an effectful operation reads the token its predecessor
+writes, so effects are ordered exactly where the graph orders them and are ordinary dependences here.
+
+\begin{lemma}[Evaluation]\label{lem:eval}
+For every $x\in\Env(I)$ there is a unique $\sem{F}(x)\in\Env(V)$ that agrees with $x$ on $I$ and satisfies
+$\sem{F}(x)|_{W(o)}=\varphi_o\bigl(\sem{F}(x)|_{R(o)}\bigr)$ for every operation $o$.
+\end{lemma}
+\begin{proof}
+By (F3) the operations admit a rank: $\mathrm{rk}(o)=0$ when $o$ reads only inputs, else one more than the largest
+rank of a producer of a value it reads. Define the environment on $W(o)$ by induction on $\mathrm{rk}(o)$; (F1)
+makes the definition single-valued and (F2) makes each step well founded. Uniqueness is the same induction.
+\end{proof}
+
+\subsection{The category of flows}
+
+\begin{definition}[Open flows]\label{def:fl}
+The category $\Fl$ has finite families of typed values (\emph{interfaces}) as objects. A morphism $X\to Y$ is a flow
+$F$ with $I_F=X$ together with a chosen family $Y\subseteq V_F$ of \emph{results}, taken up to renaming of the
+values outside $X$ and $Y$. The composite of $F\colon X\to Y$ and $G\colon Y\to Z$ is the flow $G\circ F$ on the
+disjoint union of the two value sets with $Y$ identified, and the union of the operations. The identity on $X$ is
+the flow with values $X$ and no operation. Disjoint union of flows makes $\Fl$ symmetric monoidal.
+\end{definition}
+
+The conditions (F1)--(F3) are preserved by composition: a value keeps its one producer, and a cycle in $G\circ F$
+would have to pass from an operation of $G$ back to one of $F$, which reads nothing $G$ writes. $\Fl$ is the free
+symmetric monoidal category in which every object carries a commutative comonoid compatible with the product ---
+a \emph{gs-monoidal} or \emph{copy--discard} category --- on the signature of the operations: a value with several
+readers is copied, a value nobody reads is discarded, and neither is required to be natural, so a flow remembers
+how much work it shares and how much it wastes \cite{corradini-gadducci,joyal-street,fritz}. Lemma~\ref{lem:eval} gives the unique structure-preserving functor
+\[
+  \sem{-}\colon \Fl\to\Set,\qquad \sem{F\colon X\to Y}=\pi_Y\circ\sem{F}\colon \Env(X)\to\Env(Y),
+\]
+and functoriality, $\sem{G\circ F}=\sem{G}\circ\sem{F}$, is the uniqueness part of the lemma. This is the functor
+the IR specification \cite{catir} calls evaluation; its target may be taken to be Mapal-Cat.
+
+\begin{remark}[Loops]
+A loop is a trace in the IR. In this note a loop of $n$ trips is the $n$-fold composite $B\circ\dots\circ B$ of its
+body $B\colon S\to S$ (with the captured values passed through), where $S$ is the carried state. A loop whose trip
+count is not known when the map is made is outside the present statement (Section~\ref{sec:open}).
+\end{remark}
+
+\section{The target: machine graphs}\label{sec:machine}
+
+\begin{definition}[Machine graph]\label{def:machine}
+A \emph{machine graph} $G$ consists of
+\begin{itemize}
+\item a finite forest $L$ of \emph{executor levels}, with parent function $p$, and for each level $\ell$ a
+  multiplicity $n_\ell\ge 1$: the number of instances of $\ell$ under each instance of $p(\ell)$ (for a root, the
+  number of its instances). Level $\ell$ has $N_\ell=n_\ell\cdot N_{p(\ell)}$ instances ($N_\ell=n_\ell$ for a root);
+  an \emph{executor instance} is a pair $x=(\ell,i)$ with $i<N_\ell$, and its parent is $(p(\ell),\lfloor
+  i/n_\ell\rfloor)$. We write $x\sqsupseteq y$ when $x$ is $y$ or an ancestor of $y$;
+\item a finite set $P$ of \emph{places}; each place $p$ has an owner level $o(p)\in L$, a number $c_p\ge 1$ of
+  instances per owner instance ($c_p=1$ unless $p$ is a cache), and a \emph{room} $\room(p)>0$ in bytes. A
+  \emph{place instance} is $q=(p,j,k)$ with $j<N_{o(p)}$ and $k<c_p$; its \emph{owner} is $\own(q)=(o(p),j)$. For an
+  executor instance $x$, the place's \emph{instance map} gives a set $\kappa_p(x)\subseteq\{0,\dots,c_p-1\}$ of local
+  instances $x$ may use (all of them when $c_p=1$);
+\item a set $E_r\subseteq L\times P$ of \emph{reach edges}, each carrying a latency, a bandwidth and a granule;
+\item a finite set $E_m$ of \emph{move edges} $p\to p'$, each carrying a bandwidth, a latency and an issuer, which is
+  either the hardware or an executor level.
+\end{itemize}
+Two instances $x,y$ \emph{cover} one another, $x\asymp y$, when $x\sqsupseteq y$ or $y\sqsupseteq x$.
+\end{definition}
+
+Nothing in the definition names a kind of hardware. A cache is a place with several instances and an instance
+map; its room is its measured keep divided by its instances, not its nominal size. A scratchpad the owning level
+addresses directly (registers, shared memory) has the reach edge $(o(p),p)$ with no cost of its own.
+
+\begin{definition}[The instance rule]\label{def:reach}
+An executor instance $x$ \emph{reaches} a place instance $q=(p,j,k)$ when (i) some reach edge $(\ell,p)\in E_r$ has
+$\ell$ comparable with $\lev(x)$ in the forest of levels, (ii) $x\asymp\own(q)$, and (iii) $k\in\kappa_p(x)$.
+A move edge $e\colon p\to p'$ \emph{joins} instances $q$ of $p$ and $q'$ of $p'$ when $\own(q)\asymp\own(q')$ if the
+hardware issues $e$, and when some instance $z$ of the issuing level has $z\asymp\own(q)$ and $z\asymp\own(q')$
+otherwise.
+\end{definition}
+
+\begin{lemma}\label{lem:noreach}
+If $x$ and $\own(q)$ are incomparable in the forest of instances, then $x$ does not reach $q$. In particular a lane
+of one unit reaches no instance of a scratchpad owned by another unit.
+\end{lemma}
+\begin{proof}
+Clause (ii) of Definition~\ref{def:reach} fails.
+\end{proof}
+
+The relation $\asymp$ is reflexive and symmetric but not transitive: two sibling units both cover their parent
+and do not cover one another. This is why the rule is stated on instances and not on levels: on levels every lane
+would reach every unit's scratchpad.
+
+\section{Maps and their laws}\label{sec:map}
+
+Time is $\N$ (ticks). An interval $[a,c)$ with $a\le c$ is half-open; it \emph{covers} $[a',c')$ when $a\le a'$ and
+$c'\le c$, and an instant $a'$ (the case $a'=c'$) when $a\le a'<c$.
+
+\begin{definition}[Map]\label{def:map}
+A \emph{map} $\mu$ of a flow $F$ on a machine graph $G$ consists of
+\begin{itemize}
+\item for every operation $o$ an executor instance $\varepsilon(o)$ and an interval $[s_o,e_o)$;
+\item for every value $v$ a finite list of \emph{stays}, each a place instance and an interval;
+\item a finite list of \emph{moves}, each a value $v$, two place instances $q,q'$ and an interval;
+\item a duration $d(\mu)\in\N$ no smaller than the end of any operation, stay or move.
+\end{itemize}
+\end{definition}
+
+\begin{remark}[Durations]\label{rem:clock}
+A map may be required to respect a \emph{clock}: a rule that fixes how long an operation takes on an executor
+instance and how long a value takes over a move edge (read off the rates and bandwidths the
+graph carries). Every construction below --- composition, restriction, tightening --- keeps the length of every
+operation and move, so each statement holds verbatim for the maps that respect a given clock. Statements about
+cost (Proposition~\ref{prop:subadd}) are about such maps; without a clock a duration means nothing.
+\end{remark}
+
+\begin{definition}[Sourced stays]\label{def:sourced}
+The set of \emph{sourced} stays of $\mu$ is the least set $\mathcal S$ such that a stay $(q,[a,c))$ of $v$ belongs
+to it whenever
+\begin{enumerate}
+\item[(S1)] $v$ is an input and $a=0$; or
+\item[(S2)] $v$ has producer $o$, $a=e_o$ and $\varepsilon(o)$ reaches $q$; or
+\item[(S3)] there are a move $(v,q',q,[a',a))$ and a stay of $v$ at $q'$ in $\mathcal S$ whose interval covers
+  $[a',a)$.
+\end{enumerate}
+\end{definition}
+
+``Least'' matters: two stays that source one another through moves of zero length are in no derivation, so bytes
+do not appear out of a cycle of moves.
+
+\begin{definition}[The laws on a single map]\label{def:laws}
+A map $\mu$ satisfies
+\begin{description}
+\item[Law 1 (edges go to paths)] when (P1) for every operation $o$ and every $v\in R(o)$ some stay of $v$ at a place
+  instance that $\varepsilon(o)$ reaches covers $[s_o,e_o)$; (P2) for every $o$ and $v\in W(o)$ some stay of $v$ at
+  a place instance that $\varepsilon(o)$ reaches begins at $e_o$; (P3) every stay is sourced; (P4) every move runs
+  over a move edge of $G$ that joins its two instances.
+\item[Law 4 (capacity)] when (C1) at every instant $t$ and every place instance $q$ the bytes of the values with a
+  stay at $q$ covering $t$ sum to at most $\room(q)$; (C2) two operations whose executor instances cover one
+  another do not overlap in an interval of positive length.
+\item[Law 5 (independence is kept)] when no operation \emph{could have started earlier}: $o$, of length
+  $\delta=e_o-s_o$, could have started at $t<s_o$ when every $v\in R(o)$ has a sourced stay at a place instance
+  $\varepsilon(o)$ reaches that covers $[t,t+\delta)$; no other operation of positive length on an executor
+  instance covering $\varepsilon(o)$ meets $[t,t+\delta)$; and (C1) would still hold with every stay of a value of $W(o)$
+  that begins at $e_o$ at a place instance $\varepsilon(o)$ reaches beginning at $t+\delta$ instead.
+\end{description}
+A map is \emph{valid} when it satisfies Laws 1 and 4, and \emph{tight} when it also satisfies Law 5.
+\end{definition}
+
+Law 1 says that each edge of the dataflow goes to a path of the machine graph: a read
+$(o,v)$ is witnessed by a chain from the producer's write --- a reach edge --- through stays and moves --- move
+edges --- to a stay at a place the reader reaches --- a reach edge again. One might add, as a requirement of
+its own, that no operation reads a value before its producer ends. It is a consequence:
+
+\begin{lemma}[Causality]\label{lem:causality}
+Let $\mu$ satisfy (P3). Every stay of a value $v$ with producer $o$ begins at or after $e_o$. Hence, under (P1), an
+operation that reads $v$ starts at or after $e_o$.
+\end{lemma}
+\begin{proof}
+By induction on the derivation of the stay in $\mathcal S$. Clause (S1) does not apply, since $v$ is not an input.
+In (S2) the stay begins at $e_o$. In (S3) the stay begins at the end $a$ of a move $[a',a)$ covered by a sourced
+stay $[a'',c'')$ of $v$, so $a\ge a'\ge a''\ge e_o$ by the induction hypothesis. For the second claim, the stay that
+covers $[s_r,e_r)$ for a reader $r$ begins at some $a\le s_r$ and $a\ge e_o$.
+\end{proof}
+
+\begin{remark}[Values of zero bytes]\label{rem:zero}
+A value with $b(v)=0$ --- a token --- carries no data: $\mathrm{Val}_v$ has one point. A map need not say where it
+is. For such a value one may drop its stays altogether and replace (P1) and (P2) by the single requirement
+$s_o\ge e_{o'}$ for its producer $o'$ and each reader $o$ --- what Lemma~\ref{lem:causality} gives for the other
+values --- and, in Law 5, the first condition by $t\ge e_{o'}$. Every result below holds with this change: in the
+proof of Theorem~\ref{thm:faithful} the data of such a value is determined, and the requirement is preserved by
+the shift of Theorem~\ref{thm:comp}, by restriction and by tightening. A token then orders effects without
+travelling, and the same device draws any other order a program asks for --- that no work crosses a reading of the
+clock, for instance --- as an ordinary dependence.
+\end{remark}
+
+\section{Faithfulness: a map computes the flow}\label{sec:faithful}
+
+A map describes a run of the machine. To say what that run computes, give every sourced stay the data it holds.
+
+\begin{definition}[Literal execution]\label{def:exec}
+Let $\mu$ satisfy Law 1 and let $x\in\Env(I)$. The \emph{data} of a sourced stay of $v$ is defined along its
+derivation: in case (S1) it is $x_v$; in case (S3) it is the data of the stay the move leaves; in case (S2), with
+producer $o$, it is the $v$-component of $\varphi_o$ applied to the data of stays that cover $[s_o,e_o)$ for the
+values of $R(o)$ at place instances $\varepsilon(o)$ reaches (they exist by (P1) and are sourced by (P3)).
+\end{definition}
+
+The definition makes choices --- which derivation, which covering stay. The theorem says none of them matters.
+
+\begin{theorem}[Faithfulness]\label{thm:faithful}
+Let $\mu$ be a map of $F$ that satisfies Law 1. For every input $x$, every sourced stay of every value $v$ holds
+$\sem{F}(x)_v$, whatever choices Definition~\ref{def:exec} makes. In particular every operation reads, at a place
+its executor reaches and for the whole of its run, exactly the data the flow gives its operands.
+\end{theorem}
+\begin{proof}
+Let $\rho(v)=0$ for an input and $\rho(v)=1+\max_{u\in R(o)}\rho(u)$ for a value with producer $o$ (the maximum of the
+empty set being $0$); (F3) makes this well defined. Order the pairs (value, derivation) lexicographically: first by
+$\rho$, then by the height of the derivation. This
+order is well founded: $\rho$ is bounded, and derivations are finite because $\mathcal S$ is a least fixed
+point. We show the claim by induction along it.
+
+(S1): the stay holds $x_v=\sem{F}(x)_v$, since $\sem{F}(x)$ agrees with $x$ on inputs.
+
+(S3): the stay holds the data of a sourced stay of the \emph{same} value with a shorter derivation, which is
+$\sem{F}(x)_v$ by the induction hypothesis.
+
+(S2): let $o$ be the producer. Each $u\in R(o)$ has $\rho(u)<\rho(v)$, so every sourced stay of $u$
+holds $\sem{F}(x)_u$ by the induction hypothesis --- in particular the covering stays chosen, whichever they are.
+The stay therefore holds the $v$-component of $\varphi_o(\sem{F}(x)|_{R(o)})$, which is $\sem{F}(x)_v$ by
+Lemma~\ref{lem:eval}.
+
+The last sentence of the statement is (P1) together with (P3).
+\end{proof}
+
+Note what the proof does not use: Law 4, Law 5, and any relation between the times of different operations beyond
+(P1)--(P3). Time enters only through coverage; Lemma~\ref{lem:causality} shows that coverage already forces the
+order the dataflow needs. Conversely each clause is necessary for the theorem to be about a run that can happen:
+without (P3) an operation may read a stay that nothing filled; without the reach conditions in (P1), (P2) and (S2)
+an executor reads or writes a place it has no edge to; without (P4) bytes move where the machine has no wire.
+
+\begin{corollary}\label{cor:run}
+For a map $\mu$ of $F\colon X\to Y$ that satisfies Law 1 and in which every result has a stay, the function
+$\run(\mu)\colon\Env(X)\to\Env(Y)$ that reads each result off any of its stays is well defined and equals $\sem{F}$.
+\end{corollary}
+
+\section{Composition: valid maps form a category}\label{sec:comp}
+
+A \emph{configuration} of an interface $X$ on $G$ is a set $\kappa$ of pairs $(v,q)$, $v\in X$, containing at
+least one pair for every $v$: where the bytes of each value are.
+
+\begin{definition}[Maps between configurations]\label{def:between}
+A valid map $\mu$ of $F\colon X\to Y$ \emph{goes from $\kappa$ to $\kappa'$}, written $\mu\colon\kappa\to\kappa'$, when
+(B1) the stays of inputs that begin at $0$ are exactly at the pairs of $\kappa$; (B2) every pair $(v,q)\in\kappa'$
+has a sourced stay of $v$ at $q$ that ends at $d(\mu)$; (B3) every stay ends at or before $d(\mu)$.
+\end{definition}
+
+Condition (B3) says the map leaves nothing behind but its results; a stay may have length zero, which lets a
+value that is both an input and a result mark both ends.
+
+\begin{definition}[Composite]\label{def:then}
+Let $\mu\colon\kappa\to\kappa'$ be a map of $F\colon X\to Y$ and $\nu\colon\kappa'\to\kappa''$ a map of $G\colon Y\to Z$.
+The map $\nu\circ\mu$ of $G\circ F$ has the operations, stays and moves of $\mu$, and those of $\nu$ with every time
+increased by $d(\mu)$, except that for each $(v,q)\in\kappa'$ the stay of $\mu$ that ends at $d(\mu)$ and the stay
+of $\nu$ that begins at $0$ are replaced by one stay over the union of the two intervals. Its duration is
+$d(\mu)+d(\nu)$.
+\end{definition}
+
+\begin{theorem}[Composition]\label{thm:comp}
+With the notation of Definition~\ref{def:then}, $\nu\circ\mu$ is a valid map of $G\circ F$ from $\kappa$ to
+$\kappa''$. Composition is associative, the map with no operation and a stay $[0,0)$ at every pair of $\kappa$ is an
+identity on $\kappa$, and $d(\nu\circ\mu)=d(\mu)+d(\nu)$.
+\end{theorem}
+\begin{proof}
+Write $d=d(\mu)$ and call the stays, moves and operations that come from $\nu$ \emph{late}, the others \emph{early}.
+
+\emph{(P1), (P2), (P4).} An early operation keeps its executor, its interval and the stays that witnessed its
+reads and writes (a merged stay only grew). A late operation and its witnesses were all shifted by $d$, and a
+merged stay covers what its late half covered. Moves keep their edges and instances.
+
+\emph{(P3).} Every early stay is sourced as it was in $\mu$: its derivation uses only early stays, moves and
+operations. For late stays argue by induction on their derivation in $\nu$. In case (S1) the value is an input of
+$G$, so it lies in $Y$ and the stay begins at $0$ in $\nu$; by (B1) it sits at a pair of $\kappa'$ and has been
+merged with a stay of $\mu$ that is sourced by (B2). Cases (S2) and (S3) carry over after the shift, the latter
+because a merged stay covers the shifted interval its late half covered.
+
+\emph{(C1).} At an instant $t<d$ only early stays are present, and they are within room because $\mu$ is valid.
+At $t\ge d$ no early stay is present except through a merged stay, by (B3) and half-openness; the stays present
+are the late ones at time $t-d$, counted once each, within room because $\nu$ is valid.
+
+\emph{(C2).} Early operations end by $d$ and late ones start at or after $d$.
+
+\emph{Boundary.} The inputs of $G\circ F$ are those of $F$. An early stay of an input that begins at $0$ is at a pair
+of $\kappa$ by (B1) for $\mu$. A late stay of such a value begins at $0$ only if $d=0$; by (B1) for $\nu$ it is then at
+a pair of $\kappa'$ and was merged into an early stay. So (B1) holds for $\kappa$. (B2) and (B3) for $\kappa''$ are
+those of $\nu$ shifted.
+
+Associativity holds because shifts add and unions and merges of stays associate. For the identity, composing with
+it shifts by $0$ and merges each boundary stay with a stay of length zero.
+\end{proof}
+
+\begin{corollary}[The category of placed flows]\label{cor:cat}
+For a machine graph $G$ there is a category $\Mp(G)$ whose objects are pairs (interface, configuration) and whose
+morphisms $(X,\kappa)\to(Y,\kappa')$ are pairs $(F,\mu)$ with $F\colon X\to Y$ in $\Fl$ and $\mu\colon\kappa\to\kappa'$ a
+valid map of $F$. Forgetting the placement is a functor $U\colon\Mp(G)\to\Fl$, the duration is a functor
+$d\colon\Mp(G)\to(\N,+)$, and literal execution is a functor $\run\colon\Mp(G)\to\Set$ with
+\[
+  \run=\sem{-}\circ U .
+\]
+\end{corollary}
+\begin{proof}
+Theorem~\ref{thm:comp} gives the category and the first two functors. The equation is Corollary~\ref{cor:run} on
+morphisms; it makes $\run$ a functor because $\sem{-}\circ U$ is one.
+\end{proof}
+
+This is Law 2: the map of a composed flow is the composition of the maps of its parts, and it is what
+lets work merge into one kernel or split across executors with no separate notion of fusion. The converse direction
+holds too.
+
+\begin{proposition}[Restriction]\label{prop:restrict}
+Let $\mu$ be a valid map of $F$ and $D$ a dependence-closed set of its operations. Keeping the operations of $D$,
+the values they read or write, and the stays and moves of those values gives a valid map of the flow $F|_D$.
+\end{proposition}
+\begin{proof}
+A kept operation's reads and writes are kept values, with their stays: (P1), (P2). A kept value $v$ is an input of
+$F$, or its producer is kept --- if $v$ is written by a kept operation this is clear, and if $v$ is read by a kept
+operation $o$ then its producer precedes $o$ and $D$ is dependence-closed. A derivation of a stay of $v$ uses only
+stays and moves of $v$ and, in (S2), the producer of $v$; all are kept, so (P3) holds. (P4) concerns each move
+alone. (C1) and (C2) are monotone: removing stays and operations cannot break them.
+\end{proof}
+
+\begin{proposition}[Cost is subadditive, not additive]\label{prop:subadd}
+For a flow $H\colon X\to Z$ and configurations $\kappa,\kappa''$ fix a clock (Remark~\ref{rem:clock}) and let $\mathrm{opt}(H;\kappa,\kappa'')$ be the least
+duration of a valid map of $H$ from $\kappa$ to $\kappa''$ that respects it ($\infty$ if there is none). Then for every factorization
+$H=G\circ F$ through $Y$ and every configuration $\kappa'$ of $Y$,
+\[
+  \mathrm{opt}(G\circ F;\kappa,\kappa'')\;\le\;\mathrm{opt}(F;\kappa,\kappa')+\mathrm{opt}(G;\kappa',\kappa''),
+\]
+and the inequality can be strict.
+\end{proposition}
+\begin{proof}
+The composite of optimal maps of the parts is a valid map of the whole by Theorem~\ref{thm:comp}. For strictness
+take a machine with two executor instances that both reach one large place, $F$ a single operation $a$ of work
+$w_a$ on an input $x$ (with $x$ passed through), and $G$ a single operation $b$ of work $w_b$ on $x$, independent of
+$a$. With a clock under which an operation of work $w$ takes $w>0$ ticks and nothing needs to move, the whole runs in
+$\max(w_a,w_b)$ ticks on the two executors; the two parts in sequence take $w_a+w_b$.
+\end{proof}
+
+So the slogan --- placing $f$ then $g$ costs and means the same as placing $g\circ f$, up to the
+moves between them --- is exact for \emph{means} (Corollary~\ref{cor:cat}) and is an upper bound for \emph{costs}.
+The gap is the work of the two parts that may share time, which is the subject of Law 5.
+
+\begin{remark}[Loops]
+A map $\beta\colon\kappa\to\kappa$ of a loop body $B\colon S\to S$ gives the map $\beta^n$ of $n$ trips of duration
+$n\cdot d(\beta)$, by Theorem~\ref{thm:comp}. If the body's map ends at a configuration $\kappa'\neq\kappa$, a map
+$\gamma\colon\kappa'\to\kappa$ of the identity flow --- moves only --- closes the trip: the cost of carried state that
+is not left where the next trip reads it.
+\end{remark}
+
+\section{Naturality: rewrites commute with the map}\label{sec:nat}
+
+\begin{definition}[Rewrites]\label{def:rw}
+The category $\Rw$ has flows $F\colon X\to Y$ as objects. A morphism $h\colon F\to F'$ is a pair of bijections
+$h_I\colon X\to X'$, $h_O\colon Y\to Y'$ respecting types such that
+\[
+  \sem{F'}\circ\Env(h_I)=\Env(h_O)\circ\sem{F}.
+\]
+\end{definition}
+
+Every meaning-preserving rewrite of the IR that fixes the program's interface is such a morphism with identity
+bijections: map fusion, sliding a map past a polymorphic operation, constant folding, merging two equal
+operations. A renaming of values is one with non-trivial bijections. The functor
+$\mathrm{Sem}\colon\Rw\to\Arr(\Set)$ into the arrow category sends $F$ to $\sem{F}$ and $h$ to the commuting square
+of the definition.
+
+A \emph{placer} is any rule $P$ that gives each flow $F$ a valid map $P(F)$ on $G$ in which every result has a
+stay.
+
+\begin{theorem}[Naturality]\label{thm:nat}
+For every placer $P$ and every rewrite $h\colon F\to F'$ the square
+\[
+\begin{array}{ccc}
+\Env(X) & \xrightarrow{\;\run(P(F))\;} & \Env(Y)\\[2pt]
+\Big\downarrow{\scriptstyle\Env(h_I)} & & \Big\downarrow{\scriptstyle\Env(h_O)}\\[2pt]
+\Env(X') & \xrightarrow{\;\run(P(F'))\;} & \Env(Y')
+\end{array}
+\]
+commutes. Consequently $\mathrm{Run}_P\colon\Rw\to\Arr(\Set)$, $F\mapsto\run(P(F))$, $h\mapsto(\Env(h_I),\Env(h_O))$,
+is a functor, and the identity maps are the components of a natural isomorphism $\mathrm{Run}_P\cong\mathrm{Sem}$.
+\end{theorem}
+\begin{proof}
+By Corollary~\ref{cor:run}, $\run(P(F))=\sem{F}$ and $\run(P(F'))=\sem{F'}$. The square is then the one that
+defines a morphism of $\Rw$. Functoriality of $\mathrm{Run}_P$ follows because it agrees with $\mathrm{Sem}$ on
+objects and on morphisms, and for the same reason the identities are natural.
+\end{proof}
+
+This is Law 3: mapping then rewriting equals rewriting then mapping, in the only sense available. The two maps
+$P(F)$ and $P(F')$ are different histories --- a rewrite exists to change where and when work runs --- so nothing
+stronger can hold at the level of maps, and the duration $d(P(F))$ is \emph{not} invariant under rewrites: choosing
+among rewrites and among maps by cost is a search, not a law.
+
+The theorem needs nothing of $P$ beyond validity. It can be read as a statement about the fibres of $U$: the
+functor $\run$ is constant on each fibre $U^{-1}(F)$, and on the union of the fibres over an isomorphism class of
+$\Rw$.
+
+\begin{remark}[The cocone form, a sketch]
+Theorem~\ref{thm:nat} is about whole programs. The phrase ``the natural transformation of the category IR
+onto the machine graph'' suggests the same on sub-flows. For a flow $F$ let $\mathcal I(F)$ be the poset of its
+dependence-closed sets. By Proposition~\ref{prop:restrict} a valid map of $F$ restricts to a valid map of $F|_D$
+for every $D\in\mathcal I(F)$, compatibly with inclusion, and by Theorem~\ref{thm:faithful} that restriction
+computes the values available after $D$. A rewrite given by a monotone map of operations
+$h\colon O_F\to O_{F'}$ --- fusion sends both operations to the fused one, merging sends two equal operations to the
+one kept --- induces a functor $h^{-1}\colon\mathcal I(F')\to\mathcal I(F)$ by inverse image. For these two rewrites,
+Theorem~\ref{thm:faithful} applied on both sides shows that the restrictions of $P(F')$ to $D'$ and of $P(F)$ to
+$h^{-1}(D')$ compute the same data on the values the rewrite keeps. So the family $(P(F))_F$ behaves as a cocone
+under $F\mapsto\mathcal I(F)$ whose apex is the histories of $G$ taken up to equality of what they compute. A
+general statement needs a definition of rewrite on open sub-flows, which this note does not give; we rely on
+Theorem~\ref{thm:nat} only.
+\end{remark}
+
+\begin{remark}[The default float face]
+On Mapal's default floating-point face a rewrite may change the last bits of a result: correctness is that every
+value is within a stated a-priori bound, not bit identity. The square of Theorem~\ref{thm:nat} then commutes up to
+a relation --- the two composites are related by the bound of $F'$ --- and $\mathrm{Run}_P$ is lax. That the bounds
+of composable flows compose is a property of the bound calculus and is not proved here.
+\end{remark}
+
+A rewrite can also act on maps directly, which is how a compiler can reuse a placement across a rewrite. The
+action is partial. For fusion:
+
+\begin{proposition}[Fusion lifts where the map allows it]\label{prop:fuse}
+Let $\mu$ be a valid map of $F$, and let $a,b$ be operations such that $a$ writes a single value $u$ and $b$ is its
+only reader. Suppose $\varepsilon(a)=\varepsilon(b)$, no other operation of positive length on an instance covering
+$\varepsilon(a)$ meets $[e_a,s_b)$, and every value read by $a$ or by $b$ other than $u$ has a sourced stay at a
+place $\varepsilon(a)$ reaches covering $[s_a,e_b)$. Then deleting $u$ with its stays and moves and replacing $a,b$
+by one operation $c$ on $\varepsilon(a)$ over $[s_a,e_b)$ gives a valid map of the fused flow.
+\end{proposition}
+\begin{proof}
+(P1) for $c$ is the hypothesis on the reads; for every other operation nothing changed, since only $b$ read $u$.
+(P2): $c$ writes what $b$ wrote, and those stays begin at $e_b=e_c$. (P3): derivations of the remaining stays do
+not use $u$'s stays, except through producer $b$, now $c$, with the same end and executor. (P4) is untouched.
+(C1) can only improve. (C2): $s_b\ge e_a$ by Lemma~\ref{lem:causality}, so $c$ occupies $[s_a,e_b)=[s_a,e_a)\cup[e_a,s_b)\cup[s_b,e_b)$; the outer parts were
+free of other operations by (C2) for $\mu$, the middle part by hypothesis.
+\end{proof}
+
+\section{Independence: tight maps}\label{sec:tight}
+
+Law 5 says a map never orders what the dataflow does not, except through a resource the machine graph shows the
+two share. Definition~\ref{def:laws} makes this a property of one map: no operation can be started earlier with
+everything else as it is.
+
+\begin{proposition}[Tightening]\label{prop:tight}
+Let $\mu$ be a valid map. Repeatedly choosing an operation $o$ that could have started at some $t<s_o$, moving it to
+$[t,t+\delta)$ and moving to $t+\delta$ the beginning of each stay of a value of $W(o)$ that began at $e_o$ at a place
+instance $\varepsilon(o)$ reaches,
+terminates in a tight valid map of the same flow, with the same executors, places and moves, and with no
+operation, stay or move ending later than before.
+\end{proposition}
+\begin{proof}
+\emph{One step preserves validity.} (P1) for $o$ is the first condition of ``could have started''; for other
+operations the covering stays are unchanged or begin earlier. (P2) for $o$ holds by construction, the places
+being the same and reached by the same executor. (P3): the moved stays are sourced by (S2) with the new end of
+$o$; a stay derived from them through a move --- one of length zero at the old $e_o$ included --- is still covered,
+since the source stay only grew. (P4) is
+untouched. (C1) is the third condition. (C2) is the second.
+
+\emph{Termination.} Each step lowers the sum of the starts of all operations by at least one, and that sum is a
+natural number.
+
+\emph{Tightness.} When no step applies, Law 5 holds by definition. No end increased in any step.
+\end{proof}
+
+\begin{corollary}\label{cor:share}
+In a tight map, let $o$ and $o'$ be independent operations of positive length whose executor instances do not
+cover one another, whose operands have sourced stays within reach from time $0$ to the end of the map, and for
+which room never binds: (C1) holds however early the stays they write begin. If no other operation uses an instance covering $\varepsilon(o)$ or
+$\varepsilon(o')$, both start at $0$: they share their time.
+\end{corollary}
+\begin{proof}
+If $s_o>0$ then $o$ could have started at $0$: its reads are covered, no operation meets $[0,\delta)$ on a covering
+instance, and room is never binding. This contradicts tightness; likewise for $o'$.
+\end{proof}
+
+A tight map is what scheduling theory calls an active schedule with respect to the operations. Two remarks on the
+choice. First, the law constrains operations only: when a move starts is left free, so a map may bring bytes late
+and still be tight; that is a cost the evaluator sees, not a violation. Second, the third condition of ``could have
+started'' is what makes Proposition~\ref{prop:tight} true without assumptions: a wait for room in a place is a wait
+for a shared resource, and a rule that ignored it would reject valid maps.
+
+\section{What is bound when}\label{sec:staged}
+
+A machine fact has a time at which it becomes known: the shape of the graph and its operations when the program is
+compiled; the multiplicities $n_\ell$, the rooms and the bandwidths when it is loaded on a part of the family;
+which executor instances are free at dispatch. Let $\Theta$ be the set of values the late facts may take and
+$G_\theta$ the machine graph for $\theta\in\Theta$. An \emph{unresolved map} is a function $\theta\mapsto\mu_\theta$
+with $\mu_\theta$ a map of $F$ on $G_\theta$. All statements of Sections~\ref{sec:faithful}--\ref{sec:tight} apply
+to each $\mu_\theta$ separately; nothing more is claimed here. In particular the note does not treat how to
+represent such a function in an executable or what it costs to evaluate.
+
+\section{Open}\label{sec:open}
+
+\begin{itemize}
+\item \textbf{From a program to its flow.} Section~\ref{sec:flow} takes the flow as given. Deriving it from a
+  program's graph --- which objects are views, what an in-place update reads and writes, how a guard's two arms
+  enter --- is a construction of its own and is not treated here.
+\item \textbf{Loops of unknown length, and traces in general.} Only the $n$-fold composite is treated.
+\item \textbf{Cost.} The note has a duration and proves it subadditive; it does not define the cost model that
+  chooses among valid maps, nor show that a search finds the least.
+\item \textbf{Effects.} Tokens are treated as values. A flow with effects lives in a category where the token may
+  not be copied; the free construction of Section~\ref{sec:flow} should be restricted accordingly.
+\item \textbf{The bound.} Naturality on the default float face is stated, not proved.
+\item \textbf{Caches.} A cache is treated as a place with a fixed room. What a cache holds depends on what ran in
+  between, which a room does not express.
+\item \textbf{Boundaries.} Composition is proved for maps that leave nothing behind but their results (B3). A map
+  that keeps other bytes in place composes only where those bytes and the next map's fit together, which has to
+  be checked case by case.
+\item \textbf{Mechanization.} None of the proofs is checked by a machine.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{joyal-street} A.~Joyal and R.~Street. The geometry of tensor calculus, I. \emph{Advances in Mathematics}
+  88 (1991), 55--112.
+\bibitem{corradini-gadducci} A.~Corradini and F.~Gadducci. An algebraic presentation of term graphs, via
+  gs-monoidal categories. \emph{Applied Categorical Structures} 7 (1999), 299--331.
+\bibitem{fritz} T.~Fritz. A synthetic approach to Markov kernels, conditional independence and theorems on
+  sufficient statistics. \emph{Advances in Mathematics} 370 (2020), 107239.
+\bibitem{catir} Mapal project. Category IR Specification, version 0.2. 2026.
+\end{thebibliography}
+
+\end{document}

@@ -2,6 +2,10 @@
 
 Status: tested
 
+2026-12-06 — **open, a codegen candidate with evidence:** the emission does not control where a hot loop lands. The same program object linked 32 bytes later runs single-thread gather 17–20 % slower (0.52 against 0.62 ms; shown by padding, `benches/results/evidence/local-rtx-5080/machine-graph-ab.md` §4); with loops aligned to 64 bytes (`-falign-loops=64`) every layout is the fast one. Not adopted: it is a codegen change and needs the evidence pass (code size, the other shapes, the device programs' host code). Until then single-thread rows under about 0.1 ms move by layout alone when anything linked ahead of the program changes size.
+
+2026-12-05 — the CPU has a machine graph (`place/machine_cpu.rs`; ADR-0055 D5.1, drift map D1.6): `machine_of` returns a graph for every profile, and `Machine::check` passes for every registry profile, CPU and GPU. Fixed on the way in the GPU translation: the `tmem` place is listed only on a part that has tensor memory (ids: `HOST` 4, `TMEM` 5); a measured interval that excluded its own value (`bar.sync.128`, two parts) and a nominal one (`dispatch.zero_bytes_per_ns`, three parts) now contain it. Residence goes through the machine (`place/residence.rs`); the readers pass the capacity they passed before — **open:** two pass the measured keep and three the nominal L2 size (drift map D2.4). No emitted text moved. `machine_place` stays off; no lowering is declared for a CPU machine's rows.
+
 S62 (2026-10-23): one emit-flag parser `flags::apply` shared by `emit` and the CLI; GPU profiles carry a host half `<gpu>+<host>` (`hostopt`); `place` keeps sites whose roofline does not pay on the host. Workspace 1217 passed / 0 failed / 1 ignored. GPU detail: [backend-nvptx STATUS](../backend-nvptx/STATUS.md).
 
 Current validation (2026-10-21): the pack-block and SME-kc profile checks each register once; the SME-kc check had been hidden behind a duplicated attribute on its neighbor. Production profile decisions are unchanged by this cleanup. LLVM keeps the `emit` example name; CUDA now uses `emit_cuda`. S54 GPU verification remains open.

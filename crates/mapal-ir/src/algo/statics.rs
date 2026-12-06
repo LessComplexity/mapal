@@ -394,7 +394,12 @@ impl CategoryIr {
     /// The oracle's steps for one morphism: a map / fold `n` times its body's
     /// (plus one a cell), a call its callee's, an array-building op one a
     /// cell; `None` through a loop.
-    fn step_work(&self, op: Operation, source: ObjectId, target: ObjectId) -> Option<u64> {
+    pub(crate) fn step_work(
+        &self,
+        op: Operation,
+        source: ObjectId,
+        target: ObjectId,
+    ) -> Option<u64> {
         let cells = |o: ObjectId| {
             self.object(o)
                 .map(|x| match &x.ty {

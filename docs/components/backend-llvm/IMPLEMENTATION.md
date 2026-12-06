@@ -179,3 +179,14 @@ bulk tile task", on either profile and whether or not it packs.
 | rung `host-issue` | one more launch the host issues adds `DeviceCost::host_launch_ns` | `crates/backends/llvm/src/profile/device_cost.rs:host_launch_ns` |
 | `reg_cap` / `blocks_for_regs` | the registers `ptxas` leaves a thread at a declared residency, and the residency a register need leaves | `crates/backends/llvm/src/profile/plan.rs:reg_cap`, `crates/backends/llvm/src/profile/plan.rs:blocks_for_regs` |
 | rungs `window-tile`, `k-groups` | register-file window tile; fill-along-k tree inside the block | `crates/backends/llvm/src/func/gpu/window_plan.rs:window_fit`, `crates/backends/llvm/src/func/gpu/window_plan.rs:win_sched`, `crates/backends/llvm/src/func/gpu/kgroup_plan.rs:kgroup_fit` |
+
+## Added 2026-12-05 — the CPU's machine graph; residence through the machine (ADR-0055 D5.1, drift map D1.6, D2.4)
+
+Model: [`../place/ARCHITECTURE.md`](../place/ARCHITECTURE.md).
+
+| Model | `file:symbol` | State |
+| --- | --- | --- |
+| the CPU's translation into the machine graph | `crates/backends/llvm/src/place/machine_cpu.rs:cpu_machine`, `crates/backends/llvm/src/place/machine.rs:machine_of` | built |
+| what the host read, in the profile | `crates/backends/llvm/src/profile/facts.rs:HostTopo`, `crates/backends/llvm/src/profile/target.rs:TargetProfile` (`host`) | built |
+| where a value's bytes are, from the machine | `crates/backends/llvm/src/place/residence.rs:lives_in`, `crates/backends/llvm/src/place/residence.rs:backing_reads` | built |
+| the bridge: a program's flow and its map on the profile's machine | `crates/backends/llvm/src/place/flow.rs:flow_of`, `crates/backends/llvm/src/place/flow.rs:home_of`, `crates/backends/llvm/src/place/flow.rs:map_of` (tests `crates/backends/llvm/tests/map_bridge.rs`) | built; read by no emission |

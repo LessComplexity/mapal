@@ -899,6 +899,78 @@ F(h) = F(h_n) ∘ ... ∘ F(h_1)
 So the compiler can translate piecewise (morphism by morphism) and be confident the composition is preserved. This is the formal version of the folklore claim "local correctness implies global correctness" for compilers — it is *true* here by construction, given a functorial backend.
 
 
+### 8.6 The map onto the machine graph (added 2026-12-05, ADR-0055)
+
+§8.1 – 8.4 describe a backend as one functor out of Mapal-Cat. ADR-0055 factors it. Compilation is first a **map**
+of the program's dataflow onto a machine graph, computed with no knowledge of any target language; a backend then
+only **translates** a finished map. This section states the map in this document's terms: which categories, which
+functor, and naturality with respect to which rewrites. The operational form (objects, the checker, the tests) is
+`docs/components/place/ARCHITECTURE.md`.
+
+**The source: the flow of a program, `Flow(F)`.** Take the IR graph of a program `F` with its product objects
+dissolved (a `Pair` holds no bytes): an operation is then an edge from the values it reads to the values it
+writes. `Flow(F)` is the free copy-and-discard monoidal category on that signature: its objects are finite sets of
+values, its morphisms are the sub-flows (dataflow DAGs built from the operations), `∘` is feeding results to
+readers, `⊗` is putting independent flows side by side. A value with several readers is copied; a token edge
+(§2.6) is an ordinary dependence, so effects are ordered exactly where the graph orders them. Evaluation is a
+functor `⟦−⟧_F : Flow(F) → Mapal-Cat`: the oracle.
+
+**The target: the histories of a machine, `Hist(G)`.** A machine graph `G` has executors, places, reach edges
+(executor → place) and move edges (place → place). An object of `Hist(G)` is a configuration: which values' bytes
+are at which place instance. A morphism is a timed history between configurations, built from three generators:
+bytes *stay* at a place; bytes *move* along a move edge that joins the two instances; an executor *runs* an
+operation on bytes at places it reaches and leaves the results at places it reaches. A history is a morphism only
+if at every instant each place instance holds no more than its room and no two operations run on executor
+instances that cover one another. `∘` is one history after the other, with the moves that carry each value from
+where the first leaves it to where the second expects it. `⊗` is two histories over the same interval; it is
+**partial** — defined when their bytes and executors fit together. Executing a history literally gives a functor
+`run_G : Hist(G) → Mapal-Cat`; its length gives a functor `span : Hist(G) → (ℕ, +)`.
+
+**The map.** A map of `F` onto `G` is a functor `M_F : Flow(F) → Hist(G)` with
+
+```
+run_G ∘ M_F = ⟦−⟧_F                    (on the default float face: equal within the stated bound, ADR-0049)
+```
+
+The five laws of ADR-0055 D2 are this statement, part by part:
+
+| law | in these terms |
+| --- | --- |
+| 1. edges go to paths | `M_F` is defined on every generator: each operation has a history — its operands brought within its executor's reach by stays and moves, then the run. `Flow(F)` is free, so this is all a functor needs |
+| 2. composition | functoriality on `∘`: `M_F(g ∘ f) = M_F(g) ∘ M_F(f)`, and `span` adds, up to the moves between |
+| 4. capacity | the image lies in `Hist(G)`: the histories are morphisms at all |
+| 5. independence is kept | `M_F` respects `⊗` as far as `Hist(G)` has it: `M_F(f ⊗ g) = M_F(f) ⊗ M_F(g)` where that product is defined; where it is not, an interleaving in which every wait is explained by an executor or a place the two share |
+| 3. naturality | below |
+
+**Naturality, and with respect to what.** Let `Rew` be the category whose objects are flows and whose morphisms
+are the functors `h : Flow(F) → Flow(F′)` that keep evaluation, `⟦−⟧_{F′} ∘ h = ⟦−⟧_F`. Every rewrite of §9.1 –
+9.3 (the functor laws, the naturality slides, the within-category equations) is such a functor or the inverse
+image of one: fusion sends the fused operation to the composite it replaces; merging two equal operations sends
+both to the one kept. For a rewrite `h`,
+
+```
+run_G ∘ M_{F′} ∘ h  =  ⟦−⟧_{F′} ∘ h  =  ⟦−⟧_F  =  run_G ∘ M_F
+```
+
+so the family `M = (M_F)` is a natural transformation from `Flow(−) : Rew → Cat` to the constant functor at
+`Hist(G)` taken up to `run_G` (two histories identified when they compute the same function). "Mapping then
+rewriting equals rewriting then mapping" holds in exactly this sense. The two histories are *not* equal as
+histories — a rewrite exists to change where and when the work runs — which is why `span ∘ M` is not invariant
+under rewrites and choosing the cheapest map is a search (ADR-0050), not a law.
+
+**The backend.** A backend supplies `G` and a translation `T : Hist(G) → Target` of histories into its language;
+the functor of §8 is the composite `F_Target = T ∘ M_F`. `T` chooses nothing: every choice is in `M_F`.
+
+**What is established, and what is not.** The laws are property-tested on generated flows and generated machine
+graphs with a reference placer and literal execution (`crates/mapal-place/tests/laws.rs`); nothing is mechanized.
+Not yet stated: the map of a loop (§2.7 — how a history repeats over trips and what stays resident between them;
+the facts it will read are `carried_by`, `write_delta` and `unchanged_plan`); the staged map of ADR-0055 D4 (a map
+with choices left open until load or dispatch is a family of maps indexed by the facts not yet known); and the
+bridge from the shipped compiler's schedules and emitted programs to `Hist(G)` — a map of a real program can be
+built and checked (`flow_plan`, `map_of`: added the same day), but today's backend still decides and no emission
+reads a map, so `F_Target = T ∘ M_F` is the intended factorization, not yet the code's. The proofs of the four
+results are written out in `docs/papers/map-onto-the-machine-graph/`.
+
 ---
 
 ## 9. Optimization framework

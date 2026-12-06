@@ -1918,8 +1918,8 @@
     },
     {
      "id": "Facts.residenceplan-residence",
-     "name": "ResidencePlan / Residence",
-     "plain": "Per array its bytes and peak live bytes between producer and last reader, giving Chip, L2 or DRAM against a cache size.",
+     "name": "ResidencePlan",
+     "plain": "Per array value: its bytes and the peak bytes live while it waits for its last reader. Names no hardware level; the backend asks the machine graph where the bytes are.",
      "at": "crates/mapal-ir/src/residence.rs#struct ResidencePlan",
      "lives": "compiler heap: FuncFacts.residence_plan",
      "via": [
@@ -1986,6 +1986,17 @@
      "via": [
       "facts"
      ]
+    },
+    {
+     "id": "FlowPlan.residenceplan-residence",
+     "name": "FlowPlan",
+     "plain": "The dataflow of one function as a placement reads it: values with their bytes, steps with what each reads and writes, each loop as one step with the flow of one trip.",
+     "at": "crates/mapal-ir/src/flow_plan.rs#struct FlowPlan",
+     "lives": "compiler heap: FuncFacts.residence_plan",
+     "via": [
+      "facts",
+      "flow"
+     ]
     }
    ],
    "morphisms": [
@@ -2050,11 +2061,11 @@
      ]
     },
     {
-     "name": "ResidencePlan::at",
+     "name": "ResidencePlan::working_set",
      "from": "ObjectId",
-     "to": "Residence",
-     "plain": "Place of a value given a cache capacity.",
-     "at": "crates/mapal-ir/src/residence.rs#method ResidencePlan::at",
+     "to": "bytes",
+     "plain": "Peak bytes live while a value waits for its last reader. Where they live is the machine's to say.",
+     "at": "crates/mapal-ir/src/residence.rs#method ResidencePlan::working_set",
      "via": [
       "flow"
      ]
@@ -2077,6 +2088,17 @@
      "at": "crates/mapal-ir/src/algo/loops.rs#fn clock_epoch",
      "via": [
       "facts"
+     ]
+    },
+    {
+     "name": "flow_plan",
+     "from": "FuncId",
+     "to": "FlowPlan",
+     "plain": "The stored fact: the flow a map of this function is made from.",
+     "at": "crates/mapal-ir/src/flow_plan.rs#method CategoryIr::flow_plan",
+     "via": [
+      "facts",
+      "flow"
      ]
     }
    ]
@@ -2692,6 +2714,66 @@
      "via": [
       "machine"
      ]
+    },
+    {
+     "id": "ExecAt.Machine",
+     "name": "ExecAt",
+     "plain": "One executor instance: a level and its index on the whole machine.",
+     "at": "crates/mapal-place/src/graph.rs#struct ExecAt",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "id": "PlaceAt.Machine",
+     "name": "PlaceAt",
+     "plain": "One place instance: a place and its index.",
+     "at": "crates/mapal-place/src/graph.rs#struct PlaceAt",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "id": "MoveEdge.Machine",
+     "name": "MoveEdge",
+     "plain": "An edge from one place to another, deduced from a backing or a mover.",
+     "at": "crates/mapal-place/src/graph.rs#struct MoveEdge",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "id": "map::Flow.Machine",
+     "name": "map::Flow",
+     "plain": "The dataflow as the map reads it: values with their bytes, operations with what each reads and writes.",
+     "at": "crates/mapal-place/src/map/flow.rs#struct Flow",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "id": "Map.Machine",
+     "name": "Map",
+     "plain": "A placement of a flow: each operation on an executor instance over an interval, each value's stays at place instances, and the moves.",
+     "at": "crates/mapal-place/src/map.rs#struct Map",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "id": "Violation.Machine",
+     "name": "Violation",
+     "plain": "One place where a map breaks a law.",
+     "at": "crates/mapal-place/src/map.rs#enum Violation",
+     "lives": "compiler process heap; built per check or per placement",
+     "via": [
+      "machine"
+     ]
     }
    ],
    "morphisms": [
@@ -2716,11 +2798,11 @@
      ]
     },
     {
-     "name": "Machine::near",
+     "name": "Machine::prim_near",
      "from": "PrimOf",
      "to": "neighbouring measured Prim",
      "plain": "Finds the closest measured row to borrow when one is missing.",
-     "at": "crates/mapal-place/src/machine.rs#method Machine::near",
+     "at": "crates/mapal-place/src/machine.rs#method Machine::prim_near",
      "via": [
       "machine"
      ]
@@ -2771,6 +2853,96 @@
      "to": "Place",
      "plain": "Where a miss or spill goes (L2 to DRAM).",
      "at": "crates/mapal-place/src/machine.rs#struct Place",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "Machine::reaches",
+     "from": "ExecAt, PlaceAt",
+     "to": "bool",
+     "plain": "Whether this executor instance can use bytes at this place instance.",
+     "at": "crates/mapal-place/src/graph.rs#method Machine::reaches",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "Machine::moves",
+     "from": "Machine",
+     "to": "MoveEdge list",
+     "plain": "The move edges, deduced from backings and movers.",
+     "at": "crates/mapal-place/src/graph.rs#method Machine::moves",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "Machine::path",
+     "from": "Place, Place",
+     "to": "MoveEdge list",
+     "plain": "A shortest chain of move edges from one place to another, if there is one.",
+     "at": "crates/mapal-place/src/graph.rs#method Machine::path",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "Machine::check",
+     "from": "Machine",
+     "to": "GraphError list",
+     "plain": "Whether the machine is a well-formed graph. Empty means it is.",
+     "at": "crates/mapal-place/src/graph/check.rs#method Machine::check",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "map::check",
+     "from": "Flow, Machine, Map",
+     "to": "Violation list",
+     "plain": "The laws of the map: every read and write has a path, nothing is over capacity, nothing waits without a reason.",
+     "at": "crates/mapal-place/src/map/check.rs#fn check",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "Map::then",
+     "from": "Map, Map",
+     "to": "Map",
+     "plain": "The map of one flow after another, with the moves that join them.",
+     "at": "crates/mapal-place/src/map/compose.rs#method Map::then",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "map::place",
+     "from": "Flow, Machine, Ends, Clock",
+     "to": "Map",
+     "plain": "Builds a valid map of a flow on a machine with its data beginning and ending where the ends say. A valid map, not the best one.",
+     "at": "crates/mapal-place/src/map/place.rs#fn place",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "map::check_ends",
+     "from": "Flow, Machine, Map, Ends",
+     "to": "Violation list",
+     "plain": "Whether inputs begin and results end where they must.",
+     "at": "crates/mapal-place/src/map/ends.rs#fn check_ends",
+     "via": [
+      "machine"
+     ]
+    },
+    {
+     "name": "map_of",
+     "from": "CategoryIr, FuncId, TargetProfile",
+     "to": "Flow, Machine, Map",
+     "plain": "The bridge: the map of a function on its profile's machine graph, data at the machine's home memory.",
+     "at": "crates/backends/llvm/src/place/flow.rs#fn map_of",
      "via": [
       "machine"
      ]

@@ -42,7 +42,12 @@ mod profile;
 mod rules;
 mod ty;
 
+pub use crate::place::flow::{
+    FlowIndex, Mapped, Why, device_of, flow_of, home_of, map_in, map_of, map_on,
+};
+pub use crate::place::machine_of;
 pub use crate::profile::TargetProfile;
+pub use crate::profile::names as profile_names;
 pub use crate::profile::resolve as resolve_profile;
 pub use crate::profile::{CostOver, DeviceCost, Ptx};
 

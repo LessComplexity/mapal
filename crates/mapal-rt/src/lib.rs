@@ -111,6 +111,7 @@ pub extern "C" fn mapal_trap(kind: u32) -> ! {
 }
 
 pub mod calibrate;
+pub mod host;
 /// ADR-0045 D5: the environment variable that overrides the recorded data
 /// directory (`mapal_ir::read::DATA_DIR_ENV`; the tests check they agree).
 mod load;
@@ -126,6 +127,7 @@ mod tests;
 mod topo;
 mod trace;
 
+pub use self::host::{HostTopology, host_topology};
 pub use self::mem::*;
 pub use self::par::*;
 pub use self::read::*;

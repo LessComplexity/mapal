@@ -5,6 +5,16 @@ Last updated: 2026-07-29 · **S41 — the geometry queries gained a consumer-cov
 Spec references: category-ir.md §3 (IR data structures) + §5 (Graph representation) + CHANGES.md §1 (structural fixes: single-source/single-target morphisms, first-class Phi, loops as trace + LoopMerge, back-edges as real adjacency edges) + **ADR-0013 / ERRATA LC-4** (dataflow-is-edges realization). Supporting: architecture.md §3. Authoritative design: DESIGN.md (this folder) — 3-way adversarially reviewed, then implementation 2-way reviewed + soundness-attacked + fix round, Session 04. `plans/plan-last-use.md` (query shipped).
 Depends on: (none — defines its own `SourceLoc`, D8) Depended on by: lower, check, interp, rewrite, backend-llvm, backend-cuda, backend-verilog, cli
 
+## 2026-12-05 update — `flow_plan`
+
+- New stored fact `flow_plan` (ADR-0055 D5.3): the dataflow of a function as a placement reads it. Checked on 62 generator families (8,970 functions, raw and rewritten) and 324 committed programs: its invariants hold and every IR dependence an independent graph walk finds is a dependence of the plan. No emission reads it.
+- Found while building it, open: `access_plan` does not give a step's reads through every view, so `flow_plan` resolves views itself and uses `access_plan` as a cross-check; `residence_plan.bytes` is 0 for arrays of tuples and arrays of arrays (`flow_plan` takes bytes from `ty_extent`).
+
+## 2026-12-05 update — the residence fact names no level
+
+- `residence_plan` is `bytes`, `working_set`, `has_bytes`; `enum Residence` (`Chip` / `L2` / `Dram`) and `ResidencePlan::at` are gone (drift map D2.4, ADR-0055 D1). The backend asks the machine graph where the bytes are. No emitted text moved.
+- Still in the IR and hardware-shaped (drift map D2.1 – D2.3, D2.5): the accumulator term of the reduced-precision bound, `mapal_ir::split`, the closed `Precision` set, the kernel wording of `unit_plan` / `stream_plan`.
+
 ## 2026-12-05 update (reconcile)
 
 - ADR-0053 slice 1 landed: guard ownership is lexical (G1 with its limit, G4, G5 decided: work written before a guard runs where written; `guard_fence`, `traps_where_written`), every operation's arm is stamped and kept through rewrites (`arm_traps`), `BoundsProof::divisor_total` counts non-trapping integer divisions as total, a token `Phi` is a fork's meet (`TokenPhiNotJoin`), `topo_order`'s clock fences yield to the gate (`fence_caps`).

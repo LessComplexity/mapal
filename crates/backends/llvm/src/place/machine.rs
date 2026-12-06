@@ -3,9 +3,13 @@
 
 use super::*;
 
-/// **The GPU's translation** (ADR-0050 D2): `None` for a CPU profile.
+/// **The translation of a profile** (ADR-0050 D2, ADR-0055 D5.3): a GPU
+/// profile's device machine, a CPU profile's [`cpu_machine`]. `None` is kept
+/// for no profile today; the signature stays the GPU callers'.
 pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
-    let g = p.gpu()?;
+    let Some(g) = p.gpu() else {
+        return Some(cpu_machine(p));
+    };
     let d = g.cost.unwrap_or(NO_PLAN);
     let exec = vec![
         Exec {
@@ -140,6 +144,7 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
             per_slot: 0,
             backing: None,
             reach: vec![],
+            direct: true,
         },
         Place {
             name: "smem",
@@ -156,6 +161,7 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
             per_slot: g.smem_per_block,
             backing: None,
             reach: vec![],
+            direct: true,
         },
         Place {
             name: "l2",
@@ -191,6 +197,7 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
                 reach(E_DEVICE, l2_total, l2_total, lat_l2, 32),
                 reach(E_UNIT, l2_unit, l2_total, lat_l2, 32),
             ],
+            direct: false,
         },
         Place {
             name: "dram",
@@ -203,24 +210,10 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
             per_slot: 0,
             backing: None,
             reach: vec![reach(E_DEVICE, dram, dram, lat_dram, 32)],
+            direct: false,
         },
     ];
     let has_tmem = g.caps.matrix.iter().any(|o| o.acc == MHome::Tmem);
-    places.push(Place {
-        name: "tmem",
-        exec: E_UNIT,
-        capacity: match has_tmem {
-            true => Fact::declared(256 << 10, "tensor memory: 128 lanes x 512 columns x 4 B"),
-            false => Fact::declared(0, "no tensor memory"),
-        },
-        mgmt: Mgmt::Explicit,
-        banking: None,
-        granule: 4,
-        reserve: 0,
-        per_slot: 0,
-        backing: None,
-        reach: vec![],
-    });
     places.push(Place {
         name: "host",
         exec: E_DEVICE,
@@ -232,7 +225,24 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
         per_slot: 0,
         backing: None,
         reach: vec![],
+        direct: false,
     });
+    // A place with no bytes is absent: only a part with tensor memory lists it.
+    if has_tmem {
+        places.push(Place {
+            name: "tmem",
+            exec: E_UNIT,
+            capacity: Fact::declared(256 << 10, "tensor memory: 128 lanes x 512 columns x 4 B"),
+            mgmt: Mgmt::Explicit,
+            banking: None,
+            granule: 4,
+            reserve: 0,
+            per_slot: 0,
+            backing: None,
+            reach: vec![],
+            direct: true,
+        });
+    }
     let res = vec![
         Resource {
             what: Res::Regs,
@@ -445,7 +455,11 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
             policies: vec![Policy::Default],
         });
     }
-    movers.push(Mover {
+    // The host link carries bytes both ways, over one wire: the two movers
+    // have the same facts (one source: where the rate is nominal, both are
+    // the same nominal fact with its reason). `link` is the first and the
+    // evaluator's; `link.d2h` is the way home.
+    let link = Mover {
         name: "link",
         from: HOST,
         to: DRAM,
@@ -460,7 +474,15 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
         },
         converts: false,
         policies: vec![],
-    });
+    };
+    let back = Mover {
+        name: "link.d2h",
+        from: DRAM,
+        to: HOST,
+        ..link.clone()
+    };
+    movers.push(link);
+    movers.push(back);
     // Dispatch: launch costs measured where given; else a placeholder of a
     // launch's order of magnitude (no part's number), nominal and wide.
     let chain = |measured: u64, name: &str, nominal: f64| match measured {
@@ -534,7 +556,7 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
         zero_bytes_per_ns: match d.fill_bytes_per_ns {
             0 => Fact::nominal(
                 l2_total.v / 2.0,
-                dram.v,
+                dram.v.min(l2_total.v / 2.0),
                 l2_total.v,
                 "zero pass rate unmeasured: between the DRAM and L2 rates",
             ),
@@ -571,9 +593,15 @@ pub fn machine_of(p: &TargetProfile) -> Option<Machine> {
             }
             _ => g.place.cite,
         };
+        // A measured interval contains its value: a table row whose rounded
+        // quartiles miss the median (`bar.sync.128`: 33 in [33, 32]) is read
+        // with the value as the end it missed.
         let f = |i: usize| {
-            Fact::measured(v[i] as f64 / 1000.0, cite)
-                .within(v[i + 1] as f64 / 1000.0, v[i + 2] as f64 / 1000.0)
+            let x = v[i] as f64 / 1000.0;
+            Fact::measured(x, cite).within(
+                (v[i + 1] as f64 / 1000.0).min(x),
+                (v[i + 2] as f64 / 1000.0).max(x),
+            )
         };
         let (rate, latency, conc) = (f(0), f(3), f(6));
         if let PrimOf::Op(o) = of {

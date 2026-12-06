@@ -414,9 +414,10 @@ impl<'a> FnEmit<'a> {
                 if let Some(gpu) = self.profile.gpu() {
                     let res = self.ir.residence_plan(self.f);
                     let keep = gpu.l2_keep_bytes();
+                    let in_dram = crate::place::residence::backing_reads(self.profile, &res);
                     let cold = slots.iter().any(|&s| {
                         self.pair_source(source, s)
-                            .is_some_and(|o| res.at(o, keep) == mapal_ir::Residence::Dram)
+                            .is_some_and(|o| in_dram(o, keep))
                     });
                     if cold {
                         t.flags |= SITE_COLD;
