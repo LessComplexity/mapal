@@ -1,7 +1,8 @@
 //! **ADR-0050 C2: the GPU's translation into the machine model, and the
 //! present emitters' lowering declarations.**
 //!
-//! - [`machine_of`]: a GPU [`TargetProfile`] as a [`mapal_place::Machine`] —
+//! - [`machine_of`]: a [`TargetProfile`] as a [`mapal_place::Machine`] (a CPU's
+//!   is `machine_cpu`) —
 //!   the profile's physical properties as facts, each with its provenance
 //!   ([`crate::profile::PlaceFacts`]); a missing fact takes a marked derived
 //!   or nominal interval; no value is borrowed from another part as if
@@ -22,13 +23,18 @@
 
 mod emitter;
 mod facts;
+pub mod flow;
 mod launch;
 mod lowering;
 mod machine;
+mod machine_cpu;
+pub(crate) mod residence;
 mod search;
 mod site;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cpu;
 
 pub use self::emitter::Emitter;
 pub use self::facts::{DRAM, HOST, L2, OP_FFMA, OP_MULADD, QUERIED, REGS, SMEM, TMEM};
@@ -41,6 +47,7 @@ pub use self::launch::{FMA, MMA, NAIVE, NAIVE_REGS, WGMMA, WGMMA_WS, launch_of, 
 use self::launch::{SPLITS, param, smem_home};
 #[allow(unused_imports)]
 pub use self::machine::{FITS, machine_of};
+use self::machine_cpu::cpu_machine;
 use self::search::{LAYOUT, LSU, SEARCHING, memo_rungs};
 #[allow(unused_imports)]
 pub use self::search::{PLACE_BAND_PM, PLACE_NULL, lowering_of, place_opts};

@@ -121,7 +121,12 @@ pub(super) fn memo_rungs(
 
 /// The part's machine (translated once a process).
 pub(super) fn machine(p: &TargetProfile) -> Option<Machine> {
-    let key = format!("{}|{:?}", p.name, p.gpu());
+    // A CPU machine reads the whole profile (dispatch, cache and host facts),
+    // so it is keyed by all of it; a GPU's by its device.
+    let key = match p.gpu() {
+        Some(g) => format!("{}|{g:?}", p.name),
+        None => format!("{p:?}"),
+    };
     if let Some(m) = MACHINES.with(|c| c.borrow().get(&key).cloned()) {
         return Some(m);
     }
@@ -296,6 +301,10 @@ pub(super) fn search_uncached(
     order: crate::Order,
     rules: &Launch,
 ) -> Option<Placed> {
+    // ADR-0055 D5.3: no lowering is declared for a CPU machine's rows yet,
+    // so the search stops here for a CPU profile (as it did when there was no
+    // CPU machine).
+    p.gpu()?;
     let m = machine(p)?;
     let s = site_of(site, contract, order);
     let emitters = Emitter::all(site, p, contract, arms);

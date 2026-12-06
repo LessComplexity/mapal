@@ -162,3 +162,15 @@ Rows for the session's facts (ADR-0053 G1/G5, ADR-0054 descriptor inputs) and fo
 | `slot_byte_sources` | the objects whose bytes a read of slot `k` of product `p` loads (with `access_plan` writes: the tasks a consumer of that operand alone must wait on) | `crates/mapal-ir/src/access.rs:slot_byte_sources` | built |
 | `clock_epoch` | per morphism, the clock reads before it in `topo_order` (no map fusion and no in-cell closed form crosses an epoch) | `crates/mapal-ir/src/algo/loops.rs:CategoryIr::clock_epoch` | built |
 | `FaceValues::printed` | a print's own format widened at the source of the value gate's past-the-range bound (replaces `has_printed`) | `crates/mapal-ir/src/algo/face.rs:FaceValues::printed` | built |
+
+## Added 2026-12-05 — the residence fact names no level (drift map D2.4)
+
+| Model | `file:symbol` | State |
+| --- | --- | --- |
+| a value's bytes and its working set; no hardware level | `crates/mapal-ir/src/residence.rs:ResidencePlan::bytes`, `crates/mapal-ir/src/residence.rs:ResidencePlan::working_set`, `crates/mapal-ir/src/residence.rs:ResidencePlan::has_bytes` (`enum Residence` and `ResidencePlan::at` removed; test `crates/mapal-rewrite/tests/residence_plan.rs`) | built |
+
+## Added 2026-12-05 — the flow a placement reads (ADR-0055 D5.3)
+
+| Model | `file:symbol` | State |
+| --- | --- | --- |
+| the dataflow of a function for a map: values with bytes, steps, loops as one step with a one-trip body | `crates/mapal-ir/src/flow_plan.rs:FlowPlan`, `crates/mapal-ir/src/flow_plan.rs:FlowStep`, `crates/mapal-ir/src/flow_plan.rs:LoopFlow`, `crates/mapal-ir/src/flow_plan.rs:flow_plan` (tests `crates/mapal-rewrite/tests/flow_plan.rs`) | built |

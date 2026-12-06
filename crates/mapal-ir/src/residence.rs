@@ -1,33 +1,23 @@
-//! **`residence_plan`: where a value's bytes live between its producer and its
-//! last reader.** A value's bytes stay in a cache the whole device shares (the
-//! GPU's L2) when everything live from the moment it is made to the moment
-//! its last reader runs fits there; else its reader fetches them from DRAM. A
-//! value with no array bytes (a number) lives on chip. The fact stores, per
-//! array object, its bytes and that working set: the peak, over the positions
-//! from its producer to its death ([`CategoryIr::last_use_plan`]), of the
-//! bytes of every array live at the position — each storage class
-//! ([`CategoryIr::access_plan`]: a carried buffer and its views) counted once,
-//! live from its first producer to its last death; an index domain (`Iota`)
-//! has none (its readers evaluate the index). Arrays count whole (a
-//! partial reader's footprint is not subtracted), so the working set is an
-//! upper bound and a value placed in L2 by it is in L2. The capacity is the
-//! part's ([`ResidencePlan::at`]): the backend's `TargetProfile`.
+//! **`residence_plan`: how many bytes a value is and how many are live while
+//! it waits for its last reader.** The fact stores, per array object, its
+//! bytes and that working set: the peak, over the positions from its producer
+//! to its death ([`CategoryIr::last_use_plan`]), of the bytes of every array
+//! live at the position — each storage class ([`CategoryIr::access_plan`]: a
+//! carried buffer and its views) counted once, live from its first producer
+//! to its last death; an index domain (`Iota`) has none (its readers evaluate
+//! the index). Arrays count whole (a partial reader's footprint is not
+//! subtracted), so the working set is an upper bound. A value with no array
+//! bytes (a number) has none ([`ResidencePlan::has_bytes`]).
+//!
+//! **Where those bytes live is the machine's, not this fact's** (ADR-0055
+//! D2.4): a cache holds a working set of at most its room, else the reader
+//! fetches from the place backing that cache. The backend asks the machine
+//! (`place::residence::lives_in`); this fact names no level and no part.
 
 use slotmap::SecondaryMap;
 
 use crate::graph::{CategoryIr, FuncId, ObjectId, Operation};
 use crate::ty::Ty;
-
-/// Where a value's bytes live between its producer and its last reader.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Residence {
-    /// No array bytes: a number in registers.
-    Chip,
-    /// The working set fits the shared cache.
-    L2,
-    /// It does not: the reader fetches from DRAM.
-    Dram,
-}
 
 /// One function's residence fact ([`CategoryIr::residence_plan`]).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,14 +38,10 @@ impl ResidencePlan {
         self.working.get(o).copied().unwrap_or(0)
     }
 
-    /// Where `o`'s bytes live on a part whose shared cache holds `cache`
-    /// bytes.
-    pub fn at(&self, o: ObjectId, cache: u64) -> Residence {
-        match self.working.get(o) {
-            None => Residence::Chip,
-            Some(&w) if w <= cache => Residence::L2,
-            Some(_) => Residence::Dram,
-        }
+    /// Whether `o` has array bytes (a number, a product, an index domain
+    /// has none: it is in its reader's registers).
+    pub fn has_bytes(&self, o: ObjectId) -> bool {
+        self.working.contains_key(o)
     }
 }
 

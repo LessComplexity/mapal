@@ -1,5 +1,11 @@
 # Mapal — Global Status
 
+## 2026-12-05 — the machine graph and the map's laws
+
+ADR-0055's first two steps landed: one machine graph with no kinds, the CPU written on it, and the map's five laws as
+code and property tests ([place](components/place/STATUS.md)). The hardware level names left the IR's residence fact.
+No shipped decision reads the map yet and no emitted program changed. Work list: [drift map](drift-map.md).
+
 ## At a glance (2026-11-27)
 
 The project as it stands, in one table. Back to the [README](../README.md); where it goes next: [roadmap](roadmap.md);

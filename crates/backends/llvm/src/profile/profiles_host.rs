@@ -36,6 +36,7 @@ pub const GENERIC: TargetProfile = TargetProfile {
     // profile, so `--target=generic` stays byte-identical for all 171 swept
     // cells. Firing needs a profile that describes a real part.
     l1d: None,
+    host: None,
     // No measured rates ⇒ every task is dispatched, which is what every profile
     // did before this field existed. `apple-m` and `zen3` inherit it because
     // nobody has measured them either; `raptorlake`'s numbers are OWED and were

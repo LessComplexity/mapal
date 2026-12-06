@@ -36,9 +36,10 @@ impl<'a> FnEmit<'a> {
         .max(1);
         // kernel-merging: where each value's bytes live decides their rate.
         let res = self.ir.residence_plan(self.f);
-        let at = |o: ObjectId| match res.at(o, gpu.l2_bytes) {
-            mapal_ir::Residence::Dram => d.dram_bytes_per_ns.max(1) as f64,
-            _ => d.l2_bytes_per_ns.max(1) as f64,
+        let in_dram = crate::place::residence::backing_reads(self.profile, &res);
+        let at = |o: ObjectId| match in_dram(o, gpu.l2_bytes) {
+            true => d.dram_bytes_per_ns.max(1) as f64,
+            false => d.l2_bytes_per_ns.max(1) as f64,
         };
         let roof = |f: u64, by_ns: f64| (f as f64 / d.flops_per_ns as f64).max(by_ns);
         let launch = |prev: f64| {

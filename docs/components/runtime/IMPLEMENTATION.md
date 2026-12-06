@@ -59,3 +59,9 @@ Per-worker homes on the ranked machine order, a descriptor per task; `MAPAL_PIN=
 | seeding and spread rank | `crates/mapal-rt/src/run.rs:schedule`, `crates/mapal-rt/src/pool.rs:may_take`, `crates/mapal-rt/src/pool.rs:worker_loop` | built |
 | clock-order hold / release | `crates/mapal-rt/src/par.rs:mapal_par_hold`, `crates/mapal-rt/src/par.rs:mapal_par_release` | built |
 | slice trace (`MAPAL_TRACE_SLICES`: CPU, lane, interval, moves) | `crates/mapal-rt/src/trace.rs:moved` | built |
+
+## Added 2026-12-05 — the host topology as numbers (ADR-0055 D5.1)
+
+| Model | `file:symbol` | State |
+| --- | --- | --- |
+| the topology ADR-0054's placement reads, for a machine translation (one reader) | `crates/mapal-rt/src/host.rs:host_topology`, `crates/mapal-rt/src/host.rs:HostTopology`, `crates/mapal-rt/src/host.rs:topology_of` | built |

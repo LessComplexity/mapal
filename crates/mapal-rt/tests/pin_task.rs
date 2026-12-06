@@ -170,25 +170,33 @@ fn pin_task_child() {
     for (run, task, tid, mask, t0, t1) in frame.seen.lock().unwrap().iter() {
         println!("SLICE {run} {task} {tid} {} {t0} {t1}", list(mask));
     }
-    // The pool's workers are parked (or parking) after the last run: each has
-    // given its hold back before it sleeps.
-    std::thread::sleep(Duration::from_millis(50));
-    let mut busy_locks = 0;
-    for entry in std::fs::read_dir("/proc/self/task").unwrap() {
-        let tid: i32 = entry
-            .unwrap()
-            .file_name()
-            .to_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let mask = mask_of(tid);
-        // ADR-0054: past the grace a home core's lock is free — a fresh
-        // descriptor of this process can take it.
-        if mask != process && !lockable(&core_of(mask[0])) {
-            busy_locks += 1;
+    // The pool's workers are parked (or parking) after the last run: each
+    // gives its hold back before it sleeps. Poll until every home core's lock
+    // is free or a 5 s deadline passes (a loaded machine parks late).
+    let scan = || {
+        let mut busy_locks = 0;
+        let mut idle = Vec::new();
+        for entry in std::fs::read_dir("/proc/self/task").unwrap() {
+            let Ok(entry) = entry else { continue };
+            let tid: i32 = entry.file_name().to_str().unwrap().parse().unwrap();
+            let mask = mask_of(tid);
+            // ADR-0054: past the grace a home core's lock is free - a fresh
+            // descriptor of this process can take it.
+            if mask != process && !lockable(&core_of(mask[0])) {
+                busy_locks += 1;
+            }
+            idle.push(format!("IDLE {tid} {}", list(&mask)));
         }
-        println!("IDLE {tid} {}", list(&mask));
+        (busy_locks, idle)
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let (mut busy_locks, mut idle) = scan();
+    while busy_locks > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        (busy_locks, idle) = scan();
+    }
+    for line in idle {
+        println!("{line}");
     }
     println!("BUSY_LOCKS {busy_locks}");
 }

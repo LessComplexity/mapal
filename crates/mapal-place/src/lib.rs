@@ -13,9 +13,11 @@
 
 pub mod eval;
 pub mod fact;
+pub mod graph;
 pub mod lower;
 pub mod lru;
 pub mod machine;
+pub mod map;
 pub mod reuse;
 pub mod schedule;
 pub mod search;
@@ -26,12 +28,18 @@ pub use eval::{
     pipeline, steady,
 };
 pub use fact::{Bound, Fact, Row, Src};
+pub use graph::{ExecAt, GraphError, IdKind, Issuer, MoveEdge, PlaceAt, ReachEdge, ZeroKind};
 pub use lower::{Declared, Lowering, Move, Refusal, TravKind};
 pub use machine::{
     Atomics, Banking, Cache, CapacityGroup, Class, Cost, Dispatch, EffPoint, Exec, ExecId,
     ExecKind, Fmt, InstanceMap, Keep, LaunchCost, LaunchMode, Layout, Machine, Major, Mgmt, Mover,
     MoverKind, NSet, Op, OpId, Pattern, Pipe, Place, PlaceId, Policy, Prim, PrimOf, Reach, Res,
     Resource, Start,
+};
+pub use map::{
+    CANNOT_RUN, Clock, Ends, FactClock, FlowError, FlowOp, FlowOpId, Law, Map, MoveAt, OpAt,
+    PlaceOpts, Stay, Time, UnitClock, Value as FlowValue, ValueId, Violation, check_ends, place,
+    place_with,
 };
 pub use reuse::{Grid, Order, Reads};
 pub use schedule::{Bind, Comb, Fold, Home, Level, Schedule, Site, Traversal};

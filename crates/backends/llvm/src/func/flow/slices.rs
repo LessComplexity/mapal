@@ -101,9 +101,8 @@ impl<'a> FnEmit<'a> {
             })
             .sum();
         let res = self.ir.residence_plan(self.f);
-        let dram = gmem
-            .iter()
-            .any(|&o| res.at(o, gpu.l2_bytes) == mapal_ir::Residence::Dram);
+        let in_dram = crate::place::residence::backing_reads(self.profile, &res);
+        let dram = gmem.iter().any(|&o| in_dram(o, gpu.l2_bytes));
         let rate = match dram {
             true => d.dram_bytes_per_ns,
             false => d.l2_bytes_per_ns,

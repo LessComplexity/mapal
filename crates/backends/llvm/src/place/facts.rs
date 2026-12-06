@@ -10,8 +10,9 @@ pub const REGS: usize = 0;
 pub const SMEM: usize = 1;
 pub const L2: usize = 2;
 pub const DRAM: usize = 3;
-pub const TMEM: usize = 4;
-pub const HOST: usize = 5;
+pub const HOST: usize = 4;
+/// Present only on a part with tensor memory (a place with no bytes is absent).
+pub const TMEM: usize = 5;
 
 /// Executor ids of the GPU translation.
 pub(super) const E_DEVICE: usize = 0;

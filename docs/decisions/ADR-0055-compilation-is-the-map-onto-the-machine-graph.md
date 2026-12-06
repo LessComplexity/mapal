@@ -146,6 +146,9 @@ than the difference between the parts it serves; a law of D2 that a correct, fas
 - The exact statement of the map in the category IR's own terms (`docs/spec/category-ir.md`): which functor, between
   which categories, and naturality with respect to which family of rewrites. D2 states the laws operationally; the
   formal statement is owed.
+  *2026-12-05: stated in `docs/spec/category-ir.md` §8.6 (the flow of a program, the histories of a machine, the
+  map as a functor between them, naturality over the evaluation-keeping rewrites); the map of a loop and the staged
+  map are still owed. D5.1 and D5.2 landed the same day: `docs/components/place/STATUS.md`.*
 - The form of the unresolved map in an executable, and the cost of evaluating it at load and at dispatch.
 - How a value's current place is tracked at run time cheaply enough to be read at dispatch.
 - Caches: a cache is a place whose contents depend on what ran in between; D1 keeps ADR-0050's measured curve, and
