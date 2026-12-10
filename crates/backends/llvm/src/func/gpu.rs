@@ -414,6 +414,7 @@ mod split_plan;
 mod tests;
 #[cfg(test)]
 mod walk_arms;
+mod warp_plan;
 mod window_plan;
 
 pub(crate) use self::cand_plan::{launch_for, plan_cands, plan_shape};
@@ -450,8 +451,7 @@ pub(crate) use self::kgroup_plan::{kgroup_fit, kgroup_launch};
 use self::launch_lines::{KERNEL_RUNGS, k_fill, plan_line};
 pub(crate) use self::launch_lines::{fill_grid, launch_in, launch_in_rules};
 pub(crate) use self::launch_rules::{
-    Arithmetic, Combine, Launch, WarpGemv, hybrid_tag, launch, launch_split, warp_admits,
-    zero_bytes,
+    Arithmetic, Combine, Launch, WarpGemv, hybrid_tag, launch, launch_split, zero_bytes,
 };
 use self::mma_plan::mma_combine;
 pub(crate) use self::mma_plan::mma_walk;
@@ -473,6 +473,8 @@ use self::split_plan::{
 };
 #[cfg(test)]
 pub(crate) use self::walk_arms::WALK_ARMS;
+pub(crate) use self::warp_plan::warp_admits;
+use self::warp_plan::warp_fit;
 pub(crate) use self::window_plan::{WinHalo, WinTile, win_sched, window_fit};
 
 #[cfg(test)]

@@ -377,12 +377,28 @@ impl Cell {
     }
 }
 
+/// One compile-time GEP step inside a flat `Read` record/array buffer:
+/// projecting field `index` of a tuple/struct or constant element `k` of an
+/// array. Used to upload constant sub-views of a pre-loaded file right after
+/// its `Read` morphism (matching bare-array reads before a clock fence).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadStep {
+    Field(u32),
+    Elem(u64),
+}
+
 /// The placement decisions for one function — a pure function of the IR, the
 /// profile and the rungs, computed before the walk.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ResidentPlan {
     /// Host-produced arrays a device site reads: copied in after the producer.
     pub upload: SecondaryMap<ObjectId, ()>,
+    /// Pure constant-offset sub-views of a straight-line `Read` buffer uploaded
+    /// immediately after the `Read` morphism: `read_m -> [(leaf, root, steps)]`.
+    pub early_upload: SecondaryMap<MorphismId, Vec<(ObjectId, ObjectId, Vec<ReadStep>)>>,
+    /// Each `upload` object hoisted into [`Self::early_upload`], mapped to the
+    /// `Read` morphism after which its device copy is born.
+    pub early_uploaded: SecondaryMap<ObjectId, MorphismId>,
     /// Device-produced arrays the host never reads whole (no copy-out).
     pub keep: SecondaryMap<ObjectId, ()>,
     /// Host `Index` reads served by a one-element copy-out.

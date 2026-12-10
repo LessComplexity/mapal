@@ -20,6 +20,10 @@ done
 offenders=$(
     git ls-files -z -- "${patterns[@]}" |
         while IFS= read -r -d '' f; do
+            # Tree-sitter generated C parser (not hand-written source).
+            case "$f" in
+                */grammar/src/parser.c) continue ;;
+            esac
             n=$(($(wc -l <"$f")))
             if [ "$n" -gt "$MAX" ]; then
                 printf '%7d  %s\n' "$n" "$f"

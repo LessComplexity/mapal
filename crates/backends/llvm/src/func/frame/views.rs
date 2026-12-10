@@ -112,12 +112,18 @@ impl<'a> FnEmit<'a> {
                     &[]
                 }
                 Operation::Proj { index } => {
+                    // An immutable `Read` buffer holds its record fields inline
+                    // for the function's lifetime: projecting an array field out
+                    // of it is a zero-copy GEP view, never a whole-field memcpy.
+                    let from_read = self.ir.read_of(s).is_some();
                     for q in array_paths(&self.obj_ty(t)) {
                         let pair = ((t, q.clone()), (s, ext(&[index], &q)));
                         if q.is_empty() {
-                            need.push(pair)
+                            if !from_read {
+                                need.push(pair);
+                            }
                         } else {
-                            eq.push(pair)
+                            eq.push(pair);
                         }
                     }
                     &[]

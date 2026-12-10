@@ -362,3 +362,91 @@ fn the_off_arm_launches_across_a_read() {
         "the OFF arm keeps the bracket: no longer a fence to test"
     );
 }
+
+/// Pure constant-offset views of a pre-clock `Read` record (e.g. `model.w`,
+/// `model.layers[1]` projected inside an inlined callee after `() -> time`)
+/// upload immediately after `mapal_read` (before `mapal_time_ms`) via GEP
+/// without a host `memcpy`, while the callee's compute kernel stays inside its
+/// clock bracket; a `Pair`-built array literal uploads once when complete.
+#[test]
+fn read_record_views_upload_before_clock_and_pair_literal_uploads_once() {
+    let src = r#"
+type Layer {
+    v: [f32; 4096],
+}
+
+type Weights {
+    w: [f32; 4096],
+    layers: [Layer; 2],
+}
+
+fn forward(x: [f32; 4096], m: Weights) -> [f32; 4096] {
+    [1.0, 2.0, 3.0, 4.0] -> coef;
+    m.layers[1] -> lay;
+    64 -> iota -> ks;
+    4096 -> iota -> map {
+        c ->
+        c / 64 -> r;
+        c % 64 -> col;
+        (0.0, ks) -> fold {
+            s, k -> s + x[r * 64 + k] * m.w[k * 64 + col]
+        } -> p;
+        p + lay.v[c] * coef[c % 4]
+    } -> ret;
+}
+
+fn main() {
+    "weights.bin" -> read -> m: Weights;
+    () -> time -> t0;
+    4096 -> iota -> map {
+        i -> i -> widen<f32>
+    } -> x;
+    (x, m) -> forward -> y;
+    () -> time -> t1;
+    y[0] -> print;
+    t1 - t0 -> println;
+}
+"#;
+    let ir = lower(src, true);
+    let (host, _dev) = emit(&ir, true, false);
+    let mut bracket = 0usize;
+    let mut weight_h2d_before_t0 = 0usize;
+    let mut weight_h2d_after_t0 = 0usize;
+    let mut coef_h2d = 0usize;
+    let mut launches_in_b1 = 0usize;
+    for line in host.lines() {
+        let s = line.trim();
+        if s.contains("call double @mapal_time_ms()") {
+            bracket += 1;
+        } else if s.contains("call void @mapal_gpu_h2d(") {
+            if s.contains(", i64 16384)") {
+                if bracket == 0 {
+                    weight_h2d_before_t0 += 1;
+                } else {
+                    weight_h2d_after_t0 += 1;
+                }
+            } else if s.contains(", i64 16)") {
+                coef_h2d += 1;
+            }
+        } else if (s.contains("call void @mapal_gpu_launch")
+            || s.contains("call void @mapal_gpu_site("))
+            && bracket == 1
+        {
+            launches_in_b1 += 1;
+        }
+    }
+    assert_eq!(
+        weight_h2d_before_t0, 2,
+        "both weight views upload before t0 (after={weight_h2d_after_t0}, coef={coef_h2d}, launches={launches_in_b1}):\n{host}"
+    );
+    assert_eq!(
+        weight_h2d_after_t0, 0,
+        "no weight upload inside timed window"
+    );
+    assert_eq!(coef_h2d, 1, "4-element literal uploads once, not 4 times");
+    assert!(launches_in_b1 >= 1, "compute stays inside [t0, t1]");
+    assert!(
+        !host.contains("call void @llvm.memcpy"),
+        "Proj of immutable Read struct must not memcpy:\n{host}"
+    );
+}

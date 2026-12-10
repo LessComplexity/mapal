@@ -445,3 +445,44 @@ fn schedule_to_map_expands_toy_gpu_schedule_validly() {
         assert!(um.span() < 6 * k_loop.body_map.span());
     }
 }
+
+#[test]
+fn place_best_keeping_preserves_carried_next_value_across_small_l1d_for_then() {
+    // Regression for CI ubuntu-latest (32 KiB L1D) `map_bridge` failure:
+    // value 1 (8 KiB) is a loop-carried `next` state that is also read by op 1,
+    // which writes a 32 KiB output (value 2). Without `keep_live = &[1]`,
+    // `place_best` frees value 1 from the 32 KiB scratchpad when op 1 runs,
+    // letting value 2 occupy it and making `Map::then` reject composition
+    // (`8 KiB + 32 KiB > 32 KiB`). Keeping value 1 live through the trip
+    // keeps both values compatible at the loop boundary on every L1D size.
+    let m = hand(1, 1 << 20, 32 * 1024);
+    let body = Flow {
+        values: vec![
+            FlowValue { bytes: 8 * 1024 },
+            FlowValue { bytes: 8 * 1024 },
+            FlowValue { bytes: 32 * 1024 },
+        ],
+        ops: vec![
+            FlowOp {
+                reads: vec![0],
+                writes: vec![1],
+                work: 8,
+            },
+            FlowOp {
+                reads: vec![1],
+                writes: vec![2],
+                work: 8,
+            },
+        ],
+    };
+    let ends = Ends::at(&body, root());
+    let (map, _) =
+        place_best_keeping(&body, &m, &ends, &[(1, root())], Bound::Value).expect("places");
+    assert_eq!(law14(&check(&body, &m, &map)), Vec::<&Violation>::new());
+    let link = [(1usize, 0usize)];
+    let two = map
+        .then(&body, &map, &body, &link, &m, &move_ticks)
+        .expect("self-composition succeeds with carried value kept live");
+    let ff = body.then(&body, &link);
+    assert_eq!(law14(&check(&ff, &m, &two)), Vec::<&Violation>::new());
+}

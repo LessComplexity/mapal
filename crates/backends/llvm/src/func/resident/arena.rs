@@ -93,15 +93,18 @@ impl<'a> FnEmit<'a> {
         let live: Vec<(u32, u32, u64)> = members
             .iter()
             .map(|&o| {
-                let birth = self
-                    .ir
-                    .in_edges(o)
-                    .iter()
-                    .copied()
-                    .chain(grouped_writer(&self.groups, o))
-                    .chain(plan.unit_writer(o))
-                    .filter_map(|p| self.lup.position(p))
-                    .min();
+                let birth = match plan.early_uploaded.get(o).copied() {
+                    Some(rm) => self.lup.position(rm),
+                    None => self
+                        .ir
+                        .in_edges(o)
+                        .iter()
+                        .copied()
+                        .chain(grouped_writer(&self.groups, o))
+                        .chain(plan.unit_writer(o))
+                        .filter_map(|p| self.lup.position(p))
+                        .min(),
+                };
                 let death = self
                     .buffer_death(plan, o)
                     .map(|d| d.max(until.get(o).copied().unwrap_or(0)));

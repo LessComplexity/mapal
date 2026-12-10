@@ -502,14 +502,15 @@ fn rule_slices_long_rows_on_measured_properties() {
             lw = len * 8
         )
     };
-    // The cooperative launch alone (`slice-launches` off): the rule before.
+    // The cooperative launch alone (`slice-launches` off): the rule before,
+    // with slice ceiling scaled to `gpu.sms` (128 on 84–128 SM parts).
     let coop = &["slice-launches"][..];
-    assert_eq!(pick(&softmax(1, 131072), "rtx-5080", coop), Some(64));
+    assert_eq!(pick(&softmax(1, 131072), "rtx-5080", coop), Some(128));
     assert_eq!(pick(&softmax(4, 32768), "rtx-5080", coop), None);
     assert_eq!(pick(&looped(4, 32768), "rtx-5080", coop), Some(64));
     assert_eq!(pick(&softmax(4, 2048), "rtx-5080", coop), None);
     assert_eq!(pick(&softmax(32, 8192), "rtx-5080", coop), None);
-    assert_eq!(pick(&softmax(1, 131072), "rtx-4090", &[]), Some(64));
+    assert_eq!(pick(&softmax(1, 131072), "rtx-4090", &[]), Some(128));
     assert_eq!(pick(&softmax(1, 131072), "rtx-4090", &["row-slices"]), None);
     assert_eq!(pick(&softmax(1, 131072), "rtx-5080", &["row-slices"]), None);
     // long-prefill `slice-launches`: two phases as two launches (2 × 486 ns
@@ -524,7 +525,7 @@ fn rule_slices_long_rows_on_measured_properties() {
             .first()
             .map(|l| (field(l, "slices").to_string(), l.contains(" launches=1")))
     };
-    assert_eq!(launched(&softmax(1, 131072)), Some(("64".into(), true)));
+    assert_eq!(launched(&softmax(1, 131072)), Some(("128".into(), true)));
     assert_eq!(launched(&softmax(4, 32768)), Some(("64".into(), true)));
     assert_eq!(launched(&looped(4, 32768)).map(|x| x.1), Some(true));
     assert_eq!(launched(&softmax(32, 8192)), Some(("8".into(), true)));

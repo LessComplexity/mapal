@@ -101,8 +101,22 @@ pub fn place_with(
     clock: &dyn Clock,
     o: PlaceOpts,
 ) -> Option<Map> {
-    let tried = place_pass(flow, m, ends, clock, o, true)
-        .or_else(|| place_pass(flow, m, ends, clock, o, false));
+    place_keeping(flow, m, ends, &[], clock, o)
+}
+
+/// [`place_with`] keeping extra escaping values `keep` (such as loop-carried
+/// next states that are also read inside the loop body) live at their target
+/// place instance until the map's span.
+pub fn place_keeping(
+    flow: &Flow,
+    m: &Machine,
+    ends: &Ends,
+    keep: &[(ValueId, PlaceAt)],
+    clock: &dyn Clock,
+    o: PlaceOpts,
+) -> Option<Map> {
+    let tried = place_pass(flow, m, ends, keep, clock, o, true)
+        .or_else(|| place_pass(flow, m, ends, keep, clock, o, false));
     if tried.is_some() || o.keep_stays {
         return tried;
     }
@@ -110,14 +124,15 @@ pub fn place_with(
         keep_stays: true,
         ..o
     };
-    place_pass(flow, m, ends, clock, legacy, true)
-        .or_else(|| place_pass(flow, m, ends, clock, legacy, false))
+    place_pass(flow, m, ends, keep, clock, legacy, true)
+        .or_else(|| place_pass(flow, m, ends, keep, clock, legacy, false))
 }
 
 fn place_pass(
     flow: &Flow,
     m: &Machine,
     ends: &Ends,
+    keep: &[(ValueId, PlaceAt)],
     clock: &dyn Clock,
     o: PlaceOpts,
     strict: bool,
@@ -140,6 +155,19 @@ fn place_pass(
     let mut end_of = vec![None; flow.values.len()];
     let mut passthrough = vec![false; flow.values.len()];
     for (&v, &q) in outs.iter().zip(&ends.results) {
+        if producer[v].is_some() {
+            end_of[v] = Some(q);
+        } else {
+            passthrough[v] = true;
+        }
+    }
+    for &(v, q) in keep {
+        if v >= flow.values.len()
+            || q.place >= m.places.len()
+            || q.index >= m.place_instances(q.place)
+        {
+            return None;
+        }
         if producer[v].is_some() {
             end_of[v] = Some(q);
         } else {

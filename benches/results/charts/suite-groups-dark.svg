@@ -13,9 +13,9 @@
 <text x="28.0" y="116.0" font-size="12.5" font-weight="700" fill="#f0efec" text-anchor="start">All programs</text>
 <text x="28.0" y="130.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">119 programs</text>
 <rect x="334.0" y="104.0" width="38.0" height="11.0" rx="2" fill="#3987e5"/>
-<rect x="373.0" y="104.0" width="35.4" height="11.0" rx="2" fill="#898781"/>
-<rect x="409.4" y="104.0" width="24.4" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="129.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">46 · 43 · 30</text>
+<rect x="373.0" y="104.0" width="38.0" height="11.0" rx="2" fill="#898781"/>
+<rect x="411.9" y="104.0" width="21.9" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="129.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">46 · 46 · 27</text>
 <rect x="446.8" y="104.0" width="32.0" height="11.0" rx="2" fill="#3987e5"/>
 <rect x="479.8" y="104.0" width="24.4" height="11.0" rx="2" fill="#898781"/>
 <rect x="505.2" y="104.0" width="41.4" height="11.0" rx="2" fill="#e66767"/>
@@ -36,9 +36,9 @@
 <text x="28.0" y="180.0" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">GEMM cells and projections</text>
 <text x="28.0" y="194.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">46 programs</text>
 <rect x="334.0" y="168.0" width="27.5" height="11.0" rx="2" fill="#3987e5"/>
-<rect x="362.5" y="168.0" width="38.4" height="11.0" rx="2" fill="#898781"/>
-<rect x="401.9" y="168.0" width="31.9" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="193.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">13 · 18 · 15</text>
+<rect x="362.5" y="168.0" width="40.6" height="11.0" rx="2" fill="#898781"/>
+<rect x="404.1" y="168.0" width="29.7" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="193.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">13 · 19 · 14</text>
 <rect x="446.8" y="168.0" width="14.3" height="11.0" rx="2" fill="#3987e5"/>
 <rect x="462.1" y="168.0" width="36.3" height="11.0" rx="2" fill="#898781"/>
 <rect x="499.4" y="168.0" width="47.2" height="11.0" rx="2" fill="#e66767"/>
@@ -92,9 +92,9 @@
 <text x="28.0" y="294.0" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">LLM layers: decode, prefill, block</text>
 <text x="28.0" y="308.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">37 programs</text>
 <rect x="334.0" y="282.0" width="42.6" height="11.0" rx="2" fill="#3987e5"/>
-<rect x="377.6" y="282.0" width="18.1" height="11.0" rx="2" fill="#898781"/>
-<rect x="396.7" y="282.0" width="37.1" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="307.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">16 · 7 · 14</text>
+<rect x="377.6" y="282.0" width="23.5" height="11.0" rx="2" fill="#898781"/>
+<rect x="402.1" y="282.0" width="31.7" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="307.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">16 · 9 · 12</text>
 <rect x="446.8" y="282.0" width="48.0" height="11.0" rx="2" fill="#3987e5"/>
 <rect x="495.8" y="282.0" width="12.6" height="11.0" rx="2" fill="#898781"/>
 <rect x="509.5" y="282.0" width="37.1" height="11.0" rx="2" fill="#e66767"/>
@@ -150,10 +150,10 @@
 <text x="28.0" y="410.0" font-size="12" font-weight="600" fill="#898781" text-anchor="start">By precision class</text>
 <text x="28.0" y="434.0" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">f32</text>
 <text x="28.0" y="448.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">65 programs</text>
-<rect x="334.0" y="422.0" width="45.5" height="11.0" rx="2" fill="#3987e5"/>
-<rect x="380.5" y="422.0" width="45.5" height="11.0" rx="2" fill="#898781"/>
-<rect x="427.0" y="422.0" width="6.8" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="447.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">30 · 30 · 5</text>
+<rect x="334.0" y="422.0" width="44.0" height="11.0" rx="2" fill="#3987e5"/>
+<rect x="379.0" y="422.0" width="45.5" height="11.0" rx="2" fill="#898781"/>
+<rect x="425.5" y="422.0" width="8.3" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="447.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">29 · 30 · 6</text>
 <rect x="446.8" y="422.0" width="37.8" height="11.0" rx="2" fill="#3987e5"/>
 <rect x="485.6" y="422.0" width="30.0" height="11.0" rx="2" fill="#898781"/>
 <rect x="516.6" y="422.0" width="30.0" height="11.0" rx="2" fill="#e66767"/>
@@ -172,9 +172,10 @@
 <text x="835.6" y="447.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">17 · 5 · 43</text>
 <text x="28.0" y="472.0" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">TF32</text>
 <text x="28.0" y="486.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">13 programs</text>
-<rect x="334.0" y="460.0" width="22.3" height="11.0" rx="2" fill="#898781"/>
-<rect x="357.3" y="460.0" width="76.5" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="485.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">0 · 3 · 10</text>
+<rect x="334.0" y="460.0" width="6.8" height="11.0" rx="2" fill="#3987e5"/>
+<rect x="341.8" y="460.0" width="30.0" height="11.0" rx="2" fill="#898781"/>
+<rect x="372.8" y="460.0" width="61.0" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="485.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">1 · 4 · 8</text>
 <rect x="446.8" y="460.0" width="99.8" height="11.0" rx="2" fill="#e66767"/>
 <text x="497.2" y="485.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">0 · 0 · 13</text>
 <rect x="559.6" y="460.0" width="99.8" height="11.0" rx="2" fill="#e66767"/>
@@ -227,9 +228,9 @@
 <text x="28.0" y="586.0" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">bf16 storage, bf16 | f32 products</text>
 <text x="28.0" y="600.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">25 programs</text>
 <rect x="334.0" y="574.0" width="47.4" height="11.0" rx="2" fill="#3987e5"/>
-<rect x="382.4" y="574.0" width="23.2" height="11.0" rx="2" fill="#898781"/>
-<rect x="406.6" y="574.0" width="27.2" height="11.0" rx="2" fill="#e66767"/>
-<text x="384.4" y="599.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">12 · 6 · 7</text>
+<rect x="382.4" y="574.0" width="31.3" height="11.0" rx="2" fill="#898781"/>
+<rect x="414.6" y="574.0" width="19.2" height="11.0" rx="2" fill="#e66767"/>
+<text x="384.4" y="599.0" font-size="11.5" font-weight="500" fill="#f0efec" text-anchor="middle" class="num">12 · 8 · 5</text>
 <rect x="446.8" y="574.0" width="35.3" height="11.0" rx="2" fill="#3987e5"/>
 <rect x="483.1" y="574.0" width="27.2" height="11.0" rx="2" fill="#898781"/>
 <rect x="511.3" y="574.0" width="35.3" height="11.0" rx="2" fill="#e66767"/>

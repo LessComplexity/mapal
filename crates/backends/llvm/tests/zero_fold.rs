@@ -147,12 +147,13 @@ fn zeros(err: &str) -> u64 {
     field(l, "zeros").parse().unwrap_or(0)
 }
 
-/// `pt_decode_1024_256` on the rtx-5080: the scores `s` and the output `o`
-/// (atomic sites, 4 KB + 1 KB) zero in the query's cell kernel, the trip's
-/// last kernel before them that touches neither (the row `x` reads the last
-/// output, whose buffer the next one may take); the retained rows `kk`, `vv`
-/// keep their zero (their range is the trip's). `pt_attn_1024_64`: `P·V`'s
-/// output in the softmax unit. OFF: no tail, no flag, no intent line.
+/// `pt_decode_1024_256` on the rtx-5080: scores `s` (`ck==1`) now run
+/// non-atomic `WarpGemv` (`combine=none`, no zero pass), while the atomic
+/// output `o` (1 KB) zeros in the query's cell kernel, the trip's last kernel
+/// before it that touches neither (the row `x` reads the last output, whose
+/// buffer the next one may take); the retained rows `kk`, `vv` keep their zero
+/// (their range is the trip's). `pt_attn_1024_64`: `P·V`'s output in the
+/// softmax unit. OFF: no tail, no flag, no intent line.
 #[test]
 fn decode_and_attention_fold_where_the_dataflow_allows() {
     let ir = bench("pt_decode_1024_256");
@@ -164,20 +165,19 @@ fn decode_and_attention_fold_where_the_dataflow_allows() {
             field(&h, "folded"),
             field(&h, "kernels")
         ),
-        ("2", "2", "1"),
+        ("1", "1", "1"),
         "{h}"
     );
     assert!(
-        on.text.contains("; mapal.zero sites=2 bytes=5120"),
+        on.text.contains("; mapal.zero sites=1 bytes=1024"),
         "{}",
         on.text
     );
     // The rows' four tables (the first trip's whole sites, the row passes
-    // when the merge does not run), then `s` and `o` flagged; the
-    // `horizontal` group keeps one merged tuple (tensor-cores `staged-regs`
-    // refuses the three whose register-staged panels spill), launched
-    // without a table.
-    assert_eq!(site_flags(&on), vec![1, 1, 1, 1, 3, 3]);
+    // when the merge does not run), then `o` flagged (scores `s` uses
+    // non-atomic `WarpGemv` with no table); the `horizontal` group keeps one
+    // merged tuple, launched without a table.
+    assert_eq!(site_flags(&on), vec![1, 1, 1, 1, 3]);
     let dev = on.device.as_deref().unwrap();
     // One kernel takes the tail (the merged kernel's copy is its device
     // function's, `@hz.<kernel>`).

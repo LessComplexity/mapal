@@ -422,10 +422,11 @@ def llm_chart(fm, cid, theme, domain, even):
         y += 16
         svg.text(pad, y, f"Not compared: {notes}.", 11, t["muted"])
     y += 16
+    footer = meta.get("chart_footer", "Builds b8429388 / 9be9886d.")
     svg.text(
         pad,
         y,
-        f"Builds b8429388 / 9be9886d. Data: benches/results/evidence/full-model.json (every engine, prompts "
+        f"{footer} Data: benches/results/evidence/full-model.json (every engine, prompts "
         f"{' / '.join(map(str, meta['prompt_lengths']))}).",
         11,
         t["muted"],

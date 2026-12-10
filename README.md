@@ -81,8 +81,11 @@ Face on five NVIDIA GPUs. A bar below 1.0 means Mapal is faster.
   <img alt="Llama-3.2-1B in bf16, like for like: Mapal's time over the fastest engine's, on five GPUs" src="benches/results/charts/llm-bf16-light.svg">
 </picture>
 
-- **Like for like (bf16):** Mapal is behind the fastest engine on all five GPUs: 1.06–1.57× slower per generated
-  token and 1.05–2.37× slower to the first token. Closing this is the current work.
+- **Like for like (bf16):** on the RTX 5080 (updated post-Tier 3), Mapal is level with the fastest engine on
+  decode across all prompt lengths (1.01–1.02×, #2 of 8 at 3.02–3.23 ms/token) and faster to the first token at 128
+  tokens (0.92×, 4.55 vs 4.94 ms for gpt-fast), while 1.04–1.12× at 512–2048. Across the four rented GPUs (last live
+  round, `b8429388`), Mapal is 1.18–1.57× slower per generated token and 1.16–2.37× slower to the first token (H100
+  `wgmma` rerun: 0.75–1.58× TTFT vs gpt-fast). Closing the rented-GPU gap is the current work.
 - **Memory:** 2.7–3.5 GB of GPU memory, level with the leanest engines and far below the serving engines.
 
 <picture>
@@ -95,8 +98,8 @@ Face on five NVIDIA GPUs. A bar below 1.0 means Mapal is faster.
   on every GPU, but mostly because it reads half the bytes, so this is not a same-precision result.
 
 Across 119 kernels and model layers (matrix products, attention, convolution, reductions and more), each bar below
-is one program against the best library or compiler. Mapal is faster on 30 to 57 of them per GPU, level on 8 to 43,
-and slower on 30 to 81; the chart names the largest wins and losses.
+is one program against the best library or compiler. Mapal is faster on 30 to 57 of them per GPU, level on 8 to 46,
+and slower on 27 to 81 (RTX 5080: 46 faster, 46 level, 27 slower); the chart names the largest wins and losses.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benches/results/charts/suite-gpus-dark.svg">

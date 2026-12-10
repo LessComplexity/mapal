@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use mapal_backend_llvm::{
-    Why, device_of, flow_of, home_of, machine_of, map_in, map_on, resolve_profile,
+    Why, device_of, flow_of, home_of, machine_of, map_body_on, map_in, map_on, resolve_profile,
 };
 use mapal_ir::{CategoryIr, FlowKind, FlowPlan, FuncId, ObjectId, Operation};
 use mapal_place::map::{Law, Violation, check, check_ends};
@@ -523,7 +523,7 @@ fn compose_two_trips(plan: &FlowPlan, mach: &Mach, what: &str, fails: &mut Vec<F
             kind: kind.into(),
             detail,
         };
-        let got = map_on(&body, mach.profile, &mach.machine, at, at);
+        let got = map_body_on(&body, &lf.carried, mach.profile, &mach.machine, at, at);
         let Ok(mp) = got else {
             fails.push(fail("body has no map", format!("{:?}", got.err())));
             continue;

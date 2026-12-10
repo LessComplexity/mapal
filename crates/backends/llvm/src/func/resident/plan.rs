@@ -354,6 +354,11 @@ impl<'a> FnEmit<'a> {
 
         // Free at death where both ends run once; everything else at exit.
         let line = self.straight_line();
+        // Pure constant-offset views of a straight-line `Read` record/array
+        // (e.g. `model.embedding`, `model.layers[l].query` projected inside an
+        // inlined callee after `() -> time`) already exist in host RAM right
+        // after `Read`: upload them at `Read`, matching bare-array reads.
+        self.plan_early_uploads(&mut plan, &line);
         let by_pos: Vec<(u32, MorphismId)> = line
             .keys()
             .filter_map(|m| Some((self.lup.position(m)?, m)))
@@ -362,7 +367,10 @@ impl<'a> FnEmit<'a> {
             if plan.is_carry_next(o) || plan.alias(o) != o {
                 continue;
             }
-            let produced_once = self.ir.in_edges(o).iter().all(|&p| line.contains_key(p));
+            let produced_once = plan.early_uploaded.get(o).map_or_else(
+                || self.ir.in_edges(o).iter().all(|&p| line.contains_key(p)),
+                |&rm| line.contains_key(rm),
+            );
             let Some(death) = self.buffer_death(&plan, o) else {
                 continue;
             };
@@ -567,6 +575,9 @@ impl<'a> FnEmit<'a> {
         // for it — the copy overlaps the other chains' kernels.
         if rungs.chain_h2d {
             for o in plan.upload.keys().collect::<Vec<_>>() {
+                if plan.early_uploaded.contains_key(o) {
+                    continue;
+                }
                 let mut readers = Vec::new();
                 for &m in self.ir.out_edges(o) {
                     match self.ir.morphism(m).expect("morphism resolves").op {
@@ -671,5 +682,98 @@ impl<'a> FnEmit<'a> {
             .filter(|&x| x != a)
             .all(|x| self.death_of(x).is_some_and(|d| d <= enter));
         fresh && into && uses && shared
+    }
+
+    /// Hoist device uploads of pure constant-offset views (`Proj` and proven
+    /// constant-index `Index`) rooted at a flat straight-line `Read` buffer so
+    /// their bytes cross immediately after `Read` — matching bare-array reads
+    /// before a clock read even when the projections sit in a callee inlined
+    /// after `() -> time`.
+    pub(super) fn plan_early_uploads(
+        &self,
+        plan: &mut ResidentPlan,
+        line: &SecondaryMap<MorphismId, ()>,
+    ) {
+        let mut cands: Vec<(u32, ObjectId, MorphismId)> = plan
+            .upload
+            .keys()
+            .filter_map(|o| {
+                if plan.delta.contains_key(o)
+                    || plan.alias(o) != o
+                    || self.update_aliases.contains_key(o)
+                {
+                    return None;
+                }
+                let &[m_o] = self.ir.in_edges(o) else {
+                    return None;
+                };
+                if plan.devgen.contains_key(m_o) || !line.contains_key(m_o) {
+                    return None;
+                }
+                Some((self.lup.position(m_o)?, o, m_o))
+            })
+            .collect();
+        cands.sort_unstable_by_key(|&(pos, _, _)| pos);
+        for (pos_o, o, _m_o) in cands {
+            let mut cur = o;
+            let mut steps = Vec::new();
+            while self.ir.read_of(cur).is_none() {
+                let &[m] = self.ir.in_edges(cur) else {
+                    break;
+                };
+                let mo = self.ir.morphism(m).expect("morphism resolves");
+                match mo.op {
+                    Operation::Proj { index } => {
+                        let p_ty = self.obj_ty(mo.source);
+                        if !matches!(p_ty, Ty::Tuple(_) | Ty::Struct { .. })
+                            || !(0..=index)
+                                .all(|j| p_ty.component_ty(j).and_then(lower_ty).is_some())
+                        {
+                            break;
+                        }
+                        steps.push(ReadStep::Field(index));
+                        cur = mo.source;
+                    }
+                    Operation::Index if self.bp.proven(m) => {
+                        let Some(arr) = self.pair_source(mo.source, 0) else {
+                            break;
+                        };
+                        let Some(k) = const_int_operand(self.ir, mo.source, 1) else {
+                            break;
+                        };
+                        if k < 0 || (k as u64) >= array_len(&self.obj_ty(arr)) {
+                            break;
+                        }
+                        steps.push(ReadStep::Elem(k as u64));
+                        cur = arr;
+                    }
+                    _ => break,
+                }
+            }
+            if steps.is_empty() {
+                continue;
+            }
+            let Some(read_m) = self.ir.read_of(cur) else {
+                continue;
+            };
+            let read_target = self.ir.morphism(read_m).expect("read resolves").target;
+            if self.ir.read_values(read_target).first() != Some(&cur)
+                || !line.contains_key(read_m)
+                || self.lup.position(read_m).is_none_or(|pr| pr >= pos_o)
+                || self.views.get(cur).is_some()
+                || self.ptr_resident.contains_key(cur)
+                || plan.keep.contains_key(cur)
+                || lower_ty(&self.obj_ty(cur)).is_none()
+            {
+                continue;
+            }
+            steps.reverse();
+            plan.early_uploaded.insert(o, read_m);
+            plan.early_upload
+                .entry(read_m)
+                .expect("live read morphism")
+                .or_default()
+                .push((o, cur, steps));
+        }
     }
 }

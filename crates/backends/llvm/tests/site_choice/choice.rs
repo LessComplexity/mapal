@@ -234,6 +234,13 @@ fn candidate_zero_is_the_pre_sprint_emission() {
             // FIR window's SSA accumulators and the panel-split tile change
             // the host and device text by design; off, the one before.
             "--gpu-off=line-align,unsigned-div,move-nest,window-ssa,panel-split,pack-deps,core-lanes",
+            // tier-2 / tier-3: `mma-walk` off keeps the non-walked TF32 tile;
+            // device-resident loops emit `mapal_gpu_graph_{begin,end}` hooks
+            // (48 rows: `px_mlp2_64_f64`, `pt_rq_mlp2_512`,
+            // `pt_smlp_4096_256_1024`, `decode_1024_256`), and 3-stage TF32
+            // `cp.async` uses a ring counter (`!stages.is_power_of_two()`, 3
+            // rows: `pt_mlp_2048_tf32` default on sm_86/89/120) — regolded.
+            "--gpu-off=mma-walk",
         ]
         .iter()
         .chain(face_flags)

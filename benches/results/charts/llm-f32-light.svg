@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="618" viewBox="0 0 920 618" role="img" aria-labelledby="t d">
 <title id="t">Llama-3.2-1B, f32 math, not like for like: Mapal against the fastest f32 engine</title>
-<desc id="d">Not the same precision: Mapal computes in f32 on the model's bf16 weights (half the bytes read per token); the engines compute in f32 on f32 weights, TF32 off. Time to first token, 512-token prompt: RTX 5080 0.62 (25.4 vs 41.0 ms, vLLM f32); RTX 3090 0.95 (56.0 vs 58.8 ms, llama.cpp f32); A100 0.52 (40.0 vs 76.8 ms, vLLM f32); RTX 4090 0.64 (20.1 vs 31.6 ms, vLLM f32); H100 0.74 (21.8 vs 29.6 ms, HF eager f32). Decode, per generated token, 512-token prompt: RTX 5080 0.58 (3.29 vs 5.72 ms, gpt-fast f32); RTX 3090 0.66 (4.04 vs 6.15 ms, gpt-fast f32); A100 0.91 (3.82 vs 4.21 ms, gpt-fast f32); RTX 4090 0.63 (3.47 vs 5.54 ms, gpt-fast f32); H100 0.95 (2.06 vs 2.16 ms, gpt-fast f32).</desc>
+<desc id="d">Not the same precision: Mapal computes in f32 on the model's bf16 weights (half the bytes read per token); the engines compute in f32 on f32 weights, TF32 off. Time to first token, 512-token prompt: RTX 5080 0.61 (25.0 vs 41.0 ms, vLLM f32); RTX 3090 0.95 (56.0 vs 58.8 ms, llama.cpp f32); A100 0.52 (40.0 vs 76.8 ms, vLLM f32); RTX 4090 0.64 (20.1 vs 31.6 ms, vLLM f32); H100 0.74 (21.8 vs 29.6 ms, HF eager f32). Decode, per generated token, 512-token prompt: RTX 5080 0.54 (3.07 vs 5.72 ms, gpt-fast f32); RTX 3090 0.66 (4.04 vs 6.15 ms, gpt-fast f32); A100 0.91 (3.82 vs 4.21 ms, gpt-fast f32); RTX 4090 0.63 (3.47 vs 5.54 ms, gpt-fast f32); H100 0.95 (2.06 vs 2.16 ms, gpt-fast f32).</desc>
 <style>text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; } .num { font-variant-numeric: tabular-nums; }</style>
 <rect width="920" height="618" rx="10" fill="#fcfcfb"/>
 <text x="28.0" y="38.0" font-size="17" font-weight="600" fill="#0b0b0b" text-anchor="start">Llama-3.2-1B, f32 math, not like for like: Mapal against the fastest f32 engine</text>
@@ -22,9 +22,9 @@
 <line x1="489.7" y1="148.0" x2="489.7" y2="298.0" stroke="#e1e0d9" stroke-width="1"/>
 <line x1="580.3" y1="148.0" x2="580.3" y2="298.0" stroke="#e1e0d9" stroke-width="1"/>
 <text x="28.0" y="168.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">RTX 5080</text>
-<path d="M362.0,156.0 H214.8 A4,4 0 0 0 210.8,160.0 V166.0 A4,4 0 0 0 214.8,170.0 H362.0 Z" fill="#2a78d6"/>
-<text x="204.8" y="168.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.62</text>
-<text x="892.0" y="168.0" font-size="12" font-weight="400" fill="#52514e" text-anchor="end" class="num">25.4 vs 41.0 ms · vLLM f32</text>
+<path d="M362.0,156.0 H210.3 A4,4 0 0 0 206.3,160.0 V166.0 A4,4 0 0 0 210.3,170.0 H362.0 Z" fill="#2a78d6"/>
+<text x="200.3" y="168.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.61</text>
+<text x="892.0" y="168.0" font-size="12" font-weight="400" fill="#52514e" text-anchor="end" class="num">25.0 vs 41.0 ms · vLLM f32</text>
 <text x="28.0" y="198.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">RTX 3090</text>
 <path d="M362.0,186.0 H350.7 A4,4 0 0 0 346.7,190.0 V196.0 A4,4 0 0 0 350.7,200.0 H362.0 Z" fill="#898781"/>
 <text x="340.7" y="198.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.95</text>
@@ -58,9 +58,9 @@
 <line x1="489.7" y1="358.0" x2="489.7" y2="508.0" stroke="#e1e0d9" stroke-width="1"/>
 <line x1="580.3" y1="358.0" x2="580.3" y2="508.0" stroke="#e1e0d9" stroke-width="1"/>
 <text x="28.0" y="378.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">RTX 5080</text>
-<path d="M362.0,366.0 H192.3 A4,4 0 0 0 188.3,370.0 V376.0 A4,4 0 0 0 192.3,380.0 H362.0 Z" fill="#2a78d6"/>
-<text x="182.3" y="378.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.58</text>
-<text x="892.0" y="378.0" font-size="12" font-weight="400" fill="#52514e" text-anchor="end" class="num">3.29 vs 5.72 ms · gpt-fast f32</text>
+<path d="M362.0,366.0 H169.9 A4,4 0 0 0 165.9,370.0 V376.0 A4,4 0 0 0 169.9,380.0 H362.0 Z" fill="#2a78d6"/>
+<text x="159.9" y="378.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.54</text>
+<text x="892.0" y="378.0" font-size="12" font-weight="400" fill="#52514e" text-anchor="end" class="num">3.07 vs 5.72 ms · gpt-fast f32</text>
 <text x="28.0" y="408.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">RTX 3090</text>
 <path d="M362.0,396.0 H233.4 A4,4 0 0 0 229.4,400.0 V406.0 A4,4 0 0 0 233.4,410.0 H362.0 Z" fill="#2a78d6"/>
 <text x="223.4" y="408.0" font-size="12" font-weight="600" fill="#0b0b0b" text-anchor="end" class="num">0.66</text>
@@ -88,5 +88,5 @@
 <text x="592.0" y="542.0" font-size="11.5" font-weight="400" fill="#52514e" text-anchor="end">Mapal slower →</text>
 <text x="28.0" y="568.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">Engines of the class: gpt-fast f32, vLLM f32, llama.cpp f32, HF eager f32, HF static + compile f32.</text>
 <text x="28.0" y="584.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">Not compared: SGLang: no f32 path; TensorRT-LLM: its f32 build runs but its output is wrong (0 of 128 tokens equal HF f32).</text>
-<text x="28.0" y="600.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">Builds b8429388 / 9be9886d. Data: benches/results/evidence/full-model.json (every engine, prompts 128 / 512 / 2048).</text>
+<text x="28.0" y="600.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">RTX 5080 post-Tier 3 (2026-12-11); rented GPUs b8429388 / 9be9886d. Data: benches/results/evidence/full-model.json (every engine, prompts 128 / 512 / 2048).</text>
 </svg>

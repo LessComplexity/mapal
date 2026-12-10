@@ -10,7 +10,7 @@ use super::*;
 use mapal_ir::{CategoryIr, FlowKind, FlowPlan, FuncId, ObjectId};
 use mapal_place::FlowOpId;
 use mapal_place::map::{Flow, FlowOp, Value};
-use mapal_place::{Bound, Ends, Machine, Map, PlaceAt, UnitClock, place, place_best};
+use mapal_place::{Bound, Ends, Machine, Map, PlaceAt, UnitClock, place, place_best_keeping};
 
 /// The tables back to the IR: object `values[v]` is the flow's value `v`;
 /// `ops[o]` is the plan's step `o` (a morphism, or a collapsed loop).
@@ -163,10 +163,24 @@ pub enum Why {
 }
 
 /// The bridge with every end given: the flow of `plan`, the machine `m`, the
-/// inputs at `inputs`, the results at `results`, a map by [`place`] with the
-/// facts' clock (`FactClock`, the values).
+/// inputs at `inputs`, the results at `results`, a map by [`place_best_keeping`]
+/// with the facts' clock (`FactClock`, the values).
 pub fn map_on(
     plan: &FlowPlan,
+    p: &TargetProfile,
+    m: &Machine,
+    inputs: PlaceAt,
+    results: PlaceAt,
+) -> Result<Mapped, Why> {
+    map_body_on(plan, &[], p, m, inputs, results)
+}
+
+/// [`map_on`] for a loop body whose `carried` pairs `(begin, next)` keep each
+/// `next` value live at `results` through the trip's span even when another
+/// step inside the body also reads `next`.
+pub fn map_body_on(
+    plan: &FlowPlan,
+    carried: &[(usize, usize)],
     p: &TargetProfile,
     m: &Machine,
     inputs: PlaceAt,
@@ -176,7 +190,8 @@ pub fn map_on(
     flow.check().map_err(|e| Why::BadFlow(format!("{e:?}")))?;
     let mut ends = Ends::at(&flow, inputs);
     ends.results = vec![results; ends.results.len()];
-    match place_best(&flow, m, &ends, Bound::Value) {
+    let keep: Vec<(usize, PlaceAt)> = carried.iter().map(|&(_, next)| (next, results)).collect();
+    match place_best_keeping(&flow, m, &ends, &keep, Bound::Value) {
         Some((map, _)) => Ok(Mapped {
             flow,
             index,

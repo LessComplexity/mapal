@@ -212,6 +212,8 @@ fn decode_runs_its_trip_as_one_persistent_kernel() {
     }
     let on = emit(false, true, true);
     let h = host_line(&on);
+    // Scores `s` (`ck==1`) now run non-atomic `WarpGemv` (`combine=none`,
+    // grid 256), so only output `o` (1024 B) carries an atomic zero pass.
     assert_eq!(
         (
             field(&h, "formed"),
@@ -220,15 +222,13 @@ fn decode_runs_its_trip_as_one_persistent_kernel() {
             field(&h, "zeros"),
             field(&h, "refused")
         ),
-        ("1", "3", "2", "2", "0"),
+        ("1", "3", "2", "1", "0"),
         "{h}"
     );
     let sp = specs(&on);
     assert!(!sp.is_empty() && sp.len() <= 8, "{sp:?}");
     assert!(
-        sp[0].contains("grid=128")
-            && sp[0].contains(":l1:z4096@2")
-            && sp[0].contains(":l2:z1024@2"),
+        sp[0].contains("grid=256") && sp[0].contains(":l2:z1024@2"),
         "{}",
         sp[0]
     );

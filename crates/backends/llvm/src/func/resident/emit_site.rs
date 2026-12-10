@@ -10,7 +10,14 @@ impl<'a> FnEmit<'a> {
             return;
         };
         let t = self.ir.morphism(m).expect("morphism resolves").target;
-        let upload = plan.upload.contains_key(t) && !plan.devgen.contains_key(m);
+        let ins = self.ir.in_edges(t);
+        let last_producer = ins.len() <= 1
+            || ins.iter().filter_map(|&e| self.lup.position(e)).max() == self.lup.position(m);
+        let upload = plan.upload.contains_key(t)
+            && !plan.devgen.contains_key(m)
+            && !plan.early_uploaded.contains_key(t)
+            && last_producer;
+        let early = plan.early_upload.get(m).cloned().unwrap_or_default();
         let delta = plan.delta.get(t).cloned();
         let frees = plan.free_after.get(m).cloned().unwrap_or_default();
         let chain = plan.upload_chain.get(t).copied();
@@ -39,6 +46,43 @@ impl<'a> FnEmit<'a> {
                 )),
             }
             self.dvalid.insert(t, ());
+        }
+        for (o, root, steps) in early {
+            let mut ptr = self.slot(root).expect("early upload read root slot");
+            let mut cur_ty = self.obj_ty(root);
+            for step in steps {
+                match step {
+                    ReadStep::Field(idx) => {
+                        let next_ty = cur_ty.component_ty(idx).expect("read field ty").clone();
+                        // Single-field structs/tuples unwrap to their inner type in
+                        // `lower_ty`, so projecting field 0 is a zero-offset no-op.
+                        let llt = lower_ty(&cur_ty).expect("flat read type lowers");
+                        if llt.starts_with('{') {
+                            let next = self.tmp();
+                            self.line(format!(
+                                "{next} = getelementptr {llt}, ptr {ptr}, i32 0, i32 {idx}"
+                            ));
+                            ptr = next;
+                        }
+                        cur_ty = next_ty;
+                    }
+                    ReadStep::Elem(k) => {
+                        let llt = lower_ty(&cur_ty).expect("flat read type lowers");
+                        let next = self.tmp();
+                        self.line(format!(
+                            "{next} = getelementptr {llt}, ptr {ptr}, i64 0, i64 {k}"
+                        ));
+                        ptr = next;
+                        cur_ty = cur_ty.component_ty(0).expect("read elem ty").clone();
+                    }
+                }
+            }
+            let bytes = self.array_bytes(&self.obj_ty(o));
+            let d = self.dalloc(o, bytes);
+            self.line(format!(
+                "call void @mapal_gpu_h2d(i64 {d}, ptr {ptr}, i64 {bytes})"
+            ));
+            self.dvalid.insert(o, ());
         }
         for o in frees {
             if self.arena_offset(o).is_some() {

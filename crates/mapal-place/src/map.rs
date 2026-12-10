@@ -33,9 +33,9 @@ pub use eval::{MapCost, eval_map};
 pub use expand::{ExpandedSite, schedule_to_map};
 pub use flow::{Flow, FlowError, FlowOp, Value};
 pub use loop_map::PeriodicMap;
-pub use place::{PlaceOpts, place, place_with};
+pub use place::{PlaceOpts, place, place_keeping, place_with};
 pub use rename::Renaming;
-pub use search::{place_best, place_best_with};
+pub use search::{place_best, place_best_keeping, place_best_with};
 
 use crate::graph::{ExecAt, PlaceAt};
 
