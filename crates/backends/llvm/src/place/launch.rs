@@ -335,6 +335,14 @@ pub fn schedule_of(
         if l.kg > 1 {
             params.push(("kg", l.kg));
         }
+        if let Some(w) = l.warp {
+            params.extend([
+                ("warp_r", w.rows),
+                ("warp_v", w.vec),
+                ("warp_u", w.unroll),
+                ("warp_blk", l.block),
+            ]);
+        }
         let per = (gpu.max_threads_per_sm / l.block.max(1)).min(gpu.max_blocks_per_sm);
         let bn = (NAIVE_THREADS * l.cells).min(site.c);
         let bm = ((NAIVE_THREADS * l.cells) / site.c.max(1)).clamp(1, site.rows.max(1));
@@ -392,6 +400,7 @@ pub fn launch_of(
     let (gx, gy, block, smem, cells);
     let mut win = None;
     let mut kg = 1;
+    let mut warp = None;
     let arithmetic = match x.lowering {
         NAIVE | FMA => match x.op {
             OP_MULADD => Arithmetic::SeparateMulAdd,
@@ -431,13 +440,22 @@ pub fn launch_of(
                 blocks_per_sm: param(x, "win_blocks"),
             });
             kg = param(x, "kg").max(1);
-            gx = match win {
-                Some(w) => w.blocks(site),
-                None if kg > 1 => site.rows * site.c / (NAIVE_THREADS / kg),
-                None => cell_blocks(site, cells),
+            warp = (param(x, "warp_r") > 0).then(|| crate::func::gpu::WarpGemv {
+                rows: param(x, "warp_r"),
+                vec: param(x, "warp_v"),
+                unroll: param(x, "warp_u"),
+            });
+            block = match warp {
+                Some(_) => param(x, "warp_blk").max(gpu.warp),
+                None => NAIVE_THREADS,
+            };
+            gx = match (warp, win) {
+                (Some(w), _) => (site.c / w.rows).div_ceil(block / gpu.warp.max(1)),
+                (None, Some(w)) => w.blocks(site),
+                (None, None) if kg > 1 => site.rows * site.c / (NAIVE_THREADS / kg),
+                (None, None) => cell_blocks(site, cells),
             };
             gy = 1;
-            block = NAIVE_THREADS;
             smem = match kg {
                 1 => 0,
                 _ => NAIVE_THREADS * e,
@@ -552,5 +570,6 @@ pub fn launch_of(
         cells,
         win,
         kg,
+        warp,
     }
 }

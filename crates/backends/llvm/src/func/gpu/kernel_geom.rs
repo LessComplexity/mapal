@@ -442,8 +442,8 @@ pub(crate) fn fma_constraints(
         return Err("an empty tile");
     }
     let streamed = g.stages >= 2;
-    if streamed && site.a.narrow.is_some() {
-        return Err("a narrow `a` panel is register-staged");
+    if streamed && site.a.narrow.is_some() && !(g.kmajor && narrow_streams(site, rungs)) {
+        return Err("a narrow `a` panel streams only k-major under narrow-async");
     }
     if streamed && site.b.narrow.is_some() && !narrow_streams(site, rungs) {
         return Err("a narrow `b` panel streams only under narrow-async");
@@ -470,10 +470,9 @@ pub(crate) fn fma_constraints(
 }
 
 /// ADR-0050 C4: whether the FMA tile streams a panel of `site` through
-/// `cp.async` (a narrow `a` is register-staged; a narrow `b` streams only
-/// under `narrow-async`).
+/// `cp.async` (narrow operands stream under `narrow-async`, `a` k-major).
 pub(crate) fn fma_streams(site: &TileSite, rungs: &crate::GpuRungs) -> bool {
-    site.a.narrow.is_none() && (site.b.narrow.is_none() || narrow_streams(site, rungs))
+    (site.a.narrow.is_none() && site.b.narrow.is_none()) || narrow_streams(site, rungs)
 }
 
 /// ADR-0050 C4: **the FMA tile's layout by the bank model** (dominance: no

@@ -394,6 +394,7 @@ pub(super) fn launch_key(l: &Launch) -> String {
         // (`whole: 0`) is the stream-K launch it was — ids as before them.
         .replace(", machine_place: false", "")
         .replace(", whole: 0 }", " }")
+        .replace(", warp: None }", " }")
         .replace(", cells: 1 }", " }")
 }
 
@@ -632,6 +633,7 @@ pub(super) fn concat_kernel_text(
     k.out += &format!(" terms={terms}\n");
     match l.tiled {
         Some(g) => k.tiled(name, g),
+        None if l.warp.is_some() => k.naive_warp(name, l.block, l.warp.expect("warp")),
         None if l.win.is_some() && k.splitk == 1 && k.terms == 1 => {
             k.window_cells(name, l.block, l.win.expect("a window tile"))
         }

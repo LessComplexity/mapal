@@ -683,7 +683,8 @@ impl<'a> FnEmit<'a> {
         };
         let res = self.ir.residence_plan(self.f);
         let in_dram = crate::place::residence::backing_reads(self.profile, &res);
-        let rate = |o: ObjectId| match in_dram(o, gpu.l2_bytes) {
+        let keep = gpu.l2_keep_bytes();
+        let rate = |o: ObjectId| match in_dram(o, keep) {
             true => d.dram_bytes_per_ns.max(1) as f64,
             false => d.l2_bytes_per_ns.max(1) as f64,
         };
@@ -695,7 +696,7 @@ impl<'a> FnEmit<'a> {
                 .map(|mb| bytes(mb.out) / rate(mb.out))
                 .sum::<f64>();
         // The DRAM-resident share of those bytes (`sm-share`'s level).
-        let in_dram = |o: ObjectId| in_dram(o, gpu.l2_bytes);
+        let in_dram = |o: ObjectId| in_dram(o, keep);
         let dram_ns: f64 = gmem
             .iter()
             .copied()

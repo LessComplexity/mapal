@@ -335,7 +335,7 @@ impl FnEmit<'_> {
             .map(|u| u.iter().map(|&i| member_ns(i)).sum())
             .collect();
         let issue = match gpu::host_rungs(self.profile, self.contract, self.gpu_arms).calls_issue {
-            true => gpu.cost.map_or(0, |d| d.issue_ns) as f64,
+            true => gpu.plan_cost().issue_ns as f64,
             false => 0.0,
         };
         let Some((per, sep)) = chain_ns(

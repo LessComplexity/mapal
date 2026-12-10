@@ -287,10 +287,30 @@ impl<'a> FnEmit<'a> {
                 }
             }
         }
+        let mut fold_partials = SecondaryMap::new();
+        let mut fold_partial_order = Vec::new();
+        for (task_id, task) in path_plan.tasks.iter().enumerate() {
+            if let Some(info) = self.split_fold_info(task_id, task) {
+                let index = (order.len() + packed.len() + fold_partial_order.len()) as u32;
+                fold_partials.insert(
+                    info.site,
+                    FoldPartialField {
+                        index,
+                        acc_llt: info.acc_llt,
+                        blocks: info.blocks,
+                        stride: info.stride,
+                    },
+                );
+                fold_partial_order.push(info.site);
+            }
+        }
         let mut frame = FrameLayout {
             fields,
             order,
             packed,
+            fold_partials,
+            fold_partial_order,
+            fold_partial_pad: 0,
             pads: Vec::new(),
             align: 0,
         };
@@ -353,6 +373,21 @@ impl<'a> FnEmit<'a> {
         let packs: Vec<MorphismId> = frame.packed.keys().collect();
         for m in packs {
             frame.packed[m].index += total;
+        }
+        for _ in 0..frame.packed.len() {
+            offset = offset.next_multiple_of(8) + 8;
+        }
+        if let Some(&first_fold) = frame.fold_partial_order.first() {
+            let natural = llt_align(&frame.fold_partials[first_fold].acc_llt).max(1);
+            let at = offset.next_multiple_of(line);
+            if at > offset.next_multiple_of(natural) {
+                frame.fold_partial_pad = at - offset;
+            }
+            let fp_shift = total + u32::from(frame.fold_partial_pad > 0);
+            let fps: Vec<MorphismId> = frame.fold_partial_order.clone();
+            for m in fps {
+                frame.fold_partials[m].index += fp_shift;
+            }
         }
         frame.pads = pads;
         frame.align = frame.align.max(line);

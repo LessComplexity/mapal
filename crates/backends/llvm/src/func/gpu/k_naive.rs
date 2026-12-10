@@ -216,11 +216,8 @@ impl Kernel<'_> {
             if let Some(n) = r.narrow {
                 let nt = crate::narrow::llvm_ty(n);
                 let p = k.gep_ty(1, nt, arr, &idx);
-                let (w, v) = (k.tmp(), k.tmp());
-                k.line(format!(
-                    "{w} = load {nt}, ptr addrspace(1) {p}, align {}",
-                    n.bytes()
-                ));
+                let w = k.gload(nt, n.bytes(), &p, n.bytes(), stream);
+                let v = k.tmp();
                 let tt = if n.bytes() == 1 {
                     k.tmp()
                 } else {
@@ -236,10 +233,7 @@ impl Kernel<'_> {
         };
         // gapfix `stream-ld`: a thread a cell — `b` re-read by every row,
         // `a` by every column.
-        let (a_cs, b_cs) = (
-            s.a.narrow.is_none() && self.streams(false, s.c),
-            s.b.narrow.is_none() && self.streams(true, s.rows),
-        );
+        let (a_cs, b_cs) = (self.streams(false, s.c), self.streams(true, s.rows));
         self.streamed = [a_cs, b_cs];
         let av = load(self, "%a", &abase, &s.a, a_cs);
         let bv = load(self, "%b", &bbase, &s.b, b_cs);
@@ -427,11 +421,12 @@ impl Kernel<'_> {
                 Some(n) => {
                     let nt = crate::narrow::llvm_ty(n);
                     let p = self.gep_ty(1, nt, "%b", &bidx);
+                    let nb = v * n.bytes();
                     let w = self.gload(
                         &format!("<{v} x {nt}>"),
-                        v * n.bytes(),
+                        nb,
                         &p,
-                        GPU_VEC_BYTES,
+                        nb.min(GPU_VEC_BYTES),
                         b_cs,
                     );
                     let x = self.tmp();
@@ -448,7 +443,8 @@ impl Kernel<'_> {
                 }
                 None => {
                     let p = self.gep(1, "%b", &bidx);
-                    self.gload(&vt, v * e, &p, GPU_VEC_BYTES, b_cs)
+                    let nb = v * e;
+                    self.gload(&vt, nb, &p, nb.min(GPU_VEC_BYTES), b_cs)
                 }
             };
             steps.push((av, bv));
@@ -494,6 +490,260 @@ impl Kernel<'_> {
             let chunk = (GPU_VEC_BYTES / widest).clamp(1, v) as usize;
             let oc = self.slab(cell);
             for (n, part) in cur.chunks(chunk).enumerate() {
+                let at = self.plus(oc.clone(), (n * chunk) as u64);
+                match self.epi.is_some() {
+                    true => self.store_cells(part, &at),
+                    false => self.store_o(part, &at),
+                }
+            }
+        }
+        self.line("br label %done");
+        self.out.push_str("done:\n  ret void\n}\n");
+    }
+
+    /// Warp-cooperative k-major 1-row GEMV (`naive_warp`, [`WarpGemv`]):
+    /// each 32-lane warp folds `w.rows` consecutive output rows of `b`
+    /// (`b.ck == 1`), loading `w.vec` contiguous elements per lane per step
+    /// (up to 16B `ld.global.cs.nc.v4.b32` on `b` and `LDG.128` on `a`) across
+    /// `w.unroll` unrolled steps before their FMAs, combining each row via
+    /// butterfly warp shuffles (`shfl.sync.bfly.f32`) before lane 0 stores.
+    pub(super) fn naive_warp(&mut self, name: &str, threads: u64, w: WarpGemv) {
+        let s = self.site;
+        let t = self.t.clone();
+        let ix = self.idx;
+        let seed = const_literal(&s.seed);
+        let e = elem_bytes_of(&s.elem);
+        let ea = s.a.elem_bytes(&s.elem);
+        let eb = s.b.elem_bytes(&s.elem);
+        let warp = WARP;
+        let wpb = threads / warp;
+        self.header(name, threads, GPU_VEC_BYTES, 0);
+        let tid = self.sreg("tid.x");
+        let bx = self.sreg("ctaid.x");
+        if self.splitk > 1 {
+            let y = self.sreg("ctaid.y");
+            self.z = Some(match self.terms {
+                1 => y,
+                _ => self.op("urem", &y, self.splitk),
+            });
+        }
+        let wt = self.op("udiv", &tid, warp);
+        let ln = self.op("urem", &tid, warp);
+        let w0 = self.op("mul", &bx, wpb);
+        let wid = self.op("add", &w0, &wt);
+        let row0 = self.op("mul", &wid, w.rows);
+        let inside = self.tmp();
+        self.line(format!("{inside} = icmp ult {ix} {row0}, {}", s.c));
+        self.line(format!("br i1 {inside}, label %body, label %done"));
+        self.out.push_str("body:\n");
+        let kc = s.k / self.splitk;
+        let ln_off = self.op("mul", &ln, w.vec);
+        let abase0 = self.plus(ln_off.clone(), s.a.base);
+        let abase = self.at_z(abase0, kc * s.a.ck);
+        let mut bbases = Vec::with_capacity(w.rows as usize);
+        for r in 0..w.rows {
+            let rr = self.plus(row0.clone(), r);
+            let br = self.op("mul", &rr, s.b.clane);
+            let br = self.plus(br, s.b.base);
+            let br = self.op("add", &br, &ln_off);
+            let br = self.at_z(br, kc * s.b.ck);
+            bbases.push(br);
+        }
+        let seed = self.split_seed(&seed);
+        let step_k = warp * w.vec;
+        let stride_k = step_k * w.unroll;
+        self.line("br label %kloop");
+        self.out.push_str("kloop:\n");
+        let (kv, kn) = (self.tmp(), self.tmp());
+        self.line(format!("{kv} = phi {ix} [0, %body], [{kn}, %kloop]"));
+        let accs: Vec<String> = (0..w.rows).map(|_| self.tmp()).collect();
+        for (r, acc) in accs.iter().enumerate() {
+            self.line(format!(
+                "{acc} = phi {t} [-0.0, %body], [@ACC_NEXT_{r}@, %kloop]"
+            ));
+        }
+        // Stream `b` evict-first (`LDG.E.EF.128`) whenever `streams` says so
+        // OR `residence_plan` (`warm_known`) proves `b` is not L2-resident
+        // across cyclic reads (e.g. multi-layer LLM weights), so streaming
+        // weights do not displace warm activations / KV cache from L2.
+        let b_cold = self.rungs.stream_ld
+            && self.profile_gpu.caps.l2_evict
+            && crate::place::warm_known(s).is_some_and(|w| !w[1]);
+        let b_cs = self.streams(true, s.rows) || b_cold;
+        self.streamed = [false, b_cs];
+        let va = (GPU_VEC_BYTES / ea.max(1)).clamp(1, w.vec);
+        let a_chunks = w.vec / va;
+        // Issue all `w.unroll` steps' loads before their FMAs to hide DRAM latency.
+        let mut steps: Vec<(Vec<String>, Vec<String>)> = Vec::with_capacity(w.unroll as usize);
+        for q in 0..w.unroll {
+            let kq = self.plus(kv.clone(), q * step_k);
+            let aidx0 = self.op("add", &abase, &kq);
+            let mut a_vecs = Vec::with_capacity(a_chunks as usize);
+            for ch in 0..a_chunks {
+                let aidx = self.plus(aidx0.clone(), ch * va);
+                let av = match (s.a.narrow, va) {
+                    (Some(n), 1) => {
+                        let nt = crate::narrow::llvm_ty(n);
+                        let p = self.gep_ty(1, nt, "%a", &aidx);
+                        let raw = self.gload(nt, ea, &p, ea, false);
+                        let x = self.tmp();
+                        let tt = if ea == 1 { self.tmp() } else { String::new() };
+                        for l in crate::narrow::widen_lines(n, nt, &raw, &t, &x, &tt) {
+                            self.line(l);
+                        }
+                        x
+                    }
+                    (Some(n), cv) => {
+                        let nt = crate::narrow::llvm_ty(n);
+                        let nvt = format!("<{cv} x {nt}>");
+                        let vt = format!("<{cv} x {t}>");
+                        let p = self.gep_ty(1, nt, "%a", &aidx);
+                        let nb = cv * ea;
+                        let raw = self.gload(&nvt, nb, &p, nb.min(GPU_VEC_BYTES), false);
+                        let x = self.tmp();
+                        let tt = if ea == 1 { self.tmp() } else { String::new() };
+                        for l in crate::narrow::widen_lines(n, &nvt, &raw, &vt, &x, &tt) {
+                            self.line(l);
+                        }
+                        x
+                    }
+                    (None, 1) => {
+                        let p = self.gep(1, "%a", &aidx);
+                        self.gload(&t, e, &p, e, false)
+                    }
+                    (None, cv) => {
+                        let vt = format!("<{cv} x {t}>");
+                        let p = self.gep(1, "%a", &aidx);
+                        let nb = cv * e;
+                        self.gload(&vt, nb, &p, nb.min(GPU_VEC_BYTES), false)
+                    }
+                };
+                a_vecs.push(av);
+            }
+            let mut b_vecs = Vec::with_capacity(w.rows as usize);
+            for bbase in &bbases {
+                let bidx = self.op("add", bbase, &kq);
+                let bv = match (s.b.narrow, w.vec) {
+                    (Some(n), 1) => {
+                        let nt = crate::narrow::llvm_ty(n);
+                        let p = self.gep_ty(1, nt, "%b", &bidx);
+                        let raw = self.gload(nt, eb, &p, eb, b_cs);
+                        let x = self.tmp();
+                        let tt = if eb == 1 { self.tmp() } else { String::new() };
+                        for l in crate::narrow::widen_lines(n, nt, &raw, &t, &x, &tt) {
+                            self.line(l);
+                        }
+                        x
+                    }
+                    (Some(n), cv) => {
+                        let nt = crate::narrow::llvm_ty(n);
+                        let nvt = format!("<{cv} x {nt}>");
+                        let vt = format!("<{cv} x {t}>");
+                        let p = self.gep_ty(1, nt, "%b", &bidx);
+                        let nb = cv * eb;
+                        let raw = self.gload(&nvt, nb, &p, nb.min(GPU_VEC_BYTES), b_cs);
+                        let x = self.tmp();
+                        let tt = if eb == 1 { self.tmp() } else { String::new() };
+                        for l in crate::narrow::widen_lines(n, &nvt, &raw, &vt, &x, &tt) {
+                            self.line(l);
+                        }
+                        x
+                    }
+                    (None, 1) => {
+                        let p = self.gep(1, "%b", &bidx);
+                        self.gload(&t, e, &p, e, b_cs)
+                    }
+                    (None, cv) => {
+                        let vt = format!("<{cv} x {t}>");
+                        let p = self.gep(1, "%b", &bidx);
+                        let nb = cv * e;
+                        self.gload(&vt, nb, &p, nb.min(GPU_VEC_BYTES), b_cs)
+                    }
+                };
+                b_vecs.push(bv);
+            }
+            steps.push((a_vecs, b_vecs));
+        }
+        // Extract & accumulate each row across all loaded elements.
+        let mut cur = accs;
+        for (a_vecs, b_vecs) in steps {
+            let mut a_elems = Vec::with_capacity(w.vec as usize);
+            if va == 1 {
+                a_elems = a_vecs;
+            } else {
+                for av in &a_vecs {
+                    for j in 0..va {
+                        let aj = self.tmp();
+                        self.line(format!("{aj} = extractelement <{va} x {t}> {av}, i64 {j}"));
+                        a_elems.push(aj);
+                    }
+                }
+            }
+            for (r, bv) in b_vecs.iter().enumerate() {
+                if w.vec == 1 {
+                    cur[r] = self.step(&cur[r], &a_elems[0], bv);
+                } else {
+                    for (j, aj) in a_elems.iter().enumerate() {
+                        let bj = self.tmp();
+                        self.line(format!(
+                            "{bj} = extractelement <{} x {t}> {bv}, i64 {j}",
+                            w.vec
+                        ));
+                        cur[r] = self.step(&cur[r], aj, &bj);
+                    }
+                }
+            }
+        }
+        for (r, next) in cur.iter().enumerate() {
+            self.out = self.out.replace(&format!("@ACC_NEXT_{r}@"), next);
+        }
+        self.line(format!("{kn} = add {ix} {kv}, {stride_k}"));
+        let fin = self.tmp();
+        self.line(format!("{fin} = icmp eq {ix} {kn}, {kc}"));
+        self.line(format!("br i1 {fin}, label %red, label %kloop"));
+        self.out.push_str("red:\n");
+        let mut reduced = Vec::with_capacity(w.rows as usize);
+        for v0 in cur {
+            let mut v = v0;
+            let mut off = warp / 2;
+            while off >= 1 {
+                let sh = self.tmp();
+                let sm = self.tmp();
+                self.line(format!(
+                    "{sh} = call float @llvm.nvvm.shfl.sync.bfly.f32(i32 -1, float {v}, i32 {off}, i32 31)"
+                ));
+                self.line(format!("{sm} = fadd float {v}, {sh}"));
+                v = sm;
+                off /= 2;
+            }
+            let with_seed = self.tmp();
+            self.line(format!("{with_seed} = fadd float {seed}, {v}"));
+            reduced.push(with_seed);
+        }
+        let is0 = self.tmp();
+        self.line(format!("{is0} = icmp eq {ix} {ln}, 0"));
+        self.line(format!("br i1 {is0}, label %store, label %done"));
+        self.out.push_str("store:\n");
+        if self.col {
+            for (r, acc) in reduced.iter().enumerate() {
+                let oc = self.plus(row0.clone(), r as u64);
+                let oc = self.slab(oc);
+                match self.epi.is_some() {
+                    true => self.store_cells(std::slice::from_ref(acc), &oc),
+                    false => self.store_o(std::slice::from_ref(acc), &oc),
+                }
+            }
+        } else {
+            let widest = self.epi.map_or(e, |ep| {
+                ep.calls
+                    .iter()
+                    .filter(|c| c.store)
+                    .map(|c| if c.ret == "double" { 8 } else { 4 })
+                    .fold(e, u64::max)
+            });
+            let chunk = (GPU_VEC_BYTES / widest).clamp(1, w.rows) as usize;
+            let oc = self.slab(row0);
+            for (n, part) in reduced.chunks(chunk).enumerate() {
                 let at = self.plus(oc.clone(), (n * chunk) as u64);
                 match self.epi.is_some() {
                     true => self.store_cells(part, &at),

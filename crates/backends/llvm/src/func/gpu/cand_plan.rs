@@ -138,6 +138,19 @@ pub(crate) fn plan_shape(site: &TileSite, l: &Launch, c: Combine, gpu: &Gpu) -> 
             g.stages.saturating_sub(1).max(1),
             lsu_per_panel(site, &g, &l.rungs, false),
         ),
+        None if l.warp.is_some() => {
+            let w = l.warp.expect("warp");
+            (
+                1,
+                (l.block / gpu.warp.max(1)) * w.rows,
+                w.rows,
+                l.wave(gpu) / gpu.sms,
+                1,
+                gpu.warp * w.vec * w.unroll,
+                1,
+                0,
+            )
+        }
         None => (
             1,
             l.block * l.cells / l.kg.max(1),
@@ -201,6 +214,7 @@ pub(crate) fn plan_shape(site: &TileSite, l: &Launch, c: Combine, gpu: &Gpu) -> 
             && l.mma.is_none()
             && l.wgmma.is_none()
             && l.win.is_none()
+            && l.warp.is_none()
             && l.rungs.k_groups
             && l2_resident(site, gpu)
         {
@@ -388,7 +402,7 @@ pub(super) fn resized_rules(
     // or its vector cells), whatever the ordered kernel took.
     // fill-along-k: so does the k-groups kernel (its groups are its own
     // partitions; a split is the one-cell kernel's grid `s` times).
-    if s > 1 && (l.win.is_some() || l.kg > 1) {
+    if s > 1 && (l.win.is_some() || l.kg > 1 || l.warp.is_some()) {
         let r = launch_split(site, profile, contract, arms, s, false);
         return split_cells(site, profile, r, s);
     }
@@ -444,12 +458,12 @@ pub(super) fn resized_rules(
 /// puts a block on every SM (the ordered kernel's rule, [`launch_split`],
 /// at `s` times the blocks); every other launch is `l`.
 pub(super) fn split_cells(site: &TileSite, profile: &TargetProfile, l: Launch, s: u64) -> Launch {
-    let naive = l.tiled.is_none() && l.mma.is_none() && l.wgmma.is_none();
+    let naive = l.tiled.is_none() && l.mma.is_none() && l.wgmma.is_none() && l.warp.is_none();
     let Some(gpu) = profile.gpu().filter(|_| naive && l.cells == 1 && s > 1) else {
         return l;
     };
-    let v = vec_fit(site, gpu, &l.rungs);
-    match vec_takes(site, gpu, &l.rungs, v, s) {
+    let v = vec_pick(site, gpu, &l.rungs, s);
+    match v > 1 {
         true => Launch {
             cells: v,
             gx: cell_blocks(site, v),

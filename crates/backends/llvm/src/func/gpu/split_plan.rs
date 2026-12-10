@@ -29,17 +29,19 @@ pub(crate) fn site_reduced(site: &TileSite) -> Option<Reduced> {
         .or(site.tf32.then_some(Reduced::Tf32))
 }
 
-/// tensor-cores `narrow-async`: the FMA tile streams a narrow `b` panel in
-/// its own format — an 8-byte `cp.async` per 4-element vector (a 2-byte copy
-/// has no `cp.async`), widened as each fragment is read from shared memory —
-/// where `b` is the one narrow operand, its rows unit-stride and vector
-/// aligned, and the rules stream the panel (`async`). A narrow `a` (the
-/// transposed panel's scatter) stays register-staged.
+/// tensor-cores `narrow-async`: the FMA tile streams narrow panels in their
+/// own format — an 8-byte (bf16/f16) or 4-byte (fp8) `cp.async` per 4-element
+/// vector, widened as each fragment is read from shared memory — where every
+/// narrow operand is vector-aligned (`vector_b` for `b`; `vector_a` for `a`,
+/// which streams k-major since a transposed `a` scatters scalar elements that
+/// have no 2-byte `cp.async`) and `narrow_async` is on.
 pub(super) fn narrow_streams(site: &TileSite, rungs: &crate::GpuRungs) -> bool {
+    let a_ok = site.a.narrow.is_none() || vector_a(site);
+    let b_ok = site.b.narrow.is_none() || vector_b(site);
     rungs.narrow_async
-        && site.a.narrow.is_none()
-        && site.b.narrow.is_some()
-        && vector_b(site)
+        && (site.a.narrow.is_some() || site.b.narrow.is_some())
+        && a_ok
+        && b_ok
         && site.radix.is_none()
 }
 

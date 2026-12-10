@@ -39,6 +39,7 @@ pub fn site_of(site: &TileSite, contract: bool, order: crate::Order) -> Site {
         kcut: site.radix.is_none() && !window,
         fmts,
         warm,
+        alias_ab: site.a.slot == site.b.slot,
     }
 }
 
@@ -132,7 +133,7 @@ pub fn warm_sites(ir: &mapal_ir::CategoryIr, keep: u64) -> Vec<(TileSite, [bool;
                 let source = ir.morphism(m).expect("a site's morphism").source;
                 let warm = |slot: u32| {
                     crate::func::pair_source_ir(ir, source, slot)
-                        .is_some_and(|o| res.working_set(o) <= keep)
+                        .is_some_and(|o| res.has_bytes(o) && res.working_set(o) <= keep)
                 };
                 out.push((site.clone(), [warm(site.a.slot), warm(site.b.slot)]));
             }

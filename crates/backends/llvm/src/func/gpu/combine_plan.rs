@@ -19,6 +19,11 @@ pub(super) fn combine(
         return mma_combine(l, &m, site, profile, order, arms);
     }
     let gpu = profile.gpu().expect("a GPU site has a GPU profile");
+    // Warp-cooperative k-major GEMV: avoid atomic/zero-pass split overhead
+    // once the unsplit warp grid already fills at least half the GPU's SMs.
+    if l.warp.is_some() && l.gx * 2 >= gpu.sms {
+        return Combine::None;
+    }
     // fill-along-k: the split is weighed against the one-cell grid (the
     // k-groups kernel is the ordered realization's own fill, [`kgroup_fit`]).
     let one;
@@ -629,6 +634,31 @@ pub(super) fn vec_takes(
             || crate::rules::vec_cells_pay(gpu, cell_blocks(site, v) * s, cell_blocks(site, 1) * s))
 }
 
+/// Widest vector cell count (`<= GPU_VEC_BYTES / eb`) that `naive_cells` admits
+/// and `vec_takes` accepts at split `s`. For narrow operands (`eb <= 2`, where
+/// 16B requires 8–16 cells/thread and can under-fill high-SM GPUs like H100),
+/// also tries half-width `>= 4` (`LDG.64`, 8B) when 16B fails `vec_takes`,
+/// keeping f32 behavior unchanged.
+pub(super) fn vec_pick(site: &TileSite, gpu: &Gpu, rungs: &crate::GpuRungs, s: u64) -> u64 {
+    let v0 = vec_fit(site, gpu, rungs);
+    if v0 <= 1 {
+        return 1;
+    }
+    if vec_takes(site, gpu, rungs, v0, s) {
+        return v0;
+    }
+    if site.b.narrow.is_some() {
+        let mut v = v0 / 2;
+        while v >= 4 {
+            if naive_cells_admit(site, v) && vec_takes(site, gpu, rungs, v, s) {
+                return v;
+            }
+            v /= 2;
+        }
+    }
+    1
+}
+
 /// gemv-stream `stream-fly`: the split of a streaming one-thread-per-cell
 /// site — [`TargetProfile::split_stream`] on the vector grid where its cells
 /// are taken at that split ([`vec_takes`]), else on one cell a thread (a
@@ -657,10 +687,24 @@ pub(super) fn stream_split(
             workspace,
         )
     };
-    let v = vec_fit(site, gpu, rungs);
-    match v > 1 {
-        true => Some(at(v)).filter(|&s| vec_takes(site, gpu, rungs, v, s)),
-        false => None,
+    let v0 = vec_fit(site, gpu, rungs);
+    if v0 > 1 {
+        let s0 = at(v0);
+        if vec_takes(site, gpu, rungs, v0, s0) {
+            return s0;
+        }
+        if site.b.narrow.is_some() {
+            let mut v = v0 / 2;
+            while v >= 4 {
+                if naive_cells_admit(site, v) {
+                    let sv = at(v);
+                    if vec_takes(site, gpu, rungs, v, sv) {
+                        return sv;
+                    }
+                }
+                v /= 2;
+            }
+        }
     }
-    .unwrap_or_else(|| at(1))
+    at(1)
 }

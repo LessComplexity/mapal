@@ -345,8 +345,9 @@ pub(crate) fn window_fit(
     if !admit {
         return None;
     }
+    let priced = profile.priced();
     let one_per_sm = (gpu.max_threads_per_sm / NAIVE_THREADS).min(gpu.max_blocks_per_sm);
-    let naive = profile
+    let naive = priced
         .site_ns(&win_shape(
             site,
             1,
@@ -390,7 +391,7 @@ pub(crate) fn window_fit(
                 blocks_per_sm: per_sm,
             };
             let lsu = win_wavefronts(site, &s, r, v, gpu.warp);
-            let key = match profile.site_ns(&win_shape(site, r, v, lsu, per_sm, site.k)) {
+            let key = match priced.site_ns(&win_shape(site, r, v, lsu, per_sm, site.k)) {
                 Some(c) => rank(&c),
                 None => (w.loads as f64 / (r * v) as f64, 0.0),
             };

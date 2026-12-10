@@ -145,6 +145,9 @@ pub(super) fn plan_line(
     if l.kg > 1 {
         f += &format!(" kg={}", l.kg);
     }
+    if let Some(w) = l.warp {
+        f += &format!(" warp={}x{}x{}", w.rows, w.vec, w.unroll);
+    }
     if let Some(m) = l.mma {
         f += &format!(
             " mt={} nt={} warps_x={} warps_y={} bk={} stages={} blocks_per_sm={}",
@@ -296,7 +299,17 @@ pub(super) fn plan_line(
     // `cells · e_b` a thread), and the part's knee.
     if kind == "naive" && streaming(site, gpu) {
         let grid = l.gx * l.gy * s;
-        let fly = grid * NAIVE_THREADS * NAIVE_UNROLL * l.cells * site.b.elem_bytes(&site.elem);
+        let fly = match l.warp {
+            Some(w) => {
+                grid * (l.block / gpu.warp.max(1))
+                    * w.rows
+                    * w.unroll
+                    * gpu.warp
+                    * w.vec
+                    * site.b.elem_bytes(&site.elem)
+            }
+            None => grid * NAIVE_THREADS * NAIVE_UNROLL * l.cells * site.b.elem_bytes(&site.elem),
+        };
         f += &format!(
             " cells={} fly_sm={} knee={}",
             l.cells,

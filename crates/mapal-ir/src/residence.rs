@@ -102,7 +102,43 @@ impl CategoryIr {
                 .filter_map(|&m| lup.position(m))
                 .collect();
             let entry = self.in_edges(o).is_empty();
-            if made.is_empty() && !entry {
+            // Array fields projected/indexed out of a file `Read` or input
+            // product (e.g. `model.layers[i].down`) hold real bytes even
+            // though `Proj`/`Index` itself writes none.
+            let projected_root = if made.is_empty() && !entry {
+                let mut cur = o;
+                let mut ok = false;
+                for _ in 0..32 {
+                    match self.in_edges(cur) {
+                        [] => {
+                            ok = true;
+                            break;
+                        }
+                        [m] => match self.morphisms[*m].op {
+                            Operation::Proj { .. } => {
+                                cur = self.morphisms[*m].source;
+                            }
+                            Operation::Index => {
+                                let Some(src) = self.pair_slot_source(self.morphisms[*m].source, 0)
+                                else {
+                                    break;
+                                };
+                                cur = src;
+                            }
+                            Operation::Read => {
+                                ok = true;
+                                break;
+                            }
+                            _ => break,
+                        },
+                        _ => break,
+                    }
+                }
+                ok
+            } else {
+                false
+            };
+            if made.is_empty() && !entry && !projected_root {
                 continue;
             }
             let birth = made.iter().copied().min().unwrap_or(0);

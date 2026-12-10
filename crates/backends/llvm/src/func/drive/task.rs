@@ -21,9 +21,46 @@ impl<'a> FnEmit<'a> {
         move_panel: MovePanel,
         profile: &'static TargetProfile,
         outer_pack: bool,
+        split_fold: Option<&SplitFoldInfo>,
         arms: crate::GpuArms,
         par: &std::rc::Rc<super::super::frame::ParOrder>,
     ) -> String {
+        if let Some(info) = split_fold {
+            let mut slice = FnEmit::new(
+                ir, f, fnames, strings, attrs, tiling, packing, contract, order, kc_nest,
+                move_panel, profile,
+            );
+            slice.gpu_arms = arms;
+            slice.par = Some(par.clone());
+            slice.guard_flavor = GuardFlavor::Task;
+            slice.split_range = true;
+            slice.prepare_storage();
+            slice.frame = Some(frame.clone());
+            slice.emit_fold_slice(info);
+            slice.line("ret void");
+            let fold_fn = format!(
+                "define internal void @task{task_id}_fold(i64 %lo, i64 %hi, ptr %frame) {{\nentry:\n{}{}{}}}\n",
+                slice.allocas, slice.frame_geps, slice.body
+            );
+
+            let mut combine = FnEmit::new(
+                ir, f, fnames, strings, attrs, tiling, packing, contract, order, kc_nest,
+                move_panel, profile,
+            );
+            combine.gpu_arms = arms;
+            combine.par = Some(par.clone());
+            combine.guard_flavor = GuardFlavor::Task;
+            combine.prepare_storage();
+            combine.frame = Some(frame.clone());
+            combine.emit_fold_combine(info);
+            combine.line("ret void");
+            let combine_fn = format!(
+                "define internal void @task{task_id}(i64 %lo, i64 %hi, ptr %frame) {{\nentry:\n{}{}{}}}\n",
+                combine.allocas, combine.frame_geps, combine.body
+            );
+            return format!("{fold_fn}\n{combine_fn}");
+        }
+
         if let TaskKind::Split { site: m, n } = &task.kind
             && let Some(site) = tiling
                 .then(|| ir.tile_plan(f))

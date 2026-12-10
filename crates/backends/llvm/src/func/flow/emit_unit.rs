@@ -37,7 +37,7 @@ impl<'a> FnEmit<'a> {
         // kernel-merging: where each value's bytes live decides their rate.
         let res = self.ir.residence_plan(self.f);
         let in_dram = crate::place::residence::backing_reads(self.profile, &res);
-        let at = |o: ObjectId| match in_dram(o, gpu.l2_bytes) {
+        let at = |o: ObjectId| match in_dram(o, gpu.l2_keep_bytes()) {
             true => d.dram_bytes_per_ns.max(1) as f64,
             false => d.l2_bytes_per_ns.max(1) as f64,
         };

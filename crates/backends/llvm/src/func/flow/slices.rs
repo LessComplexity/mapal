@@ -102,7 +102,7 @@ impl<'a> FnEmit<'a> {
             .sum();
         let res = self.ir.residence_plan(self.f);
         let in_dram = crate::place::residence::backing_reads(self.profile, &res);
-        let dram = gmem.iter().any(|&o| in_dram(o, gpu.l2_bytes));
+        let dram = gmem.iter().any(|&o| in_dram(o, gpu.l2_keep_bytes()));
         let rate = match dram {
             true => d.dram_bytes_per_ns,
             false => d.l2_bytes_per_ns,
@@ -210,7 +210,10 @@ impl<'a> FnEmit<'a> {
             Some((launch + work, launches))
         };
         let one = time(1)?.0;
-        let best = (1..=6)
+        // Derive slice ceiling from `gpu.sms` (up to 256, matching max block
+        // lanes) rather than capping at 64 (which starves 84–132 SM GPUs).
+        let max_exp = gpu.sms.next_power_of_two().trailing_zeros().clamp(6, 8);
+        let best = (1..=max_exp)
             .map(|e| 1u64 << e)
             // A slice of at least a warp of cells.
             .filter(|&s| fits(s) && exts.iter().all(|&e| e / s >= gpu.warp))

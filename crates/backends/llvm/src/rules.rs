@@ -237,14 +237,28 @@ pub const SPLIT_RATE_PM: u64 = 1600;
 /// bf16x2n tiles (matrix-bound: 11.3 SASS slots an `HMMA` against its 32
 /// clocks a scheduler, `issue_pm` 375) were refused while they ran the
 /// prompt's projections 1.12–1.48× faster (`--gpu-on=split-tile`).
+/// Matrix-pipe-bound split margin (per mille) when `issue_pm <= 1000` (zero
+/// issue-slot estimation uncertainty): clears every pipe-bound `bf16x2n`
+/// winner (RTX 3090 `1.47`, RTX 5080 `1.64`, RTX 4090 `1.98`) while refusing
+/// pipe-bound losers (GeForce `tf32x3` `0.55`, `bf16x3n` `0.98–1.09`, peak
+/// `1.00`). Issue-bound tiles (`issue_pm > 1000`, where realized SASS slots
+/// can exceed `split_issue_pm` by ~25%, e.g. A100 `tf32x3` at `1.454`) keep
+/// [`SPLIT_RATE_PM`].
+pub const SPLIT_RATE_PIPE_PM: u64 = 1400;
+
 pub fn split_rate_pays(
     g: &Gpu,
     op: &crate::profile::MatrixOp,
     products: u64,
     issue_pm: u64,
 ) -> bool {
+    let margin = if issue_pm <= 1000 {
+        SPLIT_RATE_PIPE_PM
+    } else {
+        SPLIT_RATE_PM
+    };
     g.matrix_flops_per_ns(op) * 1_000_000 / issue_pm.max(1000)
-        >= SPLIT_RATE_PM * products * g.ffma_tile_flops_per_ns()
+        >= margin * products * g.ffma_tile_flops_per_ns()
 }
 
 /// tensor-cores-2 `split-issue`: issue slots a split tile spends a k-step

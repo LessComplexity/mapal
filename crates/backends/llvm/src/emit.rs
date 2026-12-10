@@ -598,6 +598,41 @@ pub(super) fn emit_module(
         String::new()
     };
     out.push_str(&emit_main_wrapper(ir, &prologue));
+    // Parallel CPU fold loops: derive vector interleave count from host
+    // `vec_regs` (8 on 32-reg AVX-512/NEON, 4 on 16-reg) + 4x unroll so
+    // runtime-bounded slices match constant-trip SIMD ILP, and keep the tiny
+    // cache-line-strided combine loop scalar (avoiding microcoded vgatherdps).
+    if out.contains("!@HOST_FOLD_LOOP@") || out.contains("!@HOST_COMBINE_LOOP@") {
+        let ic = (profile.vec_regs / 4).clamp(4, 8);
+        let mut md = String::from("\n");
+        let mut next = 0u32;
+        let (md_ic, md_unroll, md_novec) = (next, next + 1, next + 2);
+        next += 3;
+        md.push_str(&format!(
+            "!{md_ic} = !{{!\"llvm.loop.interleave.count\", i32 {ic}}}\n"
+        ));
+        md.push_str(&format!(
+            "!{md_unroll} = !{{!\"llvm.loop.unroll.count\", i32 4}}\n"
+        ));
+        md.push_str(&format!(
+            "!{md_novec} = !{{!\"llvm.loop.vectorize.enable\", i1 false}}\n"
+        ));
+        while let Some(pos) = out.find("!@HOST_FOLD_LOOP@") {
+            let id = next;
+            next += 1;
+            out.replace_range(pos..pos + "!@HOST_FOLD_LOOP@".len(), &format!("!{id}"));
+            md.push_str(&format!(
+                "!{id} = distinct !{{!{id}, !{md_ic}, !{md_unroll}}}\n"
+            ));
+        }
+        while let Some(pos) = out.find("!@HOST_COMBINE_LOOP@") {
+            let id = next;
+            next += 1;
+            out.replace_range(pos..pos + "!@HOST_COMBINE_LOOP@".len(), &format!("!{id}"));
+            md.push_str(&format!("!{id} = distinct !{{!{id}, !{md_novec}}}\n"));
+        }
+        out.push_str(&md);
+    }
     // A device body's nested bodies are the host's text (generic-fusion
     // natural forms: a fold inside a cell), carried with the epilogues'.
     let nested: Vec<mapal_ir::FuncId> = gens

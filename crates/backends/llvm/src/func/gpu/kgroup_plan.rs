@@ -56,7 +56,11 @@ pub(crate) fn kgroup_fit(site: &TileSite, profile: &TargetProfile, l: &Launch, f
     };
     let cells = site.rows * site.c;
     let window = site.a.ksplit.is_some() || site.b.ksplit.is_some() || radix_whole(site);
-    let one_cell = l.tiled.is_none() && l.mma.is_none() && l.wgmma.is_none() && l.win.is_none();
+    let one_cell = l.tiled.is_none()
+        && l.mma.is_none()
+        && l.wgmma.is_none()
+        && l.win.is_none()
+        && l.warp.is_none();
     let warps = cell_blocks(site, 1) * NAIVE_THREADS.div_ceil(gpu.warp);
     let forced = gpu.geom.kg;
     let admit = l.rungs.k_groups

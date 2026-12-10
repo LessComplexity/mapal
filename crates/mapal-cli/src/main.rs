@@ -5,9 +5,10 @@
 //! It makes no codegen decision: every optimization in its output is derived
 //! inside `mapal-backend-llvm` from the IR artifacts against the named
 //! `TargetProfile`. The CLI routes `EmitOpts` (the shared emitter flags, so
-//! every rung's OFF arm is reachable here) and runs the toolchain; the one
-//! toolchain parameter that depends on the machine, the device unit's
-//! `-mcpu`, is read from the profile's GPU facts.
+//! every rung's OFF arm is reachable here) and runs the toolchain; the
+//! toolchain parameters that depend on the machine — the device unit's
+//! `-mcpu`, and the host unit's native ISA / cache-line loop alignment — are
+//! read from the profile's facts.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -354,6 +355,33 @@ fn cc() -> Command {
     Command::new(env("CC").unwrap_or_else(|| "clang".into()))
 }
 
+/// Host clang flags derived from the resolved host profile (`<gpu>+<host>` or
+/// `<host>`):
+/// - On `native`, pass the native ISA flag (`-march=native` on x86_64,
+///   `-mcpu=native` on aarch64) so clang lowers the wide vectors the backend
+///   emitted for the native host profile (e.g. AVX-512) instead of falling
+///   back to baseline SSE2. LLVM IR carries explicit fast-math / `llvm.fma`
+///   markers per face, so `--exact` remains uncontracted.
+/// - Pass `-falign-loops=<line>` from the host profile's `l1d.line_bytes`
+///   (capped at 64B fetch/cache line) to remove link-layout loop alignment
+///   cliffs (17–20% on single-thread gather).
+fn host_cc_flags(cmd: &mut Command, profile: &str) {
+    let host = profile.rsplit('+').next().unwrap_or(profile);
+    if host == "native" {
+        #[cfg(target_arch = "x86_64")]
+        cmd.arg("-march=native");
+        #[cfg(target_arch = "aarch64")]
+        cmd.arg("-mcpu=native");
+    }
+    if let Some(line) = resolve_profile(host)
+        .and_then(|p| p.l1d)
+        .map(|l| l.line_bytes)
+        .filter(|&b| b.is_power_of_two() && b >= 16)
+    {
+        cmd.arg(format!("-falign-loops={}", line.min(64)));
+    }
+}
+
 /// `$LLVM/<name>` (bundle.sh's convention), else `<name>` on PATH.
 fn llvm_tool(name: &str) -> Command {
     Command::new(env("LLVM").map_or(name.into(), |d| Path::new(&d).join(name)))
@@ -452,7 +480,9 @@ fn build(a: &Args, ir: &CategoryIr, exe: &Path) -> Res<(&'static str, Option<Pat
         }
         let (obj, gpu_c) = (side(exe, ".o"), side(exe, ".mapal_gpu.c"));
         let mut c = cc();
-        c.args(["-O2", "-c", quiet]).arg(&host).arg("-o").arg(&obj);
+        c.args(["-O2", "-c", quiet]);
+        host_cc_flags(&mut c, em.profile);
+        c.arg(&host).arg("-o").arg(&obj);
         remarks(&mut c, exe, "clang");
         sh(a, c, "set CC=<clang>")?;
         write(&gpu_c, include_str!("../../mapal-rt/gpu/mapal_gpu.c"))?;
@@ -470,7 +500,9 @@ fn build(a: &Args, ir: &CategoryIr, exe: &Path) -> Res<(&'static str, Option<Pat
         link.arg(format!("-L{}", cuda.join("lib64/stubs").display()));
         link.args(["-lcuda", "-lpthread", "-ldl", "-lm"]);
     } else {
-        link.args(["-O2", quiet]).arg(&host).arg(&rt);
+        link.args(["-O2", quiet]);
+        host_cc_flags(&mut link, em.profile);
+        link.arg(&host).arg(&rt);
         remarks(&mut link, exe, "clang");
     }
     if let Some(ld) = env("MAPAL_LD") {

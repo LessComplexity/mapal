@@ -424,10 +424,10 @@ pub(crate) use self::cell_kernels::{
 };
 use self::cell_kernels::{DEVICE_TRAP, kernel_symbol, site_fold};
 pub(crate) use self::combine_plan::{
-    BULK_BAR_BYTES, bulk_stage, cell_blocks, naive_cells_admit, vec_fit, ws_tensors,
+    BULK_BAR_BYTES, bulk_stage, cell_blocks, naive_cells_admit, ws_tensors,
 };
 use self::combine_plan::{
-    combine, kvec_b, kvec_swizzle, panel_regs, prefetch_depth, staged_fits, streaming, vec_takes,
+    combine, kvec_b, kvec_swizzle, panel_regs, prefetch_depth, staged_fits, streaming, vec_pick,
     vector_a, vector_b,
 };
 pub(crate) use self::device_text::device_module;
@@ -450,7 +450,8 @@ pub(crate) use self::kgroup_plan::{kgroup_fit, kgroup_launch};
 use self::launch_lines::{KERNEL_RUNGS, k_fill, plan_line};
 pub(crate) use self::launch_lines::{fill_grid, launch_in, launch_in_rules};
 pub(crate) use self::launch_rules::{
-    Arithmetic, Combine, Launch, hybrid_tag, launch, launch_split, zero_bytes,
+    Arithmetic, Combine, Launch, WarpGemv, hybrid_tag, launch, launch_split, warp_admits,
+    zero_bytes,
 };
 use self::mma_plan::mma_combine;
 pub(crate) use self::mma_plan::mma_walk;

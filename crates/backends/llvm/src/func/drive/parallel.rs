@@ -263,6 +263,21 @@ impl<'a> FnEmit<'a> {
             .enumerate()
             .map(|(k, (task_id, ..))| (*task_id, plan.tasks.len() + k))
             .collect();
+        let split_folds: Vec<SplitFoldInfo> = plan
+            .tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(task_id, task)| host.split_fold_info(task_id, task))
+            .collect();
+        let fold_task_of: std::collections::HashMap<usize, usize> = split_folds
+            .iter()
+            .enumerate()
+            .map(|(k, info)| (info.task_id, plan.tasks.len() + packed_sites.len() + k))
+            .collect();
+        let split_fold_by_task: std::collections::HashMap<usize, SplitFoldInfo> = split_folds
+            .iter()
+            .map(|info| (info.task_id, info.clone()))
+            .collect();
         // clock-order: a pack is its site's own work, so it keeps the site's
         // clock order — held to the site's fence (`Task::fence`: the last
         // host loop or call reading the clock that the site's work is
@@ -290,10 +305,24 @@ impl<'a> FnEmit<'a> {
                 }
             }
         }
+        let mut held_folds: Vec<usize> = Vec::new();
+        for info in &split_folds {
+            let fold_id = fold_task_of[&info.task_id];
+            let site = &plan.tasks[info.task_id];
+            if let Some(at) = site.fence.or(site.release).filter(|_| hold) {
+                held_folds.push(fold_id);
+                let emit = host.host.as_mut().expect("host emit");
+                emit.released
+                    .entry(fence_of(at))
+                    .expect("live key")
+                    .or_default()
+                    .push(fold_id);
+            }
+        }
 
         host.line(format!(
             "%h = call ptr @mapal_par_begin(i32 {})",
-            plan.tasks.len() + packed_sites.len()
+            plan.tasks.len() + packed_sites.len() + split_folds.len()
         ));
         for (task_id, task) in plan.tasks.iter().enumerate() {
             let (kind, n) = match &task.kind {
@@ -376,11 +405,22 @@ impl<'a> FnEmit<'a> {
                     .as_ref()
                     .and_then(|plan| plan.sites.get(*site))
                     .map_or_else(
-                        // cpu-track `move-nest`: whole move panels a slice; panels
-                        // share nothing across a slice boundary, so cutting finer
-                        // is free and gives stealing something to steal (the
-                        // `Invariant` reuse's four pieces a lane, `slice_sizing`).
-                        || host.move_quantum(*site, n).map_or((0, 0), |q| (q, 4)),
+                        || {
+                            if let Some(rf) = host.ir.row_fold(host.f).get(*site) {
+                                // Each row independently folds `rf.k` elements:
+                                // size the minimum slice to ~4096 elements (1
+                                // row when k >= 4096) rather than falling back
+                                // to GRAIN = 4096 rows (which ran <=4096-row
+                                // folds as 1 serial slice).
+                                ((4096 / rf.k.max(1)).max(1), 4)
+                            } else {
+                                // cpu-track `move-nest`: whole move panels a slice; panels
+                                // share nothing across a slice boundary, so cutting finer
+                                // is free and gives stealing something to steal (the
+                                // `Invariant` reuse's four pieces a lane, `slice_sizing`).
+                                host.move_quantum(*site, n).map_or((0, 0), |q| (q, 4))
+                            }
+                        },
                         |site| host.slice_sizing(site),
                     ),
                 (TaskKind::Seq { .. }, _) => (0, 0),
@@ -491,6 +531,24 @@ impl<'a> FnEmit<'a> {
                 plan.tasks[*task_id].rank
             ));
         }
+        for info in &split_folds {
+            let fold_id = fold_task_of[&info.task_id];
+            host.line(format!(
+                "call void @mapal_par_task(ptr %h, i32 {fold_id}, i32 1, ptr @task{}_fold, i64 {}, i32 {}, i64 {}, i32 1, i32 {})",
+                info.task_id, info.k, plan.tasks[info.task_id].rank, info.quantum, info.width
+            ));
+            if !host.gpu_arms.off.place_desc
+                && profile.dispatch.is_some_and(|c| c.lanes >= 2)
+                && info.ns > 0
+            {
+                host.line(format!(
+                    "call void @mapal_par_place(ptr %h, i32 {fold_id}, i64 {}, i64 {}, i32 {})",
+                    info.ns,
+                    info.live_bytes,
+                    u32::from(info.compute)
+                ));
+            }
+        }
         for (task_id, task) in plan.tasks.iter().enumerate() {
             if task.pinned {
                 host.line(format!("call void @mapal_par_pin(ptr %h, i32 {task_id})"));
@@ -504,12 +562,27 @@ impl<'a> FnEmit<'a> {
         for pack_id in &held_packs {
             host.line(format!("call void @mapal_par_hold(ptr %h, i32 {pack_id})"));
         }
+        for fold_id in &held_folds {
+            host.line(format!("call void @mapal_par_hold(ptr %h, i32 {fold_id})"));
+        }
         for (after, task) in plan.tasks.iter().enumerate() {
             for &before in &task.deps {
                 host.line(format!(
                     "call void @mapal_par_dep(ptr %h, i32 {before}, i32 {after})"
                 ));
             }
+        }
+        for info in &split_folds {
+            let fold_id = fold_task_of[&info.task_id];
+            for &before in &plan.tasks[info.task_id].deps {
+                host.line(format!(
+                    "call void @mapal_par_dep(ptr %h, i32 {before}, i32 {fold_id})"
+                ));
+            }
+            host.line(format!(
+                "call void @mapal_par_dep(ptr %h, i32 {fold_id}, i32 {})",
+                info.task_id
+            ));
         }
         for (task_id, ..) in &packed_sites {
             let pack_id = pack_task_of[task_id];
@@ -627,6 +700,7 @@ impl<'a> FnEmit<'a> {
                 move_panel,
                 profile,
                 pack_task_of.contains_key(&task_id),
+                split_fold_by_task.get(&task_id),
                 arms,
                 &par,
             ));

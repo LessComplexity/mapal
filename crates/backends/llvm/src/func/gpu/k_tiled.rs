@@ -65,15 +65,17 @@ impl Kernel<'_> {
         let col0 = self.op("mul", &bx, bn);
         let smem = "@mapal_smem";
         let streamed = g.stages >= 2;
-        // ADR-0043: a `cp.async` copy cannot widen: a streamed narrow `b`
-        // panel stays narrow in shared memory (`narrow-async`), read and
-        // widened per fragment; a narrow `a` is register-staged.
-        assert!(
-            !(streamed && s.a.narrow.is_some()),
-            "a narrow `a` panel is register-staged"
-        );
-        let nb = s.b.narrow.filter(|_| streamed);
         let kmaj = g.kmajor && !self.col;
+        // ADR-0043: a `cp.async` copy cannot widen: a streamed narrow `b`
+        // panel (or k-major narrow `a` panel) stays narrow in shared memory
+        // (`narrow-async`), read and widened per fragment; a transposed narrow
+        // `a` panel is register-staged.
+        assert!(
+            !(streamed && s.a.narrow.is_some() && !kmaj),
+            "a non-kmajor narrow `a` panel is register-staged"
+        );
+        let na = s.a.narrow.filter(|_| streamed && kmaj);
+        let nb = s.b.narrow.filter(|_| streamed);
         let sa = panel_sa(&g, kmaj);
         let bs_off = g.a_elems();
         let stage_elems = g.stage_elems();
@@ -350,6 +352,27 @@ impl Kernel<'_> {
                 let so = so.to_string();
                 for (p, (gsrc, goff, sdst, soff)) in a_src.iter().enumerate() {
                     let gi = gidx(k, ra, &a_kc, p, gsrc, *goff, &k0, &ka);
+                    // `narrow-async` for k-major `a`: packed narrow from byte 0
+                    // of the stage (`so` f32 elements = `so * (4 / e)` narrow).
+                    if let Some(n) = na {
+                        let nt = crate::narrow::llvm_ty(n);
+                        let gp = k.gep_ty(1, nt, "%a", &gi);
+                        let si = k.op("add", sdst, &so);
+                        let si = k.plus(si, *soff);
+                        let ni = match n.bytes() {
+                            2 => k.op("add", &si, &so),
+                            e => {
+                                let c = k.op("mul", &so, 4 / e - 1);
+                                k.op("add", &si, &c)
+                            }
+                        };
+                        let sp = k.gep_ty(3, nt, smem, &ni);
+                        k.line(format!(
+                            "call void @llvm.nvvm.cp.async.ca.shared.global.{}(ptr addrspace(3) {sp}, ptr addrspace(1) {gp})",
+                            lanes * n.bytes()
+                        ));
+                        continue;
+                    }
                     let gp = k.gep(1, "%a", &gi);
                     let si = k.op("add", sdst, &so);
                     let si = k.plus(si, *soff);
@@ -640,11 +663,39 @@ impl Kernel<'_> {
                 let r = self.op("add", &a_frag0, (i / aw) * a_chunk + i % aw);
                 let r = self.op("mul", &r, sa);
                 let si = self.op("add", &r, &k0);
-                let sp = self.gep(3, smem, &si);
-                let x = self.tmp();
-                self.line(format!(
-                    "{x} = load {vt}, ptr addrspace(3) {sp}, align {GPU_VEC_BYTES}"
-                ));
+                let x = if let Some(nf) = na {
+                    let nt = crate::narrow::llvm_ty(nf);
+                    let nwt = format!("<{lanes} x {nt}>");
+                    let ni = match nf.bytes() {
+                        2 => self.op("add", &si, &cbase),
+                        eb => {
+                            let c = self.op("mul", &cbase, 4 / eb - 1);
+                            self.op("add", &si, &c)
+                        }
+                    };
+                    let sp = self.gep_ty(3, nt, smem, &ni);
+                    let (y, x) = (self.tmp(), self.tmp());
+                    self.line(format!(
+                        "{y} = load {nwt}, ptr addrspace(3) {sp}, align {}",
+                        lanes * nf.bytes()
+                    ));
+                    let tt = if nf.bytes() == 1 {
+                        self.tmp()
+                    } else {
+                        String::new()
+                    };
+                    for l in crate::narrow::widen_lines(nf, &nwt, &y, &vt, &x, &tt) {
+                        self.line(l);
+                    }
+                    x
+                } else {
+                    let sp = self.gep(3, smem, &si);
+                    let x = self.tmp();
+                    self.line(format!(
+                        "{x} = load {vt}, ptr addrspace(3) {sp}, align {GPU_VEC_BYTES}"
+                    ));
+                    x
+                };
                 let row: Vec<String> = (0..lanes)
                     .map(|j| {
                         let y = self.tmp();

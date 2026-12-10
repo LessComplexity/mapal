@@ -200,6 +200,12 @@ struct FrameLayout {
     fields: SecondaryMap<ObjectId, FrameField>,
     order: Vec<ObjectId>,
     packed: SecondaryMap<MorphismId, PackedField>,
+    /// Parallel regroupable CPU folds: cache-line-padded partial arrays
+    /// `[blocks x [stride x acc_llt]]` placed after `packed` and aligned to
+    /// the host cache line so sibling slices never false-share.
+    fold_partials: SecondaryMap<MorphismId, FoldPartialField>,
+    fold_partial_order: Vec<MorphismId>,
+    fold_partial_pad: u64,
     /// cpu-track `line-align`: `[p x i8]` padding before `order[i]` (0 = none),
     /// so every bulk array starts on a cache line; empty = no padding.
     pads: Vec<u64>,
@@ -221,6 +227,16 @@ impl FrameLayout {
             fields.push(self.fields[*o].llt.clone());
         }
         fields.extend((0..self.packed.len()).map(|_| "ptr".to_owned()));
+        if self.fold_partial_pad > 0 {
+            fields.push(format!("[{} x i8]", self.fold_partial_pad));
+        }
+        for &m in &self.fold_partial_order {
+            let fp = &self.fold_partials[m];
+            fields.push(format!(
+                "[{} x [{} x {}]]",
+                fp.blocks, fp.stride, fp.acc_llt
+            ));
+        }
         format!("{{ {} }}", fields.join(", "))
     }
 
@@ -233,6 +249,14 @@ impl FrameLayout {
 struct PackedField {
     index: u32,
     ordinal: u32,
+}
+
+#[derive(Clone)]
+struct FoldPartialField {
+    index: u32,
+    acc_llt: String,
+    blocks: u64,
+    stride: u64,
 }
 
 #[derive(Clone)]

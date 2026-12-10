@@ -7,6 +7,29 @@ use super::*;
 mod parallel;
 mod task;
 
+/// Metadata for a regroupable CPU whole `Fold` split into a parallel partial
+/// pass (`@task{id}_fold`) and a tiny scalar combine (`@task{id}`).
+#[derive(Clone)]
+pub(in crate::func) struct SplitFoldInfo {
+    pub(in crate::func) task_id: usize,
+    pub(in crate::func) site: MorphismId,
+    pub(in crate::func) body: FuncId,
+    pub(in crate::func) captures: u32,
+    pub(in crate::func) op: mapal_ir::RowFoldOp,
+    pub(in crate::func) acc_ty: mapal_ir::Ty,
+    pub(in crate::func) acc_llt: String,
+    pub(in crate::func) k: u64,
+    pub(in crate::func) quantum: u64,
+    pub(in crate::func) blocks: u64,
+    pub(in crate::func) stride: u64,
+    pub(in crate::func) ns: u64,
+    pub(in crate::func) live_bytes: u64,
+    pub(in crate::func) compute: bool,
+    pub(in crate::func) width: u64,
+}
+
+const MAX_FOLD_BLOCKS: u64 = 64;
+
 /// `(kind, width)` a split of serial `ns` registers under the profile's
 /// per-lane wave ([`crate::profile::DispatchCost::width`]): one lane is
 /// `kind = 0` (inline), the whole pool `width = 0`; without the fact `(1, 0)`,
@@ -136,6 +159,15 @@ impl<'a> FnEmit<'a> {
             // Each operand's distinct elements (a window's run, not its taps).
             return Some(crate::profile::site_bytes(r, true));
         }
+        if let Some(rf) = self.ir.row_fold(self.f).get(*site) {
+            let elem = crate::profile::elem_bytes(&rf.elem);
+            let read_elems = if rf.a.ci == 0 {
+                rf.k
+            } else {
+                n.saturating_mul(rf.k)
+            };
+            return Some(n.saturating_add(read_elems).saturating_mul(elem));
+        }
         // An array's leaf elements and their bytes (a pair's fields summed).
         fn flat(ty: &mapal_ir::Ty) -> (u64, u64) {
             match ty {
@@ -157,8 +189,9 @@ impl<'a> FnEmit<'a> {
         Some(bytes)
     }
 
-    /// A split task's `(flops, bytes)`: a tile site's record or a cell
-    /// site's (`cell_plan`), as [`Self::serial_ns`] prices them.
+    /// A split task's `(flops, bytes)`: a tile site's record, a row-fold
+    /// site's (`row_fold`), or a cell site's (`cell_plan`), as
+    /// [`Self::serial_ns`] prices them.
     fn task_work(&self, task: &mapal_ir::Task) -> Option<(u64, u64)> {
         let TaskKind::Split { site, n } = &task.kind else {
             return None;
@@ -167,6 +200,13 @@ impl<'a> FnEmit<'a> {
             (
                 2u64.saturating_mul(*n).saturating_mul(record.k),
                 crate::profile::tile_bytes(record.rows, record.c, record.k, &record.elem),
+            )
+        } else if let Some(rf) = self.ir.row_fold(self.f).get(*site) {
+            let elem = crate::profile::elem_bytes(&rf.elem);
+            (
+                n.saturating_mul(rf.k.max(1)),
+                n.saturating_mul(rf.k.saturating_add(1))
+                    .saturating_mul(elem),
             )
         } else {
             let cells = self.ir.cell_plan(self.f);
@@ -183,6 +223,158 @@ impl<'a> FnEmit<'a> {
             )
         };
         Some(work)
+    }
+
+    /// Whether a non-pinned `Seq` task holding a single regroupable `Fold`
+    /// should split into a parallel slice reduction (`@task{id}_fold`) + scalar
+    /// combine (`@task{id}`).
+    ///
+    /// Derived purely from IR & machine facts:
+    /// - `step_algebra(body).regroup` proves associativity (`+`, `*`, running
+    ///   `max`/`min`) and exactness;
+    /// - `traps_where_written` / `reads_clock` guarantee trap- & effect-freedom;
+    /// - ADR-0040 order rules admit integer exact folds whenever order is not
+    ///   `Sequential` and float folds only under `Order::Free` (`gpu_arms.regroup`);
+    /// - `DispatchCost` roofline (`registration`) splits only when parallel
+    ///   dispatch beats 1-lane execution.
+    pub(in crate::func) fn split_fold_info(
+        &self,
+        task_id: usize,
+        task: &mapal_ir::Task,
+    ) -> Option<SplitFoldInfo> {
+        if task.pinned || !self.gpu_arms.regroup {
+            return None;
+        }
+        let TaskKind::Seq { morphisms } = &task.kind else {
+            return None;
+        };
+        let &[m] = morphisms.as_slice() else {
+            return None;
+        };
+        let morph = self.ir.morphism(m)?;
+        let Operation::Fold { body, captures } = morph.op else {
+            return None;
+        };
+        if self.ir.traps_where_written(m) || self.ir.reads_clock(m) {
+            return None;
+        }
+        let alg = self.ir.step_algebra(body);
+        let regroup = alg.regroup.as_ref()?;
+        if regroup.k < 4096 {
+            return None;
+        }
+        let allowed = if regroup.exact {
+            self.order != crate::Order::Sequential
+        } else {
+            self.order == crate::Order::Free
+        };
+        if !allowed {
+            return None;
+        }
+        let acc_ty = self.obj_ty(morph.target);
+        let (acc_llt, acc_bytes) = match &acc_ty {
+            mapal_ir::Ty::Float { bits: 32 } => ("float".to_owned(), 4u64),
+            mapal_ir::Ty::Float { bits: 64 } => ("double".to_owned(), 8u64),
+            mapal_ir::Ty::Int { bits: 32, .. } => ("i32".to_owned(), 4u64),
+            mapal_ir::Ty::Int { bits: 64, .. } => ("i64".to_owned(), 8u64),
+            _ => return None,
+        };
+        let src_ty = self.obj_ty(morph.source);
+        let arr_ty = src_ty.component_ty(captures + 1)?;
+        let elem_b = match arr_ty {
+            mapal_ir::Ty::Array { elem, .. } => crate::profile::elem_bytes(elem),
+            _ => return None,
+        };
+        let folded_obj = self.pair_source(morph.source, captures + 1);
+        let folded_elided_law = folded_obj.is_some_and(|o| {
+            self.elided_arrays.contains_key(o)
+                && self
+                    .elem_law(o)
+                    .is_some_and(|l| !matches!(l, ElemSrc::Load { .. }))
+        });
+        if folded_obj.is_some_and(|o| self.elided_arrays.contains_key(o)) && !folded_elided_law {
+            return None;
+        }
+        let mut foot_bytes = 0u64;
+        for edge in self.ir.footprint_plan(self.f).of(m) {
+            let b = self.ir.object(edge.producer).map_or(4, |o| match &o.ty {
+                mapal_ir::Ty::Array { elem, .. } => crate::profile::elem_bytes(elem),
+                leaf => crate::profile::elem_bytes(leaf),
+            });
+            foot_bytes = foot_bytes.saturating_add(edge.distinct.saturating_mul(b));
+        }
+        let base_bytes = if folded_elided_law {
+            regroup.k
+        } else {
+            regroup.k.saturating_mul(elem_b)
+        };
+        let bytes = foot_bytes.max(base_bytes).max(regroup.k);
+        let res = self.ir.residence_plan(self.f);
+        let live_bytes = bytes
+            .max(res.working_set(morph.target))
+            .max(folded_obj.map_or(0, |o| res.working_set(o)));
+        let flops = if alg.fma.is_empty() {
+            regroup.k
+        } else {
+            2u64.saturating_mul(regroup.k)
+        };
+        let (ns, compute, width) = match self.profile.dispatch {
+            Some(cost) if cost.lanes >= 2 => {
+                let ns =
+                    crate::profile::roofline_ns(flops, bytes, cost.flops_per_ns, cost.bytes_per_ns);
+                let (kind, w) = registration(self.profile, ns);
+                if kind == 0 {
+                    return None;
+                }
+                let compute = flops / cost.flops_per_ns.max(1) >= bytes / cost.bytes_per_ns.max(1);
+                (ns.max(1), compute, w)
+            }
+            Some(cost) => {
+                let ns =
+                    crate::profile::roofline_ns(flops, bytes, cost.flops_per_ns, cost.bytes_per_ns);
+                if ns < cost.dispatch_ns {
+                    return None;
+                }
+                (ns.max(1), false, 0)
+            }
+            None => {
+                if regroup.k < 65_536 {
+                    return None;
+                }
+                (0, false, 0)
+            }
+        };
+        let quantum = regroup
+            .k
+            .div_ceil(MAX_FOLD_BLOCKS)
+            .max(4096)
+            .next_multiple_of(64);
+        let blocks = regroup.k.div_ceil(quantum);
+        if blocks < 2 {
+            return None;
+        }
+        let line = self
+            .profile
+            .l1d
+            .map_or(64, |l| l.line_bytes.max(self.profile.vec_bytes));
+        let stride = (line / acc_bytes).max(1);
+        Some(SplitFoldInfo {
+            task_id,
+            site: m,
+            body,
+            captures,
+            op: regroup.op,
+            acc_ty,
+            acc_llt,
+            k: regroup.k,
+            quantum,
+            blocks,
+            stride,
+            ns,
+            live_bytes,
+            compute,
+            width,
+        })
     }
 
     /// The `width` a split task registers (mapal-rt `TaskDef::width`): the

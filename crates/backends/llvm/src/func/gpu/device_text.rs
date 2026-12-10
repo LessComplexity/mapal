@@ -525,6 +525,9 @@ pub(super) fn kernel_text(
         (None, Some(m), _) if m.fmt != MmaFmt::Tf32 => k.mma16(name, m),
         (None, Some(m), _) => k.mma(name, m),
         (None, None, Some(g)) => k.tiled(name, g),
+        (None, None, None) if l.warp.is_some() => {
+            k.naive_warp(name, l.block, l.warp.expect("warp"))
+        }
         (None, None, None) if l.win.is_some() && k.splitk == 1 && k.terms == 1 => {
             k.window_cells(name, l.block, l.win.expect("a window tile"))
         }

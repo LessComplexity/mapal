@@ -281,9 +281,14 @@ pub(crate) fn tile_plan(
         for (m, s) in ir.tile_plan_narrow(f).sites.iter() {
             let strided = s.a.clane > 1 || s.b.clane > 1;
             // model-ready `stride-lanes`: one row over a k-major `b` (a
-            // 1-row projection) shares no panel — its nest cell's warp a
-            // row reads `b` coalesced, the one-thread kernel `k` apart.
-            let lone_k_major = rungs.stride_lanes && row_group(s) == 1 && b_k_major(s);
+            // 1-row projection) shares no panel — keep it in the tile plan
+            // when `naive_warp` (`warp_admits`: free order, warp-vectorized
+            // `LDG.128` + `evict_first` + epilogue fusion) takes it; otherwise
+            // leave it to the nest cell's warp-a-row path.
+            let lone_k_major = rungs.stride_lanes
+                && row_group(s) == 1
+                && b_k_major(s)
+                && !warp_admits(s, profile, &rungs, arms.free);
             if s.post.is_none()
                 && !lone_k_major
                 && (rungs.lane_stride || !strided)

@@ -491,10 +491,18 @@ impl Kernel<'_> {
         stream: bool,
     ) -> String {
         let v = self.tmp();
-        if !stream || !matches!(bytes, 4 | 8 | 16) || align < bytes {
+        if !stream || !matches!(bytes, 2 | 4 | 8 | 16) || align < bytes {
             self.line(format!(
                 "{v} = load {ty}, ptr addrspace(1) {p}, align {align}"
             ));
+            return v;
+        }
+        if bytes == 2 {
+            let w = self.tmp();
+            self.line(format!(
+                "{w} = call i16 asm \"ld.global.cs.nc.u16 $0, [$1];\", \"=h,l\"(ptr addrspace(1) {p})"
+            ));
+            self.line(format!("{v} = bitcast i16 {w} to {ty}"));
             return v;
         }
         let n = bytes / 4;
