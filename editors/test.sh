@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Both editors' highlighting, language server and formatting.
+# All editors' highlighting, language server and formatting.
 # Build mapal-cli first (cargo build -p mapal-cli, or set MAPAL_BIN), and run
 # `npm install` in editors/vscode once (the real TextMate engine and the
 # language client's protocol stack).
@@ -9,7 +9,8 @@
 # is something to check, not to hope for: both are held to the class of every
 # token of editors/test/fixture.mapal (fixture.tokens.tsv, classes.tsv), the
 # same table the server's semantic tokens are tested against
-# (cargo test -p mapal-lsp).
+# (cargo test -p mapal-lsp). Zed's Tree-sitter grammar and queries are checked
+# against the same fixture and name lists.
 set -e
 cd "$(dirname "$0")/.."
 if [ ! -d editors/vscode/node_modules ]; then
@@ -25,3 +26,6 @@ node editors/vscode/test/grammar_test.js
 node editors/vscode/test/lsp_test.js
 node editors/vscode/test/format_test.js
 python3 editors/vscode/test/package_test.py
+echo
+echo "== zed"
+bash editors/zed/test/run.sh

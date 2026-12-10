@@ -97,6 +97,7 @@ pub fn place_with(flow: &Flow, m: &Machine, o: Opts) -> Map {
     let opts = PlaceOpts {
         seed: o.seed,
         one_worker: o.one_worker,
+        keep_stays: false,
     };
     let first = mapal_place::place_with(flow, m, &ends, &UnitClock, opts)
         .expect("a generated machine always has a map");

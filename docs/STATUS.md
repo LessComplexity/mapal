@@ -1,5 +1,16 @@
 # Mapal — Global Status
 
+## 2026-12-07 — Lean 4 mechanization, map soundness fixes, and ADR-0055 D5.3 core
+
+The machine-graph map formulation is mechanized in Lean 4 (`formal/mapal-place/`, 59 theorems, 0 `sorry`, standard axioms
+only, including zero-byte tokens/clock fences, CSE merging, `fuse` clock-gap characterization, and pipelined periodic
+loops), 8 checker/composition soundness bugs surfaced by the formalization are fixed with regression tests, and ADR-0055
+D5.3 core capabilities (`Renaming`/`Site::alias_ab`, time-aware stay freeing & earliest-hop placement, constructive
+`Map::tighten`, contention/cache-miss-aware `eval_map` + `place_best`, `PeriodicMap`, `schedule_to_map`) landed
+([place](components/place/STATUS.md), [evidence](../benches/results/evidence/local-rtx-5080/lean-soundness-d53.md)).
+An adaptive group-sequential ABBA benchmark harness (`benches/local/bench_ab.py`) replaced fixed-run timing. Shipped
+emission (`rules.rs:machine_place`) remains `false` and no shipped emitted program changed.
+
 ## 2026-12-05 — the machine graph and the map's laws
 
 ADR-0055's first two steps landed: one machine graph with no kinds, the CPU written on it, and the map's five laws as

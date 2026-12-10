@@ -36,6 +36,10 @@ pub struct Site {
     pub kcut: bool,
     pub fmts: Vec<Fmt>,
     pub warm: [bool; 2],
+    /// Whether operands `a` and `b` alias the same underlying input buffer
+    /// (e.g. `A · Aᵀ`): counts the shared input working set once under `(C1)`
+    /// (Lean `PMap.rename_valid`).
+    pub alias_ab: bool,
 }
 
 impl Site {
@@ -45,9 +49,12 @@ impl Site {
     /// Every operand and output byte once.
     pub fn bytes_once(&self) -> u64 {
         let b = self.batch.max(1);
-        b * (self.m * self.k * self.ea
-            + self.k * self.n * self.eb
-            + self.m * self.n * (self.eo + self.epi))
+        let inputs = if self.alias_ab {
+            (self.m * self.k * self.ea).max(self.k * self.n * self.eb)
+        } else {
+            self.m * self.k * self.ea + self.k * self.n * self.eb
+        };
+        b * (inputs + self.m * self.n * (self.eo + self.epi))
     }
 }
 

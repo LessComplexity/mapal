@@ -270,3 +270,47 @@ fn merging_commutes_with_the_map() {
     TWINS.floor(FLOOR);
     MERGED_ACT.floor(FLOOR);
 }
+
+#[test]
+fn fuse_and_merge_handle_zero_byte_tokens() {
+    use crate::exec::Fun;
+    use mapal_place::map::Flow;
+    // Producer writes v2 (8 B) reading token v0 (0 B) and data v1 (8 B);
+    // consumer reads v0 (0 B), v1 (8 B), and v2 (8 B), writes v3 (8 B).
+    // (Both ops read v1 so v1 stays alive across the fused interval [s_0, e_1).)
+    let m = crate::r#gen::hand(1, 1 << 20, 1 << 10);
+    let flow = Flow {
+        values: vec![
+            FlowValue { bytes: 0 },
+            FlowValue { bytes: 8 },
+            FlowValue { bytes: 8 },
+            FlowValue { bytes: 8 },
+        ],
+        ops: vec![
+            FlowOp {
+                reads: vec![0, 1],
+                writes: vec![2],
+                work: 2,
+            },
+            FlowOp {
+                reads: vec![0, 1, 2],
+                writes: vec![3],
+                work: 2,
+            },
+        ],
+    };
+    let p = Prog {
+        flow: flow.clone(),
+        funs: vec![Fun::Atom(1), Fun::Atom(2)],
+        names: vec![0, 1, 2, 3],
+    };
+    let ends = Ends::at(&flow, PlaceAt { place: 0, index: 0 });
+    let map = mapal_place::place(&flow, &m, &ends, &UnitClock, 0).unwrap();
+    let rw = fuse(&p, 0).expect("fusible");
+    let acted = rw
+        .act(&m, &p, &map)
+        .expect("fuse action must succeed when the shared read is a 0-byte token");
+    let vs = check(&rw.prog.flow, &m, &acted);
+    assert_eq!(law14(&vs), Vec::<&Violation>::new());
+    assert_eq!(execute(&rw.prog, &m, &acted), Ok(eval(&rw.prog)));
+}

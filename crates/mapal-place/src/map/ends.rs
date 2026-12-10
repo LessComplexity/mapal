@@ -7,7 +7,7 @@
 //! that knows better says so with [`Ends`]; [`check_ends`] adds that as a
 //! condition on the first and the last configuration.
 
-use super::{Flow, Map, Violation};
+use super::{CheckMode, Flow, Law, Map, Violation, check_with};
 use crate::graph::PlaceAt;
 use crate::machine::Machine;
 
@@ -69,9 +69,23 @@ pub fn check_ends(flow: &Flow, m: &Machine, map: &Map, ends: &Ends) -> Vec<Viola
         .iter()
         .any(|o| o.exec.level >= m.exec.len() || o.exec.index >= m.instances(o.exec.level))
         || !map.stays.iter().flatten().all(|s| place_ok(s.at))
+        || !map
+            .moves
+            .iter()
+            .all(|mv| place_ok(mv.from) && place_ok(mv.to))
+        || !ends.inputs.iter().all(|&q| place_ok(q))
+        || !ends.results.iter().all(|&q| place_ok(q))
     {
         return vec![Violation::Shape(
             "an executor or a place instance out of range".into(),
+        )];
+    }
+    if map.ops.iter().any(|o| o.end < o.start)
+        || map.stays.iter().flatten().any(|s| s.to < s.from)
+        || map.moves.iter().any(|mv| mv.end < mv.start)
+    {
+        return vec![Violation::Shape(
+            "an operation, stay, or move ends before it starts".into(),
         )];
     }
     let mut end: Vec<Option<PlaceAt>> = vec![None; flow.values.len()];
@@ -99,6 +113,64 @@ pub fn check_ends(flow: &Flow, m: &Machine, map: &Map, ends: &Ends) -> Vec<Viola
             .iter()
             .enumerate()
             .any(|(k, s)| ok[v][k] && s.at == home && s.from <= span && span <= s.to);
+        if !there {
+            bad.push(Violation::Lost { value: v });
+        }
+    }
+    bad
+}
+
+/// **Lean `PMap.Goes`:** full well-formedness (`WF`, Law 1, Law 4), `(B1)` on
+/// inputs, and `(B2)` at `map.dur()` on **every** result (including passthrough
+/// values that are both input and result). Law 5 is not required (it is a
+/// separate normal-form property, `Map::tighten`).
+pub fn check_goes(flow: &Flow, m: &Machine, map: &Map, ends: &Ends) -> Vec<Violation> {
+    let mut bad: Vec<Violation> = check_with(flow, m, map, CheckMode::Strict)
+        .into_iter()
+        .filter(|v| v.law() != Some(Law::Independence))
+        .collect();
+    if bad.iter().any(|v| v.law().is_none()) {
+        return bad;
+    }
+    let (ins, outs) = (flow.inputs(), flow.outputs());
+    let place_ok = |q: PlaceAt| q.place < m.places.len() && q.index < m.place_instances(q.place);
+    if ends.inputs.len() != ins.len()
+        || ends.results.len() != outs.len()
+        || !ends.inputs.iter().all(|&q| place_ok(q))
+        || !ends.results.iter().all(|&q| place_ok(q))
+    {
+        bad.push(Violation::Shape(format!(
+            "ends of {} inputs and {} results do not match flow ({} and {}) or machine",
+            ends.inputs.len(),
+            ends.results.len(),
+            ins.len(),
+            outs.len(),
+        )));
+        return bad;
+    }
+    let mut end: Vec<Option<PlaceAt>> = vec![None; flow.values.len()];
+    for (&v, &home) in ins.iter().zip(&ends.inputs) {
+        end[v] = Some(home);
+    }
+    let ok = from_ends(flow, m, map, &end);
+    for (&v, &home) in ins.iter().zip(&ends.inputs) {
+        if flow.values[v].bytes == 0 {
+            continue;
+        }
+        let there = map.stays[v].iter().any(|s| s.at == home && s.from == 0);
+        if !there || ok[v].iter().any(|&k| !k) {
+            bad.push(Violation::Misplaced { value: v });
+        }
+    }
+    let dur = map.dur();
+    for (&v, &home) in outs.iter().zip(&ends.results) {
+        if flow.values[v].bytes == 0 {
+            continue;
+        }
+        let there = map.stays[v]
+            .iter()
+            .enumerate()
+            .any(|(k, s)| ok[v][k] && s.at == home && s.from <= dur && dur <= s.to);
         if !there {
             bad.push(Violation::Lost { value: v });
         }

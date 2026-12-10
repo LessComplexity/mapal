@@ -120,6 +120,11 @@ fn build_sepia(n: usize) -> CategoryIr {
     b.seal(main).unwrap()
 }
 
+/// The runtime archive under a name no build removes (the uplifted one vanishes for a moment in every build).
+#[allow(dead_code)]
+#[path = "../../../mapal-rt/tests/common/rt_archive.rs"]
+mod rt_archive;
+
 fn rt_lib() -> PathBuf {
     static BUILD: Once = Once::new();
     BUILD.call_once(|| {
@@ -128,10 +133,10 @@ fn rt_lib() -> PathBuf {
             .status()
             .unwrap();
     });
-    PathBuf::from(format!(
+    rt_archive::stable(&PathBuf::from(format!(
         "{}/../../../target/debug/libmapal_rt.a",
         env!("CARGO_MANIFEST_DIR")
-    ))
+    )))
 }
 
 fn compile(ll: &str, opt: &str, dir: &std::path::Path) -> PathBuf {

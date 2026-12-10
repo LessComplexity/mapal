@@ -198,10 +198,14 @@ pub fn merge(pr: &Prog, a: usize, b: usize) -> Option<Rw> {
 }
 
 /// The stay of `v` that holds `[a, b)` at a place `x` reaches.
-fn reads_ok(m: &Machine, map: &Map, v: usize, x: ExecAt, a: Time, b: Time) -> bool {
+/// A zero-byte value has no stay and only orders (checked by producer end).
+fn reads_ok(f: &Flow, m: &Machine, map: &Map, v: usize, x: ExecAt, a: Time, b: Time) -> bool {
+    if f.values[v].bytes == 0 {
+        return true;
+    }
     map.stays[v]
         .iter()
-        .any(|s| s.from <= a && b <= s.to && m.reaches(x, s.at))
+        .any(|s| s.from <= a && if a == b { a < s.to } else { b <= s.to } && m.reaches(x, s.at))
 }
 
 impl Rw {
@@ -253,7 +257,7 @@ impl Rw {
                 let others = f.ops[*p].reads.iter().chain(&f.ops[*c].reads);
                 for &r in others.filter(|&&r| r != *v) {
                     let early = flow_producer_end(f, map, r).is_none_or(|e| e <= span.0);
-                    if !early || !reads_ok(m, map, r, op.exec, span.0, span.1) {
+                    if !early || !reads_ok(f, m, map, r, op.exec, span.0, span.1) {
                         return None;
                     }
                 }
@@ -270,7 +274,7 @@ impl Rw {
                         }
                         let at = map.ops[i];
                         let late = map.ops[*a].end > at.start;
-                        if late || !reads_ok(m, map, keep, at.exec, at.start, at.end) {
+                        if late || !reads_ok(f, m, map, keep, at.exec, at.start, at.end) {
                             return None;
                         }
                     }

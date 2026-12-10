@@ -620,3 +620,22 @@ fn graph_errors_print() {
         .contains("MoverTo")
     );
 }
+
+#[test]
+fn check_rejects_cache_whose_keep_per_instance_rounds_to_zero() {
+    // 4 cache instances sharing a cyclic keep of 3 bytes gives room(L2) == 0,
+    // breaking `room > 0` (Lean `Machine.room_pos`).
+    let mut m = mapped(DEVICE, 4, InstanceMap::Address { interleave: 64 });
+    let Mgmt::Cache(c) = &mut m.places[L2].mgmt else {
+        unreachable!()
+    };
+    c.keep.cyclic = Fact::measured(3, "tiny");
+    assert_eq!(m.room(L2), 0);
+    assert_eq!(
+        m.check(),
+        vec![GraphError::Zero {
+            what: ZeroKind::KeepPerInstance,
+            at: L2
+        }]
+    );
+}

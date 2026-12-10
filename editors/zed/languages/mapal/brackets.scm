@@ -1,0 +1,6 @@
+("(" @open ")" @close)
+("[" @open "]" @close)
+("{" @open "}" @close)
+(generic_params (size_bracket) @open (size_bracket) @close)
+(generic_arguments (size_bracket) @open (size_bracket) @close)
+("\"" @open "\"" @close)

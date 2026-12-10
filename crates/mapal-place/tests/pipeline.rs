@@ -208,6 +208,7 @@ fn q4_the_evaluator_over_primitives_is_monotone_and_admissible() {
                     kcut: true,
                     fmts: vec![Fmt::F32],
                     warm: [false, false],
+                    alias_ab: false,
                 };
                 let x0 = toy::schedule(tm, tn, tx, ty, bk, st, Traversal::Ordered { h: 1 });
                 if m % x0.bm() != 0 || n % x0.bn() != 0 || k % bk != 0 {

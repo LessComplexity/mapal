@@ -108,7 +108,7 @@ All numbers, how they were measured, and every engine: [`docs/performance/result
 ## Where it stands
 
 Working today: the language, an interpreter that defines it, a CPU backend, an NVIDIA GPU backend, and editor
-support for Neovim and VS Code. Next: a model of the hardware the compiler places programs on, an AMD backend, a
+support for Neovim, VS Code, and Zed. Next: a model of the hardware the compiler places programs on, an AMD backend, a
 PyTorch importer, and then hardware design (ASICs) from the same programs. A research compiler; no packaged release
 yet. Details: [`docs/STATUS.md`](docs/STATUS.md) and [`docs/roadmap.md`](docs/roadmap.md).
 

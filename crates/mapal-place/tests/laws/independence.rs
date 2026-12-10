@@ -74,9 +74,10 @@ static DELAYED: Hits = Hits::new("an operation delayed with no collision");
 static COLLIDED: Hits = Hits::new("a delay that collided and was skipped");
 
 /// `map` with operation `o` and every operation that depends on it one tick
-/// later, with the stays and moves of what they write; every stay ends one
-/// tick later too.
+/// later, with the stays and moves of what they write; stays that must cover
+/// `late` or reach the map's span end one tick later too.
 fn delayed(p: &Prog, map: &Map, o: usize) -> Map {
+    let old_span = map.span();
     let late: Vec<usize> = (0..p.flow.ops.len())
         .filter(|&i| i == o || p.flow.depends(i, o))
         .collect();
@@ -84,14 +85,21 @@ fn delayed(p: &Prog, map: &Map, o: usize) -> Map {
         .iter()
         .flat_map(|&i| p.flow.ops[i].writes.clone())
         .collect();
+    let read_by_late: Vec<usize> = late
+        .iter()
+        .flat_map(|&i| p.flow.ops[i].reads.clone())
+        .collect();
     let mut out = map.clone();
     for &i in &late {
         out.ops[i].start += 1;
         out.ops[i].end += 1;
     }
-    for ss in &mut out.stays {
+    for (v, ss) in out.stays.iter_mut().enumerate() {
+        let stretch_all = written.contains(&v) || read_by_late.contains(&v);
         for s in ss.iter_mut() {
-            s.to += 1;
+            if stretch_all || s.to >= old_span {
+                s.to += 1;
+            }
         }
     }
     for &v in &written {
@@ -122,6 +130,25 @@ fn a_one_tick_delay_is_needless() {
                 .any(|v| matches!(v, Violation::Busy { .. } | Violation::Over { .. }))
             {
                 // The delay ran into something: a new reason.
+                COLLIDED.hit();
+                return Ok(());
+            }
+            // With stay freeing, `o` may reuse the exact place of a dying read
+            // freed at `o.end`; stretching that read's stay to `o.end + 1` in
+            // `delayed` makes `o`'s write room-blocked at `o.end` — another
+            // genuine collision rather than a missed `Needless`.
+            let o_end = map.ops[o].end;
+            let reused_dying_slot = p.flow.ops[o].reads.iter().any(|&r| {
+                map.stays[r].iter().any(|rs| {
+                    rs.to == o_end
+                        && p.flow.ops[o].writes.iter().any(|&w| {
+                            map.stays[w]
+                                .iter()
+                                .any(|ws| ws.at == rs.at && ws.from == o_end)
+                        })
+                })
+            });
+            if !vs.contains(&Violation::Needless { op: o }) && reused_dying_slot {
                 COLLIDED.hit();
                 return Ok(());
             }

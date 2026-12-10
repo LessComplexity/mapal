@@ -21,5 +21,10 @@ benches/results/evidence/**/run-*
 # VS Code extension: npm install / npm run build output
 editors/vscode/node_modules/
 editors/vscode/dist/
+# Zed extension: built WASM and Cargo build artifacts — regenerate with editors/zed/install.sh
+editors/zed/target/
+editors/zed/extension.wasm
+editors/zed/grammars/
+editors/zed/grammar/node_modules/
 # docs/tools/exposition.py: the scaled scratch copies beside a demo (deleted when it ends).
 docs/exposition/.scaled-*.mapal

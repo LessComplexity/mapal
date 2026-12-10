@@ -20,7 +20,25 @@ use std::collections::HashMap;
 
 use super::{Flow, FlowOpId, Map, Stay, Time, ValueId, Violation};
 use crate::graph::{ExecAt, PlaceAt};
-use crate::machine::Machine;
+use crate::machine::{Machine, Mgmt};
+
+/// How [`check_with`] treats `(C1)` room capacity on [`Mgmt::Cache`] places.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckMode {
+    /// Strict `(C1)` on every place (the default used by [`check`]).
+    #[default]
+    Strict,
+    /// Hard `(C1)` on [`Mgmt::Explicit`] places and caches without a `backing`;
+    /// a [`Mgmt::Cache`] with a `backing` may overflow its `room` (the excess
+    /// becomes miss traffic priced by the evaluator).
+    CacheSoft,
+}
+
+fn is_soft_cache(m: &Machine, place: usize, mode: CheckMode) -> bool {
+    mode == CheckMode::CacheSoft
+        && matches!(m.places[place].mgmt, Mgmt::Cache(_))
+        && m.places[place].backing.is_some()
+}
 
 /// The stay holds `[a, b)`: from `a` on and, for a nonempty interval, through
 /// `b`; an instant `a == b` needs the stay to hold `a`.
@@ -103,7 +121,7 @@ fn shape(flow: &Flow, m: &Machine, map: &Map) -> Vec<Violation> {
 
 /// Where every stay of every value has a source: the least fixed point of
 /// the producer's write, an input at 0, and a move out of a sourced stay.
-fn sourced(flow: &Flow, m: &Machine, map: &Map) -> Vec<Vec<bool>> {
+pub(crate) fn sourced(flow: &Flow, m: &Machine, map: &Map) -> Vec<Vec<bool>> {
     let mut ok: Vec<Vec<bool>> = map.stays.iter().map(|s| vec![false; s.len()]).collect();
     for (v, ss) in map.stays.iter().enumerate() {
         for (k, s) in ss.iter().enumerate() {
@@ -151,21 +169,27 @@ fn held(flow: &Flow, map: &Map, q: PlaceAt, t: Time, skip: &[ValueId]) -> u64 {
 }
 
 /// **The check.** Empty means the map is a map: the right shape and laws 1, 4
-/// and 5.
+/// and 5 (strict `(C1)` on every place).
 pub fn check(flow: &Flow, m: &Machine, map: &Map) -> Vec<Violation> {
+    check_with(flow, m, map, CheckMode::Strict)
+}
+
+/// [`check`] with an explicit [`CheckMode`].
+pub fn check_with(flow: &Flow, m: &Machine, map: &Map, mode: CheckMode) -> Vec<Violation> {
     let bad = shape(flow, m, map);
     if !bad.is_empty() {
         return bad;
     }
+    let ok = sourced(flow, m, map);
     let mut out = Vec::new();
-    paths(flow, m, map, &mut out);
-    capacity(flow, m, map, &mut out);
-    independence(flow, m, map, &mut out);
+    paths(flow, m, map, &ok, &mut out);
+    capacity(flow, m, map, mode, &mut out);
+    independence(flow, m, map, &ok, mode, &mut out);
     out
 }
 
 /// Law 1.
-fn paths(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
+fn paths(flow: &Flow, m: &Machine, map: &Map, ok: &[Vec<bool>], out: &mut Vec<Violation>) {
     for (i, fo) in flow.ops.iter().enumerate() {
         let o = map.ops[i];
         let mut reads = fo.reads.clone();
@@ -196,7 +220,6 @@ fn paths(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
             }
         }
     }
-    let ok = sourced(flow, m, map);
     for (v, ss) in ok.iter().enumerate() {
         for (k, &good) in ss.iter().enumerate() {
             if !good {
@@ -213,7 +236,7 @@ fn paths(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
 }
 
 /// Law 4.
-fn capacity(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
+fn capacity(flow: &Flow, m: &Machine, map: &Map, mode: CheckMode, out: &mut Vec<Violation>) {
     for a in 0..map.ops.len() {
         for b in a + 1..map.ops.len() {
             let (x, y) = (map.ops[a], map.ops[b]);
@@ -235,6 +258,9 @@ fn capacity(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
     let mut places: Vec<PlaceAt> = times.keys().copied().collect();
     places.sort();
     for q in places {
+        if is_soft_cache(m, q.place, mode) {
+            continue;
+        }
         let mut ts = times[&q].clone();
         ts.sort_unstable();
         ts.dedup();
@@ -255,7 +281,15 @@ fn capacity(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
 }
 
 /// Law 5: could `o` have started at `t`?
-fn could_start(flow: &Flow, m: &Machine, map: &Map, o: FlowOpId, t: Time) -> bool {
+fn could_start(
+    flow: &Flow,
+    m: &Machine,
+    map: &Map,
+    ok: &[Vec<bool>],
+    mode: CheckMode,
+    o: FlowOpId,
+    t: Time,
+) -> bool {
     let (fo, at) = (&flow.ops[o], map.ops[o]);
     let d = at.end - at.start;
     for &v in &fo.reads {
@@ -267,19 +301,21 @@ fn could_start(flow: &Flow, m: &Machine, map: &Map, o: FlowOpId, t: Time) -> boo
         if flow.values[v].bytes > 0
             && !map.stays[v]
                 .iter()
-                .any(|s| holds(s, t, t + d) && m.reaches(at.exec, s.at))
+                .enumerate()
+                .any(|(k, s)| ok[v][k] && holds(s, t, t + d) && m.reaches(at.exec, s.at))
         {
             return false;
         }
     }
     // An operation of no length runs during no interval (as `Busy` reads it):
-    // it is no reason to wait.
-    let busy = map.ops.iter().enumerate().any(|(j, p)| {
-        j != o
-            && p.start < p.end
-            && m.covers(p.exec, at.exec)
-            && overlaps((t, t + d), (p.start, p.end))
-    });
+    // neither `o` nor `p` of zero length overlaps another operation.
+    let busy = d > 0
+        && map.ops.iter().enumerate().any(|(j, p)| {
+            j != o
+                && p.start < p.end
+                && m.covers(p.exec, at.exec)
+                && overlaps((t, t + d), (p.start, p.end))
+        });
     if busy {
         return false;
     }
@@ -306,6 +342,9 @@ fn could_start(flow: &Flow, m: &Machine, map: &Map, o: FlowOpId, t: Time) -> boo
         }
     }
     for (q, ws) in &firsts {
+        if is_soft_cache(m, q.place, mode) {
+            continue;
+        }
         let room = m.room(q.place);
         let mine: Vec<ValueId> = ws.iter().map(|&(w, _)| w).collect();
         // The writes would stay from `t + d` to where they stayed until:
@@ -337,37 +376,99 @@ fn could_start(flow: &Flow, m: &Machine, map: &Map, o: FlowOpId, t: Time) -> boo
     true
 }
 
-fn independence(flow: &Flow, m: &Machine, map: &Map, out: &mut Vec<Violation>) {
-    for (o, fo) in flow.ops.iter().enumerate() {
-        let at = map.ops[o];
-        let d = at.end - at.start;
-        let mut cand: Vec<Time> = vec![0];
-        for &v in &fo.reads {
-            if let Some(p) = flow.producer(v) {
-                cand.push(map.ops[p].end);
-            }
-            cand.extend(
-                map.stays[v]
-                    .iter()
-                    .filter(|s| m.reaches(at.exec, s.at))
-                    .map(|s| s.from),
-            );
+/// Earliest `t < map.ops[o].start` at which `o` could have started under `mode`,
+/// if any (`None` when `o` satisfies Law 5).
+pub(crate) fn earliest_earlier_start(
+    flow: &Flow,
+    m: &Machine,
+    map: &Map,
+    ok: &[Vec<bool>],
+    mode: CheckMode,
+    o: FlowOpId,
+) -> Option<Time> {
+    let fo = &flow.ops[o];
+    let at = map.ops[o];
+    if at.start == 0 {
+        return None;
+    }
+    // Lower bound on any valid start of `o`: every read's producer end and
+    // earliest sourced stay reached by `at.exec`.
+    let mut lb: Time = 0;
+    for &v in &fo.reads {
+        if let Some(p) = flow.producer(v) {
+            lb = lb.max(map.ops[p].end);
         }
-        for (j, p) in map.ops.iter().enumerate() {
-            if j != o && m.covers(p.exec, at.exec) {
-                cand.push(p.end);
-            }
+        if flow.values[v].bytes > 0 {
+            let earliest_stay = map.stays[v]
+                .iter()
+                .enumerate()
+                .filter(|&(k, s)| ok[v][k] && m.reaches(at.exec, s.at))
+                .map(|(_, s)| s.from)
+                .min()?;
+            lb = lb.max(earliest_stay);
         }
-        for ss in &map.stays {
-            cand.extend(ss.iter().filter(|s| s.to >= d).map(|s| s.to - d));
+    }
+    if at.start <= lb {
+        return None;
+    }
+    let d = at.end - at.start;
+    let mut cand: Vec<Time> = vec![lb];
+    for &v in &fo.reads {
+        cand.extend(
+            map.stays[v]
+                .iter()
+                .enumerate()
+                .filter(|&(k, s)| {
+                    ok[v][k] && m.reaches(at.exec, s.at) && lb <= s.from && s.from < at.start
+                })
+                .map(|(_, s)| s.from),
+        );
+    }
+    for (j, p) in map.ops.iter().enumerate() {
+        if j != o && m.covers(p.exec, at.exec) && lb <= p.end && p.end < at.start {
+            cand.push(p.end);
         }
-        cand.sort_unstable();
-        cand.dedup();
-        if cand
-            .into_iter()
-            .filter(|&t| t < at.start)
-            .any(|t| could_start(flow, m, map, o, t))
+    }
+    // Only stays at places where `o`'s writes first land can free write room.
+    let mut write_places: Vec<PlaceAt> = Vec::new();
+    for &w in &fo.writes {
+        for s in map.stays[w]
+            .iter()
+            .filter(|s| s.from == at.end && m.reaches(at.exec, s.at))
         {
+            if !write_places.contains(&s.at) {
+                write_places.push(s.at);
+            }
+        }
+    }
+    if !write_places.is_empty() {
+        for ss in &map.stays {
+            for s in ss {
+                if s.to >= d && write_places.contains(&s.at) {
+                    let t = s.to - d;
+                    if lb <= t && t < at.start {
+                        cand.push(t);
+                    }
+                }
+            }
+        }
+    }
+    cand.sort_unstable();
+    cand.dedup();
+    cand.into_iter()
+        .find(|&t| could_start(flow, m, map, ok, mode, o, t))
+}
+
+fn independence(
+    flow: &Flow,
+    m: &Machine,
+    map: &Map,
+    ok: &[Vec<bool>],
+    mode: CheckMode,
+    out: &mut Vec<Violation>,
+) {
+    for o in 0..flow.ops.len() {
+        if earliest_earlier_start(flow, m, map, ok, mode, o).is_some() {
             out.push(Violation::Needless { op: o });
         }
     }

@@ -909,11 +909,15 @@ functor, and naturality with respect to which rewrites. The operational form (ob
 
 **The source: the flow of a program, `Flow(F)`.** Take the IR graph of a program `F` with its product objects
 dissolved (a `Pair` holds no bytes): an operation is then an edge from the values it reads to the values it
-writes. `Flow(F)` is the free copy-and-discard monoidal category on that signature: its objects are finite sets of
-values, its morphisms are the sub-flows (dataflow DAGs built from the operations), `∘` is feeding results to
-readers, `⊗` is putting independent flows side by side. A value with several readers is copied; a token edge
-(§2.6) is an ordinary dependence, so effects are ordered exactly where the graph orders them. Evaluation is a
-functor `⟦−⟧_F : Flow(F) → Mapal-Cat`: the oracle.
+writes. Strictly speaking, `Flow(F)` is a **positional ordered dataflow signature** (`OFlow`, modulo value
+isomorphism `Renaming`, where `rename_valid` lifts any injective-on-distinct-values renaming — and any
+equal-meaning merge — across maps): its objects are finite sets of values, its morphisms are the sub-flows
+(dataflow DAGs built from the operations), `∘` is feeding results to readers, `⊗` is putting independent flows
+side by side. Note that while values may be shared (copied) or unused (discarded) at the value level, copy and
+discard are **not natural transformations** for general non-deterministic or effectful operations; naturality of
+copy/discard holds only on deterministic/total sub-flows (cf. §9.4). A value with several readers is copied; a
+zero-byte token edge (§2.6) is an ordinary causal dependence requiring no stays or moves (`ZeroByte`), so effects
+are ordered exactly where the graph orders them. Evaluation is a functor `⟦−⟧_F : Flow(F) → Mapal-Cat`: the oracle.
 
 **The target: the histories of a machine, `Hist(G)`.** A machine graph `G` has executors, places, reach edges
 (executor → place) and move edges (place → place). An object of `Hist(G)` is a configuration: which values' bytes
@@ -936,11 +940,11 @@ The five laws of ADR-0055 D2 are this statement, part by part:
 
 | law | in these terms |
 | --- | --- |
-| 1. edges go to paths | `M_F` is defined on every generator: each operation has a history — its operands brought within its executor's reach by stays and moves, then the run. `Flow(F)` is free, so this is all a functor needs |
-| 2. composition | functoriality on `∘`: `M_F(g ∘ f) = M_F(g) ∘ M_F(f)`, and `span` adds, up to the moves between |
-| 4. capacity | the image lies in `Hist(G)`: the histories are morphisms at all |
-| 5. independence is kept | `M_F` respects `⊗` as far as `Hist(G)` has it: `M_F(f ⊗ g) = M_F(f) ⊗ M_F(g)` where that product is defined; where it is not, an interleaving in which every wait is explained by an executor or a place the two share |
-| 3. naturality | below |
+| 1. edges go to paths | `M_F` is defined on every generator: each operation has a history — its operands brought within its executor's reach by stays and moves (and zero-byte tokens ordered causally with no stays/moves), then the run |
+| 2. composition | functoriality on `∘` up to placed-map equivalence (`Placed.Equiv`): `M_F(g ∘ f) = M_F(g) ∘ M_F(f)` in meaning, and `span` satisfies the subadditive upper bound `dur(M_F(g ∘ f)) ≤ dur(M_F(f)) + dur(M_F(g)) + glue` (with equality for sequential composition `then` and strict inequality achievable via tightening or pipelined loops) |
+| 4. capacity | the image lies in `Hist(G)`: the histories are morphisms at all (at every instant, distinct resident values at a place fit its room, and no two covering non-zero-duration operations overlap) |
+| 5. independence is kept | **active schedule** (tightness), not literal `⊗`-preservation: no operation may start strictly earlier while keeping its reads sourced, its writes within room, and its executor free — so independent operations share time whenever resources allow, and every wait is explained by a shared executor, place capacity, or data dependence |
+| 3. naturality | below (naturality in meaning `run_G`, not equality of histories; `Cocone` universal property over value-level rewrites and CSE merges) |
 
 **Naturality, and with respect to what.** Let `Rew` be the category whose objects are flows and whose morphisms
 are the functors `h : Flow(F) → Flow(F′)` that keep evaluation, `⟦−⟧_{F′} ∘ h = ⟦−⟧_F`. Every rewrite of §9.1 –
@@ -961,15 +965,18 @@ under rewrites and choosing the cheapest map is a search (ADR-0050), not a law.
 **The backend.** A backend supplies `G` and a translation `T : Hist(G) → Target` of histories into its language;
 the functor of §8 is the composite `F_Target = T ∘ M_F`. `T` chooses nothing: every choice is in `M_F`.
 
-**What is established, and what is not.** The laws are property-tested on generated flows and generated machine
-graphs with a reference placer and literal execution (`crates/mapal-place/tests/laws.rs`); nothing is mechanized.
-Not yet stated: the map of a loop (§2.7 — how a history repeats over trips and what stays resident between them;
-the facts it will read are `carried_by`, `write_delta` and `unchanged_plan`); the staged map of ADR-0055 D4 (a map
-with choices left open until load or dispatch is a family of maps indexed by the facts not yet known); and the
-bridge from the shipped compiler's schedules and emitted programs to `Hist(G)` — a map of a real program can be
-built and checked (`flow_plan`, `map_of`: added the same day), but today's backend still decides and no emission
-reads a map, so `F_Target = T ∘ M_F` is the intended factorization, not yet the code's. The proofs of the four
-results are written out in `docs/papers/map-onto-the-machine-graph/`.
+**What is established, and what is not.** The core theorems — faithfulness, composition & `Placed` category laws,
+naturality & `Cocone` universal property, tightening, zero-byte tokens/clock fences (`ZeroByte`), CSE merging &
+`fuse` clock-gap characterization (`Merge`), and pipelined periodic loops (`PeriodicMap`, beating sequential `β^n`
+whenever initiation interval `II < dur(β)`) — are **mechanized in Lean 4** (4.36.0 core, zero `sorry`, standard
+axioms only) in `formal/mapal-place/` and cross-checked by property tests in `crates/mapal-place/tests/laws.rs`.
+ADR-0055 D5.3 core mechanisms (`Renaming`/`Site::alias_ab`, time-aware stay freeing & earliest-hop placement,
+constructive `Map::tighten`, contention/cache-miss-aware `eval_map` + `place_best`, `PeriodicMap`, and the
+`schedule_to_map` bridge from ADR-0050 `Schedule` to `Map`) are implemented and verified on real CPU and GPU
+profiles (`crates/backends/llvm/tests/{map_bridge,place_expand}.rs`). Still open: the staged map of ADR-0055 D4
+(a map with choices left open until load or dispatch as a family of maps indexed by late facts), and switching
+shipped backend emission (`machine_place: false`) over to translate finished `Map`s so `F_Target = T ∘ M_F` runs
+in production. The full exposition is in `docs/papers/map-onto-the-machine-graph/`.
 
 ---
 
@@ -1001,8 +1008,8 @@ Each rule is an axiom about a specific primitive operation. They are stored in a
 
 ### 9.4 Layer 4 — Graph analyzes (no categorical law needed)
 
-- **Dead-code elimination.** An object with no outgoing edges (and not a return) cannot affect the output. Remove the unique morphism producing it; the object then has no uses either. Iterate to fixpoint.
-- **Common subexpression elimination.** Two morphisms with the same `op` and the same `source` denote the same morphism; their targets can be merged.
+- **Dead-code elimination.** An object with no outgoing edges (and not a return) cannot affect the output **provided its producing morphism is total** (cannot trap, diverge, or carry an unobserved effect — cf. ADR-0053 G5 / `traps_where_written`). Remove that producing morphism; its inputs may then lose uses too. Iterate to fixpoint.
+- **Common subexpression elimination.** Two morphisms with the same `op`, the same `source`, and **deterministic semantics** (`same_phi`: equal inputs yield equal outputs; verified in `formal/mapal-place/Mapal/Merge.lean`) denote the same value; their targets can be merged. (Copy/discard are not natural for non-deterministic or effectful operations.)
 - **Last-use lifetime analysis.** For each object, the set of morphisms with that object as source is its *use set*; the topologically last members of the set are its *last uses*. A `free` morphism is inserted after each last-use completes. This is the foundation of the memory model (§10).
 
 ### 9.5 Parallelism analysis

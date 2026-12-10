@@ -1,0 +1,31 @@
+{
+  "$schema": "https://zed.dev/schema/icon_themes/v0.3.0.json",
+  "name": "Mapal",
+  "author": "Mapal contributors",
+  "themes": [
+    {
+      "name": "Mapal",
+      "appearance": "dark",
+      "file_suffixes": {
+        "mapal": "mapal"
+      },
+      "file_icons": {
+        "mapal": {
+          "path": "./icons/mapal.svg"
+        }
+      }
+    },
+    {
+      "name": "Mapal Light",
+      "appearance": "light",
+      "file_suffixes": {
+        "mapal": "mapal"
+      },
+      "file_icons": {
+        "mapal": {
+          "path": "./icons/mapal.svg"
+        }
+      }
+    }
+  ]
+}

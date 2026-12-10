@@ -1,0 +1,16 @@
+[package]
+name = "mapal-zed"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 WITH LLVM-exception"
+publish = false
+
+# Standalone workspace so the root Mapal Cargo workspace does not try to build
+# this wasm32-wasip2 cdylib during `cargo test --workspace`.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"

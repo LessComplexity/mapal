@@ -6,6 +6,13 @@
 This is a work list. Each item says what drifted, where, why it matters and what to do. Rows fixed since the audit
 say **Landed** with the date and what is left; every other row is as audited.
 
+**Landed 2026-12-07** (`lean-soundness-and-d53-core`): Lean 4 mechanization of the machine-graph map (`formal/mapal-place/`,
+59 checked theorems, 0 `sorry`, standard axioms only, incl. `ZeroByte`, `Merge`, `Periodic`); 8 soundness fixes in
+`mapal-place`; ADR-0055 D5.3 core capabilities (`Renaming`/`Site::alias_ab`, time-aware stay freeing & earliest-hop
+placement, constructive `Map::tighten`, `eval_map` + `place_best`, `PeriodicMap`, `schedule_to_map` verified across 5
+real GPU profiles and 15 real programs on CPU + GPU); adaptive group-sequential ABBA benchmark (`benches/local/bench_ab.py`).
+D3.3 (`rules.rs:machine_place: false`), D3.4 full site-class lowering switch-over, and D5.4 staged binding remain open.
+
 **Landed 2026-12-05** (`openspec/changes/archive/2026-12-06-machine-graph-map-laws`): D1.6 (the CPU as a machine graph), D2.4 (no level
 names in the IR), D2.7 (the catalog in two tables), D5.16 and D3.1's count (stale docs), D7.1 / D7.7 (wording), and
 ADR-0055 D5.2: the map and its five laws as code and property tests (`docs/components/place/ARCHITECTURE.md`); and the

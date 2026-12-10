@@ -15,15 +15,27 @@ mod check;
 mod clock;
 mod compose;
 mod ends;
+mod eval;
+mod expand;
 mod flow;
+mod loop_map;
 mod place;
+mod place_state;
+mod rename;
+mod search;
+mod tighten;
 
-pub use check::check;
+pub use check::{CheckMode, check, check_with};
 pub use clock::{CANNOT_RUN, Clock, FactClock, UnitClock};
 pub use compose::instance_chain;
-pub use ends::{Ends, check_ends};
+pub use ends::{Ends, check_ends, check_goes};
+pub use eval::{MapCost, eval_map};
+pub use expand::{ExpandedSite, schedule_to_map};
 pub use flow::{Flow, FlowError, FlowOp, Value};
+pub use loop_map::PeriodicMap;
 pub use place::{PlaceOpts, place, place_with};
+pub use rename::Renaming;
+pub use search::{place_best, place_best_with};
 
 use crate::graph::{ExecAt, PlaceAt};
 

@@ -9,6 +9,8 @@ mod capacity;
 mod common;
 #[path = "laws/composition.rs"]
 mod composition;
+#[path = "laws/d53.rs"]
+mod d53;
 #[path = "laws/ends.rs"]
 mod ends;
 #[path = "laws/exec.rs"]
@@ -26,6 +28,8 @@ mod naturality;
 mod paths;
 #[path = "laws/rewrite.rs"]
 mod rewrite;
+#[path = "laws/soundness.rs"]
+mod soundness;
 #[path = "toy/mod.rs"]
 mod toy;
 #[path = "laws/zero.rs"]

@@ -29,6 +29,11 @@ fn clang_present() -> bool {
     found
 }
 
+/// The runtime archive under a name no build removes (the uplifted one vanishes for a moment in every build).
+#[allow(dead_code)]
+#[path = "../../mapal-rt/tests/common/rt_archive.rs"]
+mod rt_archive;
+
 fn rt_lib() -> PathBuf {
     static BUILD: Once = Once::new();
     BUILD.call_once(|| {
@@ -38,7 +43,7 @@ fn rt_lib() -> PathBuf {
             .is_ok_and(|s| s.success());
         assert!(ok, "cargo build -p mapal-rt failed");
     });
-    root().join("target/debug/libmapal_rt.a")
+    rt_archive::stable(&root().join("target/debug/libmapal_rt.a"))
 }
 
 fn mapal(args: &[&str]) -> Output {

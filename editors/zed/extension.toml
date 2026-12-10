@@ -1,0 +1,19 @@
+id = "mapal"
+name = "Mapal"
+version = "0.1.0"
+schema_version = 1
+description = "Mapal language support: Tree-sitter syntax highlighting, outline, formatting, file icon, and mapal lsp."
+repository = "https://github.com/LessComplexity/mapal"
+authors = ["Mapal contributors"]
+
+[grammars.mapal]
+repository = "https://github.com/LessComplexity/mapal"
+rev = "HEAD"
+path = "editors/zed/grammar"
+
+[language_servers.mapal]
+name = "Mapal LSP"
+languages = ["Mapal"]
+
+[language_servers.mapal.language_ids]
+"Mapal" = "mapal"

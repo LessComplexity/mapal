@@ -777,6 +777,11 @@ pub fn clang() -> Option<String> {
     found
 }
 
+/// The runtime archive under a name no build removes (the uplifted one vanishes for a moment in every build).
+#[allow(dead_code)]
+#[path = "../../../../mapal-rt/tests/common/rt_archive.rs"]
+mod rt_archive;
+
 pub fn rt_lib() -> std::path::PathBuf {
     static BUILD: std::sync::Once = std::sync::Once::new();
     BUILD.call_once(|| {
@@ -786,9 +791,10 @@ pub fn rt_lib() -> std::path::PathBuf {
             .is_ok_and(|s| s.success());
         assert!(ok, "cargo build -p mapal-rt failed");
     });
-    format!(
+    let uplifted: std::path::PathBuf = format!(
         "{}/../../../target/debug/libmapal_rt.a",
         env!("CARGO_MANIFEST_DIR")
     )
-    .into()
+    .into();
+    rt_archive::stable(&uplifted)
 }

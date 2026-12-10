@@ -46,6 +46,8 @@ pub enum ZeroKind {
     CacheLine,
     /// A cache's cyclic keep.
     KeepCyclic,
+    /// A cache's cyclic keep divided by its instances is 0 (`room == 0`).
+    KeepPerInstance,
     /// An `InstanceMap::Executor { per }`.
     ExecutorPer,
 }
@@ -225,6 +227,13 @@ impl Machine {
                 zero(ZeroKind::CacheInstances, i, c.instances.v);
                 zero(ZeroKind::CacheLine, i, c.line);
                 zero(ZeroKind::KeepCyclic, i, c.keep.cyclic.v);
+                if c.instances.v > 0 && c.keep.cyclic.v > 0 {
+                    zero(
+                        ZeroKind::KeepPerInstance,
+                        i,
+                        c.keep.cyclic.v / c.instances.v,
+                    );
+                }
                 if let InstanceMap::Executor { per } = c.map {
                     zero(ZeroKind::ExecutorPer, i, per);
                 }

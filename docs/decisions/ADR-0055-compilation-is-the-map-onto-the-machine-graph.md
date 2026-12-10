@@ -67,15 +67,20 @@ checked property (generated programs × generated machine graphs):
 1. **Edges go to paths.** Every read and write has a path; a value read by an operation is, at that time, in a place
    its executor reaches. No path means the candidate is not a map.
 2. **Composition.** The map of a composed flow is the composition of the maps of its parts: placing `f` then `g`
-   costs and means the same as placing `g ∘ f`, up to the moves between them. This is what lets work merge into one
+   means the same as placing `g ∘ f`, and its span is bounded above subadditively by `dur(f) + dur(g) + glue`
+   (tightening and periodic pipelining can strictly beat the sum). This is what lets work merge into one
    kernel or split across executors without a separate notion of fusion.
 3. **Naturality — rewrites commute with the map.** The IR's laws (the rewrites that preserve meaning) do not change
-   what the placed program computes: mapping then rewriting equals rewriting then mapping, within the stated bound
-   (ADR-0049). A placement that changes values is not a placement.
-4. **Capacity.** At every time, the bytes mapped to a place fit it; the work mapped to an executor fits its
-   resources. Occupancy is derived from the map, never assumed.
-5. **Independence is kept.** Operations the IR proves independent may share a time; the map never orders what the
-   dataflow does not, except through a resource the machine graph shows they share.
+   what the placed program computes: mapping then rewriting equals rewriting then mapping **in meaning** (`run_G`),
+   within the stated bound (ADR-0049) — not equality of histories, since a rewrite exists to change where and when
+   work runs. A placement that changes values is not a placement.
+4. **Capacity.** At every time, the distinct values' bytes mapped to a place fit it (`C1`, with soft-cache overflow
+   priced separately in `CacheSoft` mode); the work mapped to an executor fits its resources (`C2`, covering
+   non-zero-duration operations). Occupancy is derived from the map, never assumed.
+5. **Independence is kept (active schedule).** The map is tight: no operation can start strictly earlier with its
+   reads sourced, its writes fitting room, and its executor free. Operations the IR proves independent therefore
+   share time whenever resources allow; the map never orders what the dataflow does not, except through a resource
+   the machine graph shows they share.
 
 **The best map** is the one of least predicted cost, by the one evaluator (ADR-0050 D4), over candidates generated
 from the two graphs (D5 there). The cost of a mapped edge is read off the machine edges it uses: latency, bandwidth,
@@ -146,10 +151,15 @@ than the difference between the parts it serves; a law of D2 that a correct, fas
 - The exact statement of the map in the category IR's own terms (`docs/spec/category-ir.md`): which functor, between
   which categories, and naturality with respect to which family of rewrites. D2 states the laws operationally; the
   formal statement is owed.
-  *2026-12-05: stated in `docs/spec/category-ir.md` §8.6 (the flow of a program, the histories of a machine, the
-  map as a functor between them, naturality over the evaluation-keeping rewrites); the map of a loop and the staged
-  map are still owed. D5.1 and D5.2 landed the same day: `docs/components/place/STATUS.md`.*
-- The form of the unresolved map in an executable, and the cost of evaluating it at load and at dispatch.
-- How a value's current place is tracked at run time cheaply enough to be read at dispatch.
-- Caches: a cache is a place whose contents depend on what ran in between; D1 keeps ADR-0050's measured curve, and
-  the edge "latency" alone does not describe it.
+  *2026-12-05: stated in `docs/spec/category-ir.md` §8.6; D5.1 and D5.2 landed the same day (`docs/components/place/STATUS.md`).*
+  *2026-12-06: mechanized in Lean 4 (4.36.0 core, zero `sorry`, standard axioms only) in `formal/mapal-place/`
+  including `ZeroByte`, `Merge` (CSE + `fuse` clock gap), and `Periodic` (pipelined periodic loops beating `β^n`);
+  D5.3 core capabilities (`Renaming`/`Site::alias_ab`, time-aware stay freeing & earliest-hop placement,
+  constructive `Map::tighten`, contention/cache-miss-aware `eval_map` + `place_best`, `PeriodicMap`, and
+  `schedule_to_map`) landed in `mapal-place` and `backends/llvm/src/place`.*
+- The form of the unresolved map in an executable, and the cost of evaluating it at load and at dispatch (D5.4).
+- How a value's current place is tracked at run time cheaply enough to be read at dispatch (D5.4).
+- Switching shipped emission (`machine_place: false` in `rules.rs`) to translate finished `Map`s directly.
+- Caches: `CheckMode::CacheSoft` and `eval_map` separate backed-cache soft capacity overflow (priced as DRAM miss
+  traffic) from hard capacity limits; integrating measured hit-distance curves into `MapCost` for full-program
+  search remains part of D5.3–D5.4.

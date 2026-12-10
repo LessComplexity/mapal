@@ -1,6 +1,6 @@
 # Mapal Architecture Map
 
-The compiler seen as the data that defines it: kinds of data (categories), the things and arrows inside them, and the transformations between them. 15 components, 17 categories, 306 objects, 224 arrows, 199 transformations, 42 guarantees, 151 algorithms, data structures and patterns. Every item links to the line of code that defines it. A richer, interactive version with the diagrams pre-drawn is [architecture-map.html](architecture-map.html).
+The compiler seen as the data that defines it: kinds of data (categories), the things and arrows inside them, and the transformations between them. 15 components, 17 categories, 306 objects, 224 arrows, 203 transformations, 43 guarantees, 151 algorithms, data structures and patterns. Every item links to the line of code that defines it. A richer, interactive version with the diagrams pre-drawn is [architecture-map.html](architecture-map.html).
 
 Contents: [Data](#data) · [Memory](#memory) · [Components](#components) · [Guarantees](#guarantees) · [Index](#index)
 
@@ -2080,12 +2080,12 @@ flowchart LR
   Schedule["Schedule"]
   Target["Target"]
   Machine -->|"Pipeline calculation / Count misses by distinct… (+9 more)"| Machine
+  Machine -->|"Generate candidate schedu… / Price a schedule (+5 more)"| Schedule
   Schedule -->|"Zero pass, reduce, launch… / Admissible floor (+2 more)"| Machine
-  Machine -->|"Generate candidate schedu… / Price a schedule (+1 more)"| Schedule
+  Flow -->|"Place one site / Check the five map laws (+2 more)"| Schedule
+  Schedule -->|"Price a schedule / Expand Schedule to Map"| Schedule
   Flow -->|"A trip's steady state / Translate the site"| Machine
-  Schedule -->|"Price a schedule"| Schedule
   Target -->|"Translate the profile"| Machine
-  Flow -->|"Place one site"| Schedule
   Target -->|"Place one site"| Schedule
   Machine -->|"Record the pick"| Code
   class Code k_llvm
@@ -2113,10 +2113,10 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Guarantees: **[Search equals exhaustive](#g-nt-bnb), [The closed form equals the LRU simulation](#g-nt-lru), [Time is monotone and above the bound](#g-nt-monotone), [The pick does not depend on enumeration order](#g-nt-order), [The pick agrees with the measured winner](#g-nt-replay), [The floor is admissible on every replay arm](#g-nt-floor), [The host launches the kernel the device module holds](#g-nt-host-device), [The error band is the replay's residuals](#g-nt-band)
+**Guarantees: **[Search equals exhaustive](#g-nt-bnb), [The closed form equals the LRU simulation](#g-nt-lru), [Time is monotone and above the bound](#g-nt-monotone), [The pick does not depend on enumeration order](#g-nt-order), [The pick agrees with the measured winner](#g-nt-replay), [The floor is admissible on every replay arm](#g-nt-floor), [The host launches the kernel the device module holds](#g-nt-host-device), [The error band is the replay's residuals](#g-nt-band), [Machine-graph map theorems are mechanized in Lean 4](#g-nt-map-laws-lean)
 
 <details>
-<summary>Files (14)</summary>
+<summary>Files (31)</summary>
 
 [`crates/mapal-place/src/lib.rs:1`](../crates/mapal-place/src/lib.rs#L1)  
 [`crates/mapal-place/src/fact.rs:1`](../crates/mapal-place/src/fact.rs#L1)  
@@ -2131,7 +2131,24 @@ flowchart LR
 [`crates/backends/llvm/src/place.rs:1`](../crates/backends/llvm/src/place.rs#L1)  
 [`crates/backends/llvm/src/place_replay.rs:1`](../crates/backends/llvm/src/place_replay.rs#L1)  
 [`crates/backends/llvm/src/place_replay.tsv:1`](../crates/backends/llvm/src/place_replay.tsv#L1)  
-[`crates/backends/llvm/src/func/gpu.rs:1`](../crates/backends/llvm/src/func/gpu.rs#L1)
+[`crates/backends/llvm/src/func/gpu.rs:1`](../crates/backends/llvm/src/func/gpu.rs#L1)  
+[`crates/mapal-place/src/graph.rs:1`](../crates/mapal-place/src/graph.rs#L1)  
+[`crates/mapal-place/src/graph/check.rs:1`](../crates/mapal-place/src/graph/check.rs#L1)  
+[`crates/mapal-place/src/map.rs:1`](../crates/mapal-place/src/map.rs#L1)  
+[`crates/mapal-place/src/map/flow.rs:1`](../crates/mapal-place/src/map/flow.rs#L1)  
+[`crates/mapal-place/src/map/check.rs:1`](../crates/mapal-place/src/map/check.rs#L1)  
+[`crates/mapal-place/src/map/compose.rs:1`](../crates/mapal-place/src/map/compose.rs#L1)  
+[`crates/mapal-place/src/map/ends.rs:1`](../crates/mapal-place/src/map/ends.rs#L1)  
+[`crates/mapal-place/src/map/clock.rs:1`](../crates/mapal-place/src/map/clock.rs#L1)  
+[`crates/mapal-place/src/map/place.rs:1`](../crates/mapal-place/src/map/place.rs#L1)  
+[`crates/mapal-place/src/map/place_state.rs:1`](../crates/mapal-place/src/map/place_state.rs#L1)  
+[`crates/mapal-place/src/map/rename.rs:1`](../crates/mapal-place/src/map/rename.rs#L1)  
+[`crates/mapal-place/src/map/tighten.rs:1`](../crates/mapal-place/src/map/tighten.rs#L1)  
+[`crates/mapal-place/src/map/eval.rs:1`](../crates/mapal-place/src/map/eval.rs#L1)  
+[`crates/mapal-place/src/map/search.rs:1`](../crates/mapal-place/src/map/search.rs#L1)  
+[`crates/mapal-place/src/map/loop_map.rs:1`](../crates/mapal-place/src/map/loop_map.rs#L1)  
+[`crates/mapal-place/src/map/expand.rs:1`](../crates/mapal-place/src/map/expand.rs#L1)  
+[`formal/mapal-place/Check.lean:1`](../formal/mapal-place/Check.lean#L1)
 
 </details>
 
@@ -2206,8 +2223,8 @@ flowchart LR
 | <a id="o-PlaceAt.Machine"></a>**PlaceAt** | One place instance: a place and its index. | [`crates/mapal-place/src/graph.rs:34`](../crates/mapal-place/src/graph.rs#L34) | compiler process heap; built per check or per placement |
 | <a id="o-MoveEdge.Machine"></a>**MoveEdge** | An edge from one place to another, deduced from a backing or a mover. | [`crates/mapal-place/src/graph.rs:61`](../crates/mapal-place/src/graph.rs#L61) | compiler process heap; built per check or per placement |
 | <a id="o-map::Flow.Machine"></a>**map::Flow** | The dataflow as the map reads it: values with their bytes, operations with what each reads and writes. | [`crates/mapal-place/src/map/flow.rs:22`](../crates/mapal-place/src/map/flow.rs#L22) | compiler process heap; built per check or per placement |
-| <a id="o-Map.Machine"></a>**Map** | A placement of a flow: each operation on an executor instance over an interval, each value's stays at place instances, and the moves. | [`crates/mapal-place/src/map.rs:66`](../crates/mapal-place/src/map.rs#L66) | compiler process heap; built per check or per placement |
-| <a id="o-Violation.Machine"></a>**Violation** | One place where a map breaks a law. | [`crates/mapal-place/src/map.rs:86`](../crates/mapal-place/src/map.rs#L86) | compiler process heap; built per check or per placement |
+| <a id="o-Map.Machine"></a>**Map** | A placement of a flow: each operation on an executor instance over an interval, each value's stays at place instances, and the moves. | [`crates/mapal-place/src/map.rs:78`](../crates/mapal-place/src/map.rs#L78) | compiler process heap; built per check or per placement |
+| <a id="o-Violation.Machine"></a>**Violation** | One place where a map breaks a law. | [`crates/mapal-place/src/map.rs:98`](../crates/mapal-place/src/map.rs#L98) | compiler process heap; built per check or per placement |
 
 </details>
 
@@ -2227,10 +2244,10 @@ flowchart LR
 | **Machine::reaches** | `ExecAt, PlaceAt` → `bool` | Whether this executor instance can use bytes at this place instance. | [`crates/mapal-place/src/graph.rs:203`](../crates/mapal-place/src/graph.rs#L203) |
 | **Machine::moves** | `Machine` → `MoveEdge list` | The move edges, deduced from backings and movers. | [`crates/mapal-place/src/graph.rs:254`](../crates/mapal-place/src/graph.rs#L254) |
 | **Machine::path** | `Place, Place` → `MoveEdge list` | A shortest chain of move edges from one place to another, if there is one. | [`crates/mapal-place/src/graph.rs:305`](../crates/mapal-place/src/graph.rs#L305) |
-| **Machine::check** | `Machine` → `GraphError list` | Whether the machine is a well-formed graph. Empty means it is. | [`crates/mapal-place/src/graph/check.rs:145`](../crates/mapal-place/src/graph/check.rs#L145) |
-| **map::check** | `Flow, Machine, Map` → `Violation list` | The laws of the map: every read and write has a path, nothing is over capacity, nothing waits without a reason. | [`crates/mapal-place/src/map/check.rs:155`](../crates/mapal-place/src/map/check.rs#L155) |
-| **Map::then** | `Map, Map` → `Map` | The map of one flow after another, with the moves that join them. | [`crates/mapal-place/src/map/compose.rs:76`](../crates/mapal-place/src/map/compose.rs#L76) |
-| **map::place** | `Flow, Machine, Ends, Clock` → `Map` | Builds a valid map of a flow on a machine with its data beginning and ending where the ends say. A valid map, not the best one. | [`crates/mapal-place/src/map/place.rs:310`](../crates/mapal-place/src/map/place.rs#L310) |
+| **Machine::check** | `Machine` → `GraphError list` | Whether the machine is a well-formed graph. Empty means it is. | [`crates/mapal-place/src/graph/check.rs:147`](../crates/mapal-place/src/graph/check.rs#L147) |
+| **map::check** | `Flow, Machine, Map` → `Violation list` | The laws of the map: every read and write has a path, nothing is over capacity, nothing waits without a reason. | [`crates/mapal-place/src/map/check.rs:173`](../crates/mapal-place/src/map/check.rs#L173) |
+| **Map::then** | `Map, Map` → `Map` | The map of one flow after another, with the moves that join them. | [`crates/mapal-place/src/map/compose.rs:123`](../crates/mapal-place/src/map/compose.rs#L123) |
+| **map::place** | `Flow, Machine, Ends, Clock` → `Map` | Builds a valid map of a flow on a machine with its data beginning and ending where the ends say. A valid map, not the best one. | [`crates/mapal-place/src/map/place.rs:82`](../crates/mapal-place/src/map/place.rs#L82) |
 | **map::check_ends** | `Flow, Machine, Map, Ends` → `Violation list` | Whether inputs begin and results end where they must. | [`crates/mapal-place/src/map/ends.rs:48`](../crates/mapal-place/src/map/ends.rs#L48) |
 | **map_of** | `CategoryIr, FuncId, TargetProfile` → `Flow, Machine, Map` | The bridge: the map of a function on its profile's machine graph, data at the machine's home memory. | [`crates/backends/llvm/src/place/flow.rs:219`](../crates/backends/llvm/src/place/flow.rs#L219) |
 
@@ -2330,9 +2347,9 @@ flowchart LR
 | <a id="o-Schedule.declared"></a>**Declared** | What a lowering says its schedule costs: lanes, registers, shared bytes, instructions per class per trip, bytes in flight, mover. | [`crates/mapal-place/src/lower.rs:27`](../crates/mapal-place/src/lower.rs#L27) | compiler process heap, paired with each candidate |  |
 | <a id="o-Schedule.grid-order-reads"></a>**Grid / Order / Reads** | A traversal as the cache sees it (tiles, panels, slot sizes, access order) and the bytes missed per slice family. | [`crates/mapal-place/src/reuse.rs:23`](../crates/mapal-place/src/reuse.rs#L23) | compiler process stack; results memoized in thread-local hash maps |  |
 | <a id="o-Schedule.fold"></a>**Fold** | How free the order of the k sum is: any, fixed grouping, sequential. | [`crates/mapal-place/src/schedule.rs:10`](../crates/mapal-place/src/schedule.rs#L10) | inside Site |  |
-| <a id="o-Schedule.traversal-comb"></a>**Traversal / Comb** | The order tiles are visited: ordered with raster, split into k partitions (atomic or workspace), stream-K walk, hybrid, persistent. | [`crates/mapal-place/src/schedule.rs:96`](../crates/mapal-place/src/schedule.rs#L96) | inside Schedule |  |
-| <a id="o-Schedule.level-home-bind"></a>**Level / Home / Bind** | A tile of m x n x k bound to an executor level or place, with each operand's place, layout and buffering depth. | [`crates/mapal-place/src/schedule.rs:78`](../crates/mapal-place/src/schedule.rs#L78) | inside Schedule::levels |  |
-| <a id="o-Schedule.schedule"></a>**Schedule** | One placement: the operation, tile levels with where each operand lives, groups, traversal, launch mode, cache policies, occupancy. | [`crates/mapal-place/src/schedule.rs:133`](../crates/mapal-place/src/schedule.rs#L133) | compiler process heap (Vec of levels) |  |
+| <a id="o-Schedule.traversal-comb"></a>**Traversal / Comb** | The order tiles are visited: ordered with raster, split into k partitions (atomic or workspace), stream-K walk, hybrid, persistent. | [`crates/mapal-place/src/schedule.rs:103`](../crates/mapal-place/src/schedule.rs#L103) | inside Schedule |  |
+| <a id="o-Schedule.level-home-bind"></a>**Level / Home / Bind** | A tile of m x n x k bound to an executor level or place, with each operand's place, layout and buffering depth. | [`crates/mapal-place/src/schedule.rs:85`](../crates/mapal-place/src/schedule.rs#L85) | inside Schedule::levels |  |
+| <a id="o-Schedule.schedule"></a>**Schedule** | One placement: the operation, tile levels with where each operand lives, groups, traversal, launch mode, cache policies, occupancy. | [`crates/mapal-place/src/schedule.rs:140`](../crates/mapal-place/src/schedule.rs#L140) | compiler process heap (Vec of levels) |  |
 | <a id="o-Schedule.site"></a>**Site** | What the dataflow says about one tile site: sizes m, n, k, batch, operand bytes, fold freedom, allowed formats, operands already resident. | [`crates/mapal-place/src/schedule.rs:26`](../crates/mapal-place/src/schedule.rs#L26) | compiler process stack or heap, built per site |  |
 | <a id="o-Schedule.opts"></a>**Opts** | Search parameters: how many candidates to keep, error band per bounding term, null, traversal kinds allowed. | [`crates/mapal-place/src/search.rs:37`](../crates/mapal-place/src/search.rs#L37) | compiler process stack |  |
 | <a id="o-Schedule.cand-ranked-stats"></a>**Cand / Ranked / Stats** | A priced candidate (schedule, counts, terms, times at slow, value, fast, every corner), the search's ranked result, and counters of what was walked and pruned. | [`crates/mapal-place/src/search.rs:117`](../crates/mapal-place/src/search.rs#L117) | compiler process heap |  |
@@ -2367,7 +2384,7 @@ flowchart LR
 | **schedule_of / launch_of** | `Launch / Schedule` → `Schedule / Launch` | The rules' launch as a schedule and back. | [`crates/backends/llvm/src/place/launch.rs:161`](../crates/backends/llvm/src/place/launch.rs#L161) |
 | **site_of** | `TileSite (Flow facts)` → `Site` | Reads a dataflow tile site as extents, operand bytes, fold freedom, allowed formats. | [`crates/backends/llvm/src/place/site.rs:11`](../crates/backends/llvm/src/place/site.rs#L11) |
 | **table_rungs** | `TileSite, profile, arms` → `GpuRungs` | The optimization switches the site's table carries beyond the launch. | [`crates/backends/llvm/src/place/launch.rs:129`](../crates/backends/llvm/src/place/launch.rs#L129) |
-| **warm_of** | `TileSite` → `which operands are already resident` | Reads the residence facts to know operands kept from the previous call. | [`crates/backends/llvm/src/place/site.rs:58`](../crates/backends/llvm/src/place/site.rs#L58) |
+| **warm_of** | `TileSite` → `which operands are already resident` | Reads the residence facts to know operands kept from the previous call. | [`crates/backends/llvm/src/place/site.rs:59`](../crates/backends/llvm/src/place/site.rs#L59) |
 | **Emitter::declare** | `Machine, Site, Schedule` → `Declared` | Each kernel family states its footprint and per-trip instruction counts. | [`crates/backends/llvm/src/place/lowering.rs:6`](../crates/backends/llvm/src/place/lowering.rs#L6) |
 | **grid_spread_pm** | `blocks, SMs` → `per mille` | How evenly a grid spreads across SMs. | [`crates/backends/llvm/src/rules.rs:74`](../crates/backends/llvm/src/rules.rs#L74) |
 | **row_split_pays** | `Gpu, row bytes, host-issue` → `bool` | Split a long row fold across blocks, where the time saved beats the launches the split adds, each priced as the longer of its device boundary and the host's issue of it. | [`crates/backends/llvm/src/rules.rs:175`](../crates/backends/llvm/src/rules.rs#L175) |
@@ -2384,8 +2401,8 @@ flowchart LR
 | **lru_bytes** | `trace, keep` → `Reads` | Exact LRU misses over a trace. | [`crates/mapal-place/src/lru.rs:188`](../crates/mapal-place/src/lru.rs#L188) |
 | **trace** | `Grid` → `access trace of slices` | The exact order slices are touched, for the simulator. | [`crates/mapal-place/src/lru.rs:22`](../crates/mapal-place/src/lru.rs#L22) |
 | **reads** | `Grid, keep bytes` → `Reads` | Bytes a cache misses on a grid's traversal. | [`crates/mapal-place/src/reuse.rs:101`](../crates/mapal-place/src/reuse.rs#L101) |
-| **Schedule::plan** | `Schedule` → `String` | A short readable name of the placement. | [`crates/mapal-place/src/schedule.rs:201`](../crates/mapal-place/src/schedule.rs#L201) |
-| **Schedule::tiles / panels** | `Schedule, Site` → `counts` | How many output tiles and k panels a placement makes. | [`crates/mapal-place/src/schedule.rs:193`](../crates/mapal-place/src/schedule.rs#L193) |
+| **Schedule::plan** | `Schedule` → `String` | A short readable name of the placement. | [`crates/mapal-place/src/schedule.rs:208`](../crates/mapal-place/src/schedule.rs#L208) |
+| **Schedule::tiles / panels** | `Schedule, Site` → `counts` | How many output tiles and k panels a placement makes. | [`crates/mapal-place/src/schedule.rs:200`](../crates/mapal-place/src/schedule.rs#L200) |
 | **ops** | `Machine, Site` → `operations the site's formats admit` | Step 1 of the space: which instructions can run this site. | [`crates/mapal-place/src/space.rs:18`](../crates/mapal-place/src/space.rs#L18) |
 | **traversals** | `Schedule, Declared` → `Vec<Traversal>` | Step 4: the traversals and their parameters over the slots a footprint allows. | [`crates/mapal-place/src/space.rs:51`](../crates/mapal-place/src/space.rs#L51) |
 | **choice_lookup** | `table bytes, module text` → `key and stored pick` | Hash the table and the module text; look it up in the wisdom file. | [`crates/mapal-rt/gpu/mapal_choice.h:227`](../crates/mapal-rt/gpu/mapal_choice.h#L227) |
@@ -2397,7 +2414,7 @@ flowchart LR
 </details>
 
 <details>
-<summary>Transformations (19)</summary>
+<summary>Transformations (23)</summary>
 
 | Name | From → to | Kind | What it does | Defined at | Lives in |
 |---|---|---|---|---|---|
@@ -2420,6 +2437,10 @@ flowchart LR
 | <a id="t-gate-lower"></a>**Lower to check a candidate** | [Schedule](#cat-Schedule)<br>→ [Machine](#cat-Machine): `emitted device text or refusal` | process | Turns the schedule into a launch and lowers the kernel text under a forced launch; with the ptxas arm it also assembles it and rejects spills. | [`crates/backends/llvm/src/place/search.rs:224`](../crates/backends/llvm/src/place/search.rs#L224) | compiler process; the ptxas arm writes temp files and runs llc and ptxas |
 | <a id="t-emit-line"></a>**Record the pick** | [Machine](#cat-Machine): `Placed`<br>→ [Code](#cat-Code): `; mapal.place comment` | process | Writes the chosen plan, times at three bounds, counters and terms into the module text. | [`crates/backends/llvm/src/place/search.rs:296`](../crates/backends/llvm/src/place/search.rs#L296) | a comment line inside the emitted device module |
 | <a id="t-placed-hook"></a>**Placement at launch time** | [Machine](#cat-Machine): `rules' Launch`<br>[Machine](#cat-Machine): `order`<br>→ [Machine](#cat-Machine): `Launch` | process | Called when the emitter derives a launch; returns the pick when the machine-place switch is on, else the rules' launch. A second entry picks the pick whose combine matches the kernel being emitted. | [`crates/backends/llvm/src/place/search.rs:444`](../crates/backends/llvm/src/place/search.rs#L444) | compiler process; called from func/gpu.rs launch_in and launch_for |
+| <a id="t-map-check"></a>**Check the five map laws** | [Flow](#cat-Flow)<br>[Machine](#cat-Machine)<br>→ [Schedule](#cat-Schedule): `Violation list` | functor | Checks Law 1 (paths, sourced stays, zero-byte causality), Law 4 (capacity, Strict or CacheSoft), and Law 5 (active-schedule tightness) on any placed Map. | [`crates/mapal-place/src/map/check.rs:178`](../crates/mapal-place/src/map/check.rs#L178) | compiler process, pure function |
+| <a id="t-map-place-best"></a>**Place and search best Map** | [Flow](#cat-Flow)<br>[Machine](#cat-Machine)<br>→ [Schedule](#cat-Schedule): `Map + MapCost` | functor | Constructs time-aware, earliest-hop candidate maps, tightens each (Proposition 8.1), and picks the minimum contention/cache-miss cost via eval_map. | [`crates/mapal-place/src/map/search.rs:18`](../crates/mapal-place/src/map/search.rs#L18) | compiler process heap |
+| <a id="t-map-periodic"></a>**Unfold pipelined periodic loop** | [Flow](#cat-Flow)<br>[Machine](#cat-Machine)<br>→ [Schedule](#cat-Schedule): `unfolded Map` | functor | Unfolds a modulo-scheduled PeriodicMap for n trips at initiation interval II < body span, beating sequential beta^n while preserving Laws 1 and 4. | [`crates/mapal-place/src/map/loop_map.rs:48`](../crates/mapal-place/src/map/loop_map.rs#L48) | compiler process heap |
+| <a id="t-schedule-to-map"></a>**Expand Schedule to Map** | [Machine](#cat-Machine)<br>[Machine](#cat-Machine): `Site`<br>[Schedule](#cat-Schedule)<br>→ [Schedule](#cat-Schedule): `ExpandedSite (Map + PeriodicMap)` | functor | Translates an ADR-0050 Schedule on real GPU profiles into a Law-1/4 valid ADR-0055 Map with sub-executor SM concurrency and pipelined k-loop PeriodicMap. | [`crates/mapal-place/src/map/expand.rs:59`](../crates/mapal-place/src/map/expand.rs#L59) | compiler process heap |
 
 </details>
 
@@ -2441,7 +2462,7 @@ flowchart LR
 | **Incumbent with error band** | design pattern | The rules' choice stays unless the model's pick beats it by more than the measured error band, so a re-measured rate does not churn emission. | [`crates/mapal-place/src/search.rs:37`](../crates/mapal-place/src/search.rs#L37) | [Branch and bound search](#t-search) |
 | **Incumbent and candidate** | design pattern | The rules' launch is always a point of the model's space, and wins unless beaten beyond the band. | [`crates/backends/llvm/src/place/search.rs:257`](../crates/backends/llvm/src/place/search.rs#L257) | [Place one site](#t-place-site) |
 | **Memo by search key** | design pattern | A search is cached by site, part, face, arms and order in a thread-local map; related per-site memos are cleared when a search ends. | [`crates/backends/llvm/src/place/search.rs:257`](../crates/backends/llvm/src/place/search.rs#L257) | [Place one site](#t-place-site) |
-| **Scoped guards (RAII)** | design pattern | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:150`](../crates/backends/llvm/src/place/site.rs#L150) | [Placement at launch time](#t-placed-hook) |
+| **Scoped guards (RAII)** | design pattern | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:151`](../crates/backends/llvm/src/place/site.rs#L151) | [Placement at launch time](#t-placed-hook) |
 | **Forced launch for lowering** | design pattern | A thread-local FORCED launch replaces whatever the emitter would derive, so a candidate can be lowered and checked in isolation. | [`crates/backends/llvm/src/place/search.rs:70`](../crates/backends/llvm/src/place/search.rs#L70) | [Lower to check a candidate](#t-gate-lower) |
 | **Plan and replay** | design pattern | Measured arms are stored as data and every change is re-scored against them. | [`crates/backends/llvm/src/place_replay.tsv:1`](../crates/backends/llvm/src/place_replay.tsv#L1) | [The pick agrees with the measured winner](#g-nt-replay), [The error band is the replay's residuals](#g-nt-band) |
 | **Coordinate domains** | data structure | A lowering's schedule space as a list of coordinates whose allowed values depend on earlier ones, so dominated choices are narrowed before the search. | [`crates/backends/llvm/src/place/emitter.rs:76`](../crates/backends/llvm/src/place/emitter.rs#L76) | [Branch and bound search](#t-search) |
@@ -2454,14 +2475,15 @@ flowchart LR
 
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
-| [Search equals exhaustive](#g-nt-bnb) | For every machine and site, branch and bound finds the same best time as pricing every candidate. | [`crates/mapal-place/tests/search.rs:154`](../crates/mapal-place/tests/search.rs#L154) |
+| [Search equals exhaustive](#g-nt-bnb) | For every machine and site, branch and bound finds the same best time as pricing every candidate. | [`crates/mapal-place/tests/search.rs:155`](../crates/mapal-place/tests/search.rs#L155) |
 | [The closed form equals the LRU simulation](#g-nt-lru) | For lockstep grids the closed form equals the exact cache simulation byte for byte; for walks and staggers it is within a slice or five percent. | [`crates/mapal-place/tests/props.rs:69`](../crates/mapal-place/tests/props.rs#L69) |
 | [Time is monotone and above the bound](#g-nt-monotone) | A faster machine or a smaller site never raises the price, and the price is never below the admissible bound. | [`crates/mapal-place/tests/props.rs:322`](../crates/mapal-place/tests/props.rs#L322) |
-| [The pick does not depend on enumeration order](#g-nt-order) | Reversing every domain gives the same pick, and noise flips only picks marked open. | [`crates/mapal-place/tests/search.rs:189`](../crates/mapal-place/tests/search.rs#L189) |
+| [The pick does not depend on enumeration order](#g-nt-order) | Reversing every domain gives the same pick, and noise flips only picks marked open. | [`crates/mapal-place/tests/search.rs:190`](../crates/mapal-place/tests/search.rs#L190) |
 | [The pick agrees with the measured winner](#g-nt-replay) | For every row of the replay corpus the model's pick is scored against the measured winner and the rules' pick; the count of agreements may not fall. | [`crates/backends/llvm/src/place_replay.rs:457`](../crates/backends/llvm/src/place_replay.rs#L457) |
 | [The floor is admissible on every replay arm](#g-nt-floor) | For every replayed arm, the cheap floor is never above the full price. | [`crates/backends/llvm/src/place_replay.rs:263`](../crates/backends/llvm/src/place_replay.rs#L263) |
 | [The host launches the kernel the device module holds](#g-nt-host-device) | The host launches exactly the kernel the device module contains, including when the pick is kept. | [`crates/backends/llvm/src/place/tests.rs:156`](../crates/backends/llvm/src/place/tests.rs#L156) |
 | [The error band is the replay's residuals](#g-nt-band) | The error band written in the compiler equals the one recomputed from the replay data. | [`crates/backends/llvm/src/place_replay.rs:684`](../crates/backends/llvm/src/place_replay.rs#L684) |
+| [Machine-graph map theorems are mechanized in Lean 4](#g-nt-map-laws-lean) | Faithfulness, composition, naturality, tightening, zero-byte tokens/clock fences, CSE merging, fuse clock characterization, and pipelined periodic loops are proved in Lean 4 (59 checked theorems, 0 sorry, standard axioms only) and cross-checked by Rust property tests. | [`formal/mapal-place/Check.lean:1`](../formal/mapal-place/Check.lean#L1)<br>[`crates/mapal-place/tests/laws/soundness.rs:229`](../crates/mapal-place/tests/laws/soundness.rs#L229)<br>[`crates/mapal-place/tests/laws/d53.rs:173`](../crates/mapal-place/tests/laws/d53.rs#L173)<br>[`crates/mapal-place/tests/laws/d53.rs:303`](../crates/mapal-place/tests/laws/d53.rs#L303)<br>[`crates/backends/llvm/tests/place_expand.rs:15`](../crates/backends/llvm/tests/place_expand.rs#L15) |
 
 <a id="c-llvm"></a>
 
@@ -3099,7 +3121,7 @@ flowchart LR
 | <a id="t-cuda.kernels"></a>**emit_kernel_set** | [Code](#cat-Code): `Site`<br>→ [Code](#cat-Code): `__global__ kernel + host launch` | functor | One kernel per structural shape; each site launches it. | [`crates/backends/cuda/src/kernel/kernels.rs:111`](../crates/backends/cuda/src/kernel/kernels.rs#L111) | compiler heap |
 | <a id="t-cuda.loops"></a>**emit_loop** | [Code](#cat-Code): `LoopPlan`<br>→ [Code](#cat-Code): `host guard-first loop` | functor | Decide, guard, advance, back edge; in-place updates where the last-use plan allows. | [`crates/backends/cuda/src/loops.rs:61`](../crates/backends/cuda/src/loops.rs#L61) | compiler heap |
 | <a id="t-cuda.arena"></a>**arena_plan** | [Code](#cat-Code): `CategoryIr`<br>[Code](#cat-Code): `FuncId`<br>→ [Code](#cat-Code): `ArenaPlan` | functor | Give every non-loop buffer the next aligned offset. | [`crates/backends/cuda/src/arena.rs:99`](../crates/backends/cuda/src/arena.rs#L99) | compiler heap |
-| <a id="t-cuda.nvcc"></a>**nvcc compile and run** | [Code](#cat-Code): `.cu text`<br>→ [Code](#cat-Code): `executable and output` | process | Built on a GPU box and linked with mapal-rt. | [`crates/backends/cuda/tests/differential/harness.rs:74`](../crates/backends/cuda/tests/differential/harness.rs#L74) | external nvcc; files on the box |
+| <a id="t-cuda.nvcc"></a>**nvcc compile and run** | [Code](#cat-Code): `.cu text`<br>→ [Code](#cat-Code): `executable and output` | process | Built on a GPU box and linked with mapal-rt. | [`crates/backends/cuda/tests/differential/harness.rs:79`](../crates/backends/cuda/tests/differential/harness.rs#L79) | external nvcc; files on the box |
 
 </details>
 
@@ -3545,7 +3567,7 @@ flowchart LR
 
 | Guarantee (natural transformation) | What must agree | Checked in |
 |---|---|---|
-| [A compiled run agrees with the interpreter](#g-nt-exec-interp) | Emitting, linking and running gives the same output and exit code as the interpreter on the fixed face, and the same within the bound otherwise. `mapal test` is the gate. | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743)<br>[`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79) |
+| [A compiled run agrees with the interpreter](#g-nt-exec-interp) | Emitting, linking and running gives the same output and exit code as the interpreter on the fixed face, and the same within the bound otherwise. `mapal test` is the gate. | [`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743)<br>[`crates/mapal-cli/tests/examples.rs:84`](../crates/mapal-cli/tests/examples.rs#L84) |
 | [Rewrite and no-rewrite agree](#g-nt-rewrite-keeps) | The --no-rewrite arm and the default arm give the same result; both stay reachable for A/B checks. | [`crates/backends/llvm/tests/differential/basics.rs:10`](../crates/backends/llvm/tests/differential/basics.rs#L10) |
 
 <a id="c-lsp"></a>
@@ -4490,7 +4512,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743), [`crates/mapal-cli/tests/examples.rs:79`](../crates/mapal-cli/tests/examples.rs#L79)  ·  [Command line](#c-cli)
+**Checked in: **[`crates/mapal-cli/src/main.rs:743`](../crates/mapal-cli/src/main.rs#L743), [`crates/mapal-cli/tests/examples.rs:84`](../crates/mapal-cli/tests/examples.rs#L84)  ·  [Command line](#c-cli)
 
 <a id="g-nt-rewrite-keeps"></a>
 
@@ -4660,7 +4682,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-place/tests/search.rs:154`](../crates/mapal-place/tests/search.rs#L154)  ·  [Machine model](#c-machine)
+**Checked in: **[`crates/mapal-place/tests/search.rs:155`](../crates/mapal-place/tests/search.rs#L155)  ·  [Machine model](#c-machine)
 
 <a id="g-nt-lru"></a>
 
@@ -4768,7 +4790,7 @@ flowchart LR
   classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
 ```
 
-**Checked in: **[`crates/mapal-place/tests/search.rs:189`](../crates/mapal-place/tests/search.rs#L189)  ·  [Machine model](#c-machine)
+**Checked in: **[`crates/mapal-place/tests/search.rs:190`](../crates/mapal-place/tests/search.rs#L190)  ·  [Machine model](#c-machine)
 
 <a id="g-nt-replay"></a>
 
@@ -5213,6 +5235,41 @@ flowchart LR
 
 **Checked in: **[`crates/backends/cuda/tests/golden_cu/basics.rs:6`](../crates/backends/cuda/tests/golden_cu/basics.rs#L6), [`crates/backends/cuda/tests/golden_cu/basics.rs:27`](../crates/backends/cuda/tests/golden_cu/basics.rs#L27)  ·  [CUDA backend](#c-cuda)
 
+<a id="g-nt-map-laws-lean"></a>
+
+#### Machine-graph map theorems are mechanized in Lean 4
+
+Faithfulness, composition, naturality, tightening, zero-byte tokens/clock fences, CSE merging, fuse clock characterization, and pipelined periodic loops are proved in Lean 4 (59 checked theorems, 0 sorry, standard axioms only) and cross-checked by Rust property tests.
+
+```mermaid
+flowchart LR
+  S(["Flow + Machine"])
+  T(["Placed Map"])
+  S -->|"formal/mapal-place/Check.lean"| T
+  S -->|"crates/mapal-place/tests/laws.rs"| T
+  class S,T endpoint
+  classDef k_syntax fill:#38bdf830,stroke:#38bdf8,stroke-width:2px
+  classDef k_lower fill:#a78bfa30,stroke:#a78bfa,stroke-width:2px
+  classDef k_check fill:#f472b630,stroke:#f472b6,stroke-width:2px
+  classDef k_flow fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
+  classDef k_facts fill:#fbbf2430,stroke:#fbbf24,stroke-width:2px
+  classDef k_rewrite fill:#fb923c30,stroke:#fb923c,stroke-width:2px
+  classDef k_interp fill:#4ade8030,stroke:#4ade80,stroke-width:2px
+  classDef k_hardware fill:#f8717130,stroke:#f87171,stroke-width:2px
+  classDef k_machine fill:#c084fc30,stroke:#c084fc,stroke-width:2px
+  classDef k_llvm fill:#60a5fa30,stroke:#60a5fa,stroke-width:2px
+  classDef k_cuda fill:#34d39930,stroke:#34d399,stroke-width:2px
+  classDef k_verilog fill:#94a3b830,stroke:#94a3b8,stroke-width:2px
+  classDef k_runtime fill:#facc1530,stroke:#facc15,stroke-width:2px
+  classDef k_cli fill:#e879f930,stroke:#e879f9,stroke-width:2px
+  classDef k_lsp fill:#22d3ee30,stroke:#22d3ee,stroke-width:2px
+  classDef plain fill:#94a3b81f,stroke:#94a3b8,stroke-dasharray:4 3
+  classDef endpoint fill:#2dd4bf30,stroke:#2dd4bf,stroke-width:2px
+```
+
+**Checked in: **[`formal/mapal-place/Check.lean:1`](../formal/mapal-place/Check.lean#L1), [`crates/mapal-place/tests/laws/soundness.rs:229`](../crates/mapal-place/tests/laws/soundness.rs#L229), [`crates/mapal-place/tests/laws/d53.rs:173`](../crates/mapal-place/tests/laws/d53.rs#L173), [`crates/mapal-place/tests/laws/d53.rs:303`](../crates/mapal-place/tests/laws/d53.rs#L303), [`crates/backends/llvm/tests/place_expand.rs:15`](../crates/backends/llvm/tests/place_expand.rs#L15)  ·  [Machine model](#c-machine)  
+Lean proofs verify the abstract semantics with zero sorry; Rust tests verify the concrete placer, FactClock, eval_map, and real-program IR bridge.
+
 <a id="index"></a>
 
 ## Index of algorithms, data structures and design patterns
@@ -5305,7 +5362,7 @@ flowchart LR
 | **Incumbent with error band** | design pattern | [Machine model](#c-machine) | The rules' choice stays unless the model's pick beats it by more than the measured error band, so a re-measured rate does not churn emission. | [`crates/mapal-place/src/search.rs:37`](../crates/mapal-place/src/search.rs#L37) | [Branch and bound search](#t-search) |
 | **Incumbent and candidate** | design pattern | [Machine model](#c-machine) | The rules' launch is always a point of the model's space, and wins unless beaten beyond the band. | [`crates/backends/llvm/src/place/search.rs:257`](../crates/backends/llvm/src/place/search.rs#L257) | [Place one site](#t-place-site) |
 | **Memo by search key** | design pattern | [Machine model](#c-machine) | A search is cached by site, part, face, arms and order in a thread-local map; related per-site memos are cleared when a search ends. | [`crates/backends/llvm/src/place/search.rs:257`](../crates/backends/llvm/src/place/search.rs#L257) | [Place one site](#t-place-site) |
-| **Scoped guards (RAII)** | design pattern | [Machine model](#c-machine) | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:150`](../crates/backends/llvm/src/place/site.rs#L150) | [Placement at launch time](#t-placed-hook) |
+| **Scoped guards (RAII)** | design pattern | [Machine model](#c-machine) | WarmScope, ColScope and OrderScope set per-compile context and restore it when dropped. | [`crates/backends/llvm/src/place/site.rs:151`](../crates/backends/llvm/src/place/site.rs#L151) | [Placement at launch time](#t-placed-hook) |
 | **Forced launch for lowering** | design pattern | [Machine model](#c-machine) | A thread-local FORCED launch replaces whatever the emitter would derive, so a candidate can be lowered and checked in isolation. | [`crates/backends/llvm/src/place/search.rs:70`](../crates/backends/llvm/src/place/search.rs#L70) | [Lower to check a candidate](#t-gate-lower) |
 | **Plan and replay** | design pattern | [Machine model](#c-machine) | Measured arms are stored as data and every change is re-scored against them. | [`crates/backends/llvm/src/place_replay.tsv:1`](../crates/backends/llvm/src/place_replay.tsv#L1) | [The pick agrees with the measured winner](#g-nt-replay), [The error band is the replay's residuals](#g-nt-band) |
 | **Coordinate domains** | data structure | [Machine model](#c-machine) | A lowering's schedule space as a list of coordinates whose allowed values depend on earlier ones, so dominated choices are narrowed before the search. | [`crates/backends/llvm/src/place/emitter.rs:76`](../crates/backends/llvm/src/place/emitter.rs#L76) | [Branch and bound search](#t-search) |
@@ -5377,4 +5434,4 @@ flowchart LR
 
 Generated from `docs/architecture/map.json` by `docs/tools/archmap.py` (`--check` keeps it true). Older, more detailed notes: [categorical-model.md](architecture/categorical-model.md), [deduced-queries.md](architecture/deduced-queries.md).
 
-<!-- archmap:hash=ff418a3a286f242b3219 -->
+<!-- archmap:hash=aad8cd0568393b4df87c -->

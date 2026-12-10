@@ -37,9 +37,10 @@ pub use machine::{
     Resource, Start,
 };
 pub use map::{
-    CANNOT_RUN, Clock, Ends, FactClock, FlowError, FlowOp, FlowOpId, Law, Map, MoveAt, OpAt,
-    PlaceOpts, Stay, Time, UnitClock, Value as FlowValue, ValueId, Violation, check_ends, place,
-    place_with,
+    CANNOT_RUN, CheckMode, Clock, Ends, ExpandedSite, FactClock, FlowError, FlowOp, FlowOpId, Law,
+    Map, MapCost, MoveAt, OpAt, PeriodicMap, PlaceOpts, Renaming, Stay, Time, UnitClock,
+    Value as FlowValue, ValueId, Violation, check_ends, check_goes, check_with, eval_map, place,
+    place_best, place_best_with, place_with, schedule_to_map,
 };
 pub use reuse::{Grid, Order, Reads};
 pub use schedule::{Bind, Comb, Fold, Home, Level, Schedule, Site, Traversal};

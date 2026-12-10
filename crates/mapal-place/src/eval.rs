@@ -204,9 +204,18 @@ fn evaluate_at(m: &Machine, s: &Site, x: &Schedule, d: &Declared, c: Corner, flo
     // Warm operands (resident from the previous call: `residence_plan`):
     // their first reads find them where they, and the zero pass streamed
     // through the cache ahead of the kernel, fit the keep — `a` first.
+    // When `a` and `b` alias one buffer (`alias_ab`), their shared bytes count
+    // once against the keep (`PMap.rename_valid`).
     let once_a = gy * panels * sa;
     let once_b = gx * panels * sb;
-    let warm = {
+    let warm = if s.alias_ab {
+        let shared = once_a.max(once_b);
+        if (s.warm[0] || s.warm[1]) && zeroed + shared <= keep {
+            [true, true]
+        } else {
+            [false, false]
+        }
+    } else {
         let mut held = zeroed;
         let mut w = [false; 2];
         for (i, once) in [(0, once_a), (1, once_b)] {
@@ -286,6 +295,10 @@ fn evaluate_at(m: &Machine, s: &Site, x: &Schedule, d: &Declared, c: Corner, flo
         }
         if warm[1] {
             r.b = r.b.saturating_sub(f.b);
+        } else if s.alias_ab {
+            // Shared input buffer read once on first touch (both `floor` and
+            // `actual` drop the same `min(f.a, f.b)`, preserving admissibility).
+            r.b = r.b.saturating_sub(f.a.min(f.b));
         }
     }
     let reads = phase_reads.iter().fold(Reads::default(), |a, r| Reads {

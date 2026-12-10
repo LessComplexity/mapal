@@ -30,7 +30,7 @@
 \title{Compilation as a map of the category IR onto a machine graph\\[4pt]
 \large Definitions, laws and proofs}
 \author{Mapal project --- technical note}
-\date{5 December 2026}
+\date{7 December 2026}
 
 \begin{document}
 \maketitle
@@ -65,9 +65,11 @@ mathematical form and proves the properties that make them worth having: Section
 and~\ref{sec:machine} define the two sides, Section~\ref{sec:map} the map and its laws, and
 Sections~\ref{sec:faithful}--\ref{sec:tight} the four results.
 
-\paragraph{Status of the claims.} The statements labelled \emph{Theorem}, \emph{Proposition}, \emph{Lemma} and
-\emph{Corollary} are proved in this note, on paper; none is mechanized. What the note does not treat is listed in
-Section~\ref{sec:open}.
+\paragraph{Status of the claims.} Every statement labelled \emph{Theorem}, \emph{Proposition}, \emph{Lemma} and
+\emph{Corollary} in this note --- together with the zero-byte token extension, common subexpression elimination, the
+exact clock characterization of fusion, and pipelined periodic loops --- is machine-checked in Lean~4.36.0 core
+(\texttt{formal/mapal-place/}, no Mathlib, zero \texttt{sorry}, standard axioms only). What remains outside the
+formalization is listed in Section~\ref{sec:open}.
 
 \section{The source: flows}\label{sec:flow}
 
@@ -110,19 +112,26 @@ makes the definition single-valued and (F2) makes each step well founded. Unique
 \subsection{The category of flows}
 
 \begin{definition}[Open flows]\label{def:fl}
-The category $\Fl$ has finite families of typed values (\emph{interfaces}) as objects. A morphism $X\to Y$ is a flow
-$F$ with $I_F=X$ together with a chosen family $Y\subseteq V_F$ of \emph{results}, taken up to renaming of the
-values outside $X$ and $Y$. The composite of $F\colon X\to Y$ and $G\colon Y\to Z$ is the flow $G\circ F$ on the
-disjoint union of the two value sets with $Y$ identified, and the union of the operations. The identity on $X$ is
-the flow with values $X$ and no operation. Disjoint union of flows makes $\Fl$ symmetric monoidal.
+The category $\Fl$ has finite \emph{lists} (positional sequences) of typed values (\emph{interfaces}) as objects. A
+morphism $X\to Y$ is an ordered flow $F$ whose inputs are indexed by $X$ and whose chosen results are indexed by $Y$,
+taken up to bijection of all internal value names (full value isomorphism). The composite of $F\colon X\to Y$ and
+$G\colon Y\to Z$ is the flow $G\circ F$ on the disjoint union of the two value sets with corresponding positions of $Y$
+identified, and the union of the operations. The identity on $X$ is the flow with values $X$ and no operation. Disjoint
+union of flows makes $\Fl$ symmetric monoidal.
 \end{definition}
 
 The conditions (F1)--(F3) are preserved by composition: a value keeps its one producer, and a cycle in $G\circ F$
-would have to pass from an operation of $G$ back to one of $F$, which reads nothing $G$ writes. $\Fl$ is the free
-symmetric monoidal category in which every object carries a commutative comonoid compatible with the product ---
-a \emph{gs-monoidal} or \emph{copy--discard} category --- on the signature of the operations: a value with several
-readers is copied, a value nobody reads is discarded, and neither is required to be natural, so a flow remembers
-how much work it shares and how much it wastes \cite{corradini-gadducci,joyal-street,fritz}. Lemma~\ref{lem:eval} gives the unique structure-preserving functor
+would have to pass from an operation of $G$ back to one of $F$, which reads nothing $G$ writes. Positional
+interfaces are what make $\Fl$ the free symmetric monoidal category in which every object carries a commutative
+comonoid compatible with the product --- a \emph{gs-monoidal} or \emph{copy--discard} category --- on the signature
+of the operations: a value with several readers is copied, a value nobody reads is discarded, and neither is required
+to be natural, so a flow remembers how much work it shares and how much it wastes
+\cite{corradini-gadducci,joyal-street,fritz}. Forgetting positional order collapses an ordered flow to the set-based
+flow of Definition~\ref{def:flow} while preserving evaluation (\texttt{Interface.lean}: \texttt{Collapse.same\_eval}).
+Merging two distinct inputs of the same type (\emph{aliasing}, \texttt{Flow.rename}) lifts to any valid map without
+increasing (C1) room (\texttt{PMap.rename\_valid}), because (C1) counts bytes once per distinct value; splitting an
+input can double room and is therefore not a general morphism of maps. Lemma~\ref{lem:eval} gives the unique
+structure-preserving functor
 \[
   \sem{-}\colon \Fl\to\Set,\qquad \sem{F\colon X\to Y}=\pi_Y\circ\sem{F}\colon \Env(X)\to\Env(Y),
 \]
@@ -199,9 +208,13 @@ A \emph{map} $\mu$ of a flow $F$ on a machine graph $G$ consists of
 \begin{remark}[Durations]\label{rem:clock}
 A map may be required to respect a \emph{clock}: a rule that fixes how long an operation takes on an executor
 instance and how long a value takes over a move edge (read off the rates and bandwidths the
-graph carries). Every construction below --- composition, restriction, tightening --- keeps the length of every
-operation and move, so each statement holds verbatim for the maps that respect a given clock. Statements about
-cost (Proposition~\ref{prop:subadd}) are about such maps; without a clock a duration means nothing.
+graph carries). Composition, restriction, common subexpression elimination, and tightening keep the length of every
+operation and move, so each preserves clock compliance verbatim. \emph{Fusion} (Proposition~\ref{prop:fuse}) is the
+exception: its fused operation occupies $[s_a,e_b)$, of length $w(a)+w(b)+(s_b-e_a)$, so it respects the clock if and
+only if there is no idle gap between $a$ and $b$ ($e_a=s_b$; Proposition~\ref{prop:fuse-clock}). A cost-guided
+compiler therefore prices fused candidates by re-scheduling them rather than taking the fused map's duration at face
+value. Statements about cost (Proposition~\ref{prop:subadd}) are about maps that respect a clock; without a clock a
+duration means nothing.
 \end{remark}
 
 \begin{definition}[Sourced stays]\label{def:sourced}
@@ -225,9 +238,9 @@ A map $\mu$ satisfies
   instance that $\varepsilon(o)$ reaches covers $[s_o,e_o)$; (P2) for every $o$ and $v\in W(o)$ some stay of $v$ at
   a place instance that $\varepsilon(o)$ reaches begins at $e_o$; (P3) every stay is sourced; (P4) every move runs
   over a move edge of $G$ that joins its two instances.
-\item[Law 4 (capacity)] when (C1) at every instant $t$ and every place instance $q$ the bytes of the values with a
-  stay at $q$ covering $t$ sum to at most $\room(q)$; (C2) two operations whose executor instances cover one
-  another do not overlap in an interval of positive length.
+\item[Law 4 (capacity)] when (C1) at every instant $t$ and every place instance $q$ the bytes of the \emph{distinct}
+  values with at least one stay at $q$ covering $t$ sum to at most $\room(q)$ (counted once per value, not once per
+  stay); (C2) two operations whose executor instances cover one another do not overlap in an interval of positive length.
 \item[Law 5 (independence is kept)] when no operation \emph{could have started earlier}: $o$, of length
   $\delta=e_o-s_o$, could have started at $t<s_o$ when every $v\in R(o)$ has a sourced stay at a place instance
   $\varepsilon(o)$ reaches that covers $[t,t+\delta)$; no other operation of positive length on an executor
@@ -254,14 +267,11 @@ covers $[s_r,e_r)$ for a reader $r$ begins at some $a\le s_r$ and $a\ge e_o$.
 \end{proof}
 
 \begin{remark}[Values of zero bytes]\label{rem:zero}
-A value with $b(v)=0$ --- a token --- carries no data: $\mathrm{Val}_v$ has one point. A map need not say where it
-is. For such a value one may drop its stays altogether and replace (P1) and (P2) by the single requirement
-$s_o\ge e_{o'}$ for its producer $o'$ and each reader $o$ --- what Lemma~\ref{lem:causality} gives for the other
-values --- and, in Law 5, the first condition by $t\ge e_{o'}$. Every result below holds with this change: in the
-proof of Theorem~\ref{thm:faithful} the data of such a value is determined, and the requirement is preserved by
-the shift of Theorem~\ref{thm:comp}, by restriction and by tightening. A token then orders effects without
-travelling, and the same device draws any other order a program asks for --- that no work crosses a reading of the
-clock, for instance --- as an ordinary dependence.
+A value with $b(v)=0$ --- a token or clock fence --- carries no bytes and needs no stay or move. Dropping stays and
+moves for $b(v)=0$ and replacing (P1) and (P2) by explicit causality $s_o\ge e_{o'}$ between producer $o'$ and reader
+$o$ (and $t\ge e_{o'}$ in Law 5) preserves causality, faithfulness, composition, restriction, and tightening
+(mechanized in \texttt{Mapal/ZeroByte.lean}: \texttt{reader\_after\_producer\_z}, \texttt{faithful\_z},
+\texttt{seq\_goes\_z}, \texttt{tightening\_z}). A token then orders effects or clock fences without travelling.
 \end{remark}
 
 \section{Faithfulness: a map computes the flow}\label{sec:faithful}
@@ -330,14 +340,16 @@ value that is both an input and a result mark both ends.
 \begin{definition}[Composite]\label{def:then}
 Let $\mu\colon\kappa\to\kappa'$ be a map of $F\colon X\to Y$ and $\nu\colon\kappa'\to\kappa''$ a map of $G\colon Y\to Z$.
 The map $\nu\circ\mu$ of $G\circ F$ has the operations, stays and moves of $\mu$, and those of $\nu$ with every time
-increased by $d(\mu)$, except that for each $(v,q)\in\kappa'$ the stay of $\mu$ that ends at $d(\mu)$ and the stay
-of $\nu$ that begins at $0$ are replaced by one stay over the union of the two intervals. Its duration is
-$d(\mu)+d(\nu)$.
+increased by $d(\mu)$, except that for each $(v,q)\in\kappa'$ \emph{every} stay of $\mu$ at $(v,q)$ ending at $d(\mu)$
+and \emph{every} stay of $\nu$ at $(v,q)$ beginning at $0$ are replaced by their pairwise unions $[a_1,c_2+d(\mu))$
+(merging all matching boundary stays, since nothing makes a boundary stay unique). Its duration is $d(\mu)+d(\nu)$.
 \end{definition}
 
 \begin{theorem}[Composition]\label{thm:comp}
-With the notation of Definition~\ref{def:then}, $\nu\circ\mu$ is a valid map of $G\circ F$ from $\kappa$ to
-$\kappa''$. Composition is associative, the map with no operation and a stay $[0,0)$ at every pair of $\kappa$ is an
+With the notation of Definition~\ref{def:then}, assuming $\kappa$ carries no value written by $G$ (freshness of
+Definition~\ref{def:fl}), $\nu\circ\mu$ is a valid map of $G\circ F$ from $\kappa$ to $\kappa''$. Composition is
+associative on valid maps going between configurations (for raw maps without (B1)--(B3), two bracketings can differ
+when the middle map has duration zero), the map with no operation and a stay $[0,0)$ at every pair of $\kappa$ is an
 identity on $\kappa$, and $d(\nu\circ\mu)=d(\mu)+d(\nu)$.
 \end{theorem}
 \begin{proof}
@@ -419,12 +431,16 @@ So the slogan --- placing $f$ then $g$ costs and means the same as placing $g\ci
 moves between them --- is exact for \emph{means} (Corollary~\ref{cor:cat}) and is an upper bound for \emph{costs}.
 The gap is the work of the two parts that may share time, which is the subject of Law 5.
 
-\begin{remark}[Loops]
-A map $\beta\colon\kappa\to\kappa$ of a loop body $B\colon S\to S$ gives the map $\beta^n$ of $n$ trips of duration
-$n\cdot d(\beta)$, by Theorem~\ref{thm:comp}. If the body's map ends at a configuration $\kappa'\neq\kappa$, a map
-$\gamma\colon\kappa'\to\kappa$ of the identity flow --- moves only --- closes the trip: the cost of carried state that
-is not left where the next trip reads it.
-\end{remark}
+\begin{proposition}[Pipelined periodic loops]\label{prop:periodic}
+Sequential composition $\beta^n$ of a loop body $B\colon S\to S$ barriers between trips and takes duration
+$n\cdot d(\beta)$ (Theorem~\ref{thm:comp}). If a single-trip valid map $\beta$ satisfies the periodic modulo conditions
+at initiation interval $\mathrm{II}>0$ --- every carried output meets the next trip's input at time $\mathrm{II}$ at the
+same place, covering operations do not overlap across any trip offset $d\cdot\mathrm{II}$, and overlapping trips fit
+(C1) --- then shifting trip $k$ by $k\cdot\mathrm{II}$ and merging carried boundary stays produces a valid map of the
+$n$-trip unfolded flow for every $n\ge 1$ of duration $(n-1)\cdot\mathrm{II}+d(\beta)$. Whenever
+$\mathrm{II}<d(\beta)$ and $n\ge 2$, this is strictly shorter than $n\cdot d(\beta)$ (\texttt{Mapal/Periodic.lean}:
+\texttt{unfold\_valid}, \texttt{unfold\_dur\_lt\_seq}, \texttt{example\_speedup}).
+\end{proposition}
 
 \section{Naturality: rewrites commute with the map}\label{sec:nat}
 
@@ -472,20 +488,15 @@ The theorem needs nothing of $P$ beyond validity. It can be read as a statement 
 functor $\run$ is constant on each fibre $U^{-1}(F)$, and on the union of the fibres over an isomorphism class of
 $\Rw$.
 
-\begin{remark}[The cocone form, a sketch]
-Theorem~\ref{thm:nat} is about whole programs. The phrase ``the natural transformation of the category IR
-onto the machine graph'' suggests the same on sub-flows. For a flow $F$ let $\mathcal I(F)$ be the poset of its
-dependence-closed sets. By Proposition~\ref{prop:restrict} a valid map of $F$ restricts to a valid map of $F|_D$
-for every $D\in\mathcal I(F)$, compatibly with inclusion, and by Theorem~\ref{thm:faithful} that restriction
-computes the values available after $D$. A rewrite given by a monotone map of operations
-$h\colon O_F\to O_{F'}$ --- fusion sends both operations to the fused one, merging sends two equal operations to the
-one kept --- induces a functor $h^{-1}\colon\mathcal I(F')\to\mathcal I(F)$ by inverse image. For these two rewrites,
-Theorem~\ref{thm:faithful} applied on both sides shows that the restrictions of $P(F')$ to $D'$ and of $P(F)$ to
-$h^{-1}(D')$ compute the same data on the values the rewrite keeps. So the family $(P(F))_F$ behaves as a cocone
-under $F\mapsto\mathcal I(F)$ whose apex is the histories of $G$ taken up to equality of what they compute. A
-general statement needs a definition of rewrite on open sub-flows, which this note does not give; we rely on
-Theorem~\ref{thm:nat} only.
-\end{remark}
+\begin{proposition}[The cocone form on sub-flows]\label{prop:cocone}
+For a flow $F$ let $\mathcal I(F)$ be the poset of its dependence-closed sets of operations. By
+Proposition~\ref{prop:restrict} a valid map $\mu$ of $F$ restricts to a valid map $\mu|_D$ of $F|_D$ for every
+$D\in\mathcal I(F)$, compatibly with inclusion, and $\mu|_D$ computes $\sem{F}$ on every value kept by $D$
+(\texttt{Mapal/Cocone.lean}: \texttt{PMap.cocone}). Any monotone map of operations $h\colon O_F\to O_{F'}$ pulls
+dependence-closed sets back via $h^{-1}\colon\mathcal I(F')\to\mathcal I(F)$ (\texttt{Flow.preimage\_depClosed}); in
+particular fusion induces a monotone map (\texttt{Flow.fuse\_monotone}) and the restricted maps of $P(F')$ on $D'$ and
+$P(F)$ on $h^{-1}(D')$ agree on every kept value (\texttt{PMap.fuse\_cocone}).
+\end{proposition}
 
 \begin{remark}[The default float face]
 On Mapal's default floating-point face a rewrite may change the last bits of a result: correctness is that every
@@ -511,6 +522,21 @@ not use $u$'s stays, except through producer $b$, now $c$, with the same end and
 (C1) can only improve. (C2): $s_b\ge e_a$ by Lemma~\ref{lem:causality}, so $c$ occupies $[s_a,e_b)=[s_a,e_a)\cup[e_a,s_b)\cup[s_b,e_b)$; the outer parts were
 free of other operations by (C2) for $\mu$, the middle part by hypothesis.
 \end{proof}
+
+\begin{proposition}[Fusion and the clock]\label{prop:fuse-clock}
+Under the hypotheses of Proposition~\ref{prop:fuse}, if $\mu$ respects the additive work clock
+($e_o-s_o=w(o)$), then the fused map respects the clock for the fused operation (work $w(a)+w(b)$) \emph{if and only
+if} $e_a=s_b$, i.e.\ there is no idle gap between $a$ and $b$ (\texttt{Mapal/Merge.lean}:
+\texttt{fuse\_respectsClock\_iff\_no\_gap}).
+\end{proposition}
+
+\begin{proposition}[Common subexpression elimination lifts]\label{prop:merge}
+Let $\mu$ be a valid map of $F$, and let $a\neq b$ be deterministic twin operations reading the same values with $a$
+writing $u$ and $b$ writing only $w$ of the same type and semantics. Suppose every remaining reader of $w$ can already
+reach a stay of $u$ covering its run. Then deleting $b$ and all stays and moves of $w$ gives a valid map of the merged
+flow that preserves meaning, duration, and clock compliance (\texttt{Mapal/Merge.lean}: \texttt{Flow.merge\_eval},
+\texttt{PMap.merge\_valid}, \texttt{PMap.merge\_respectsClock}).
+\end{proposition}
 
 \section{Independence: tight maps}\label{sec:tight}
 
@@ -540,10 +566,11 @@ natural number.
 \end{proof}
 
 \begin{corollary}\label{cor:share}
-In a tight map, let $o$ and $o'$ be independent operations of positive length whose executor instances do not
-cover one another, whose operands have sourced stays within reach from time $0$ to the end of the map, and for
-which room never binds: (C1) holds however early the stays they write begin. If no other operation uses an instance covering $\varepsilon(o)$ or
-$\varepsilon(o')$, both start at $0$: they share their time.
+In a tight map, let $o$ and $o'$ be operations of positive length whose executor instances do not cover one another,
+whose operands have sourced stays within reach from time $0$ to the end of the map, and for which room never binds:
+(C1) holds however early the stays they write begin. If no other operation uses an instance covering $\varepsilon(o)$ or
+$\varepsilon(o')$, both start at $0$: they share their time. (Dataflow independence is not needed as an extra
+hypothesis; \texttt{Tight.lean}: \texttt{share\_time}.)
 \end{corollary}
 \begin{proof}
 If $s_o>0$ then $o$ could have started at $0$: its reads are covered, no operation meets $[0,\delta)$ on a covering
@@ -572,18 +599,22 @@ represent such a function in an executable or what it costs to evaluate.
 \item \textbf{From a program to its flow.} Section~\ref{sec:flow} takes the flow as given. Deriving it from a
   program's graph --- which objects are views, what an in-place update reads and writes, how a guard's two arms
   enter --- is a construction of its own and is not treated here.
-\item \textbf{Loops of unknown length, and traces in general.} Only the $n$-fold composite is treated.
-\item \textbf{Cost.} The note has a duration and proves it subadditive; it does not define the cost model that
-  chooses among valid maps, nor show that a search finds the least.
-\item \textbf{Effects.} Tokens are treated as values. A flow with effects lives in a category where the token may
-  not be copied; the free construction of Section~\ref{sec:flow} should be restricted accordingly.
+\item \textbf{Loops of unknown length, and traces in general.} Fixed-trip sequential composition and modulo-scheduled
+  periodic loops (Proposition~\ref{prop:periodic}) are treated; loops whose trip count is dynamic remain open.
+\item \textbf{Cost.} The note has a duration and proves it subadditive; contention-aware evaluation and candidate
+  search live in the implementation (\texttt{mapal-place}), not in the Lean development.
+\item \textbf{Effects.} Tokens are mechanized as zero-byte values (\texttt{Mapal/ZeroByte.lean}). Enforcing linearity
+  (so an effect token cannot be copied) is a restriction on the free gs-monoidal category not yet mechanized.
 \item \textbf{The bound.} Naturality on the default float face is stated, not proved.
-\item \textbf{Caches.} A cache is treated as a place with a fixed room. What a cache holds depends on what ran in
-  between, which a room does not express.
+\item \textbf{Caches.} The formal proofs treat every place as a fixed-room capacity; soft-cache overflow into backing
+  miss traffic is handled in the implementation (\texttt{CheckMode::CacheSoft}, \texttt{eval\_map}) rather than in the
+  Lean core.
 \item \textbf{Boundaries.} Composition is proved for maps that leave nothing behind but their results (B3). A map
   that keeps other bytes in place composes only where those bytes and the next map's fit together, which has to
   be checked case by case.
-\item \textbf{Mechanization.} None of the proofs is checked by a machine.
+\item \textbf{Mechanization.} All theorems, propositions, lemmas and corollaries of this note are mechanized in Lean~4.36.0
+  under \texttt{formal/mapal-place/} (zero \texttt{sorry}, standard axioms only); mechanizing the IR-to-flow lowering,
+  float error bounds, dynamic loops and cache miss curves remains open.
 \end{itemize}
 
 \begin{thebibliography}{9}

@@ -32,6 +32,11 @@ pub(crate) fn clang() -> Option<String> {
     found
 }
 
+/// The runtime archive under a name no build removes (the uplifted one vanishes for a moment in every build).
+#[allow(dead_code)]
+#[path = "../../../../mapal-rt/tests/common/rt_archive.rs"]
+mod rt_archive;
+
 pub(crate) fn rt_lib() -> PathBuf {
     static BUILD: Once = Once::new();
     // Serialize the mapal-rt staticlib build so parallel test binaries don't race.
@@ -43,10 +48,10 @@ pub(crate) fn rt_lib() -> PathBuf {
             .unwrap_or(false);
         assert!(ok, "cargo build -p mapal-rt failed");
     });
-    PathBuf::from(format!(
+    rt_archive::stable(&PathBuf::from(format!(
         "{}/../../../target/debug/libmapal_rt.a",
         env!("CARGO_MANIFEST_DIR")
-    ))
+    )))
 }
 
 /// Compile `.ll` + libmapal_rt.a at optimization level `opt` and run, time-boxed.

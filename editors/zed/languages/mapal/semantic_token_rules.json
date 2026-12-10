@@ -1,0 +1,72 @@
+[
+  {
+    "token_type": "function",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["function.builtin", "function"]
+  },
+  {
+    "token_type": "function",
+    "token_modifiers": ["declaration"],
+    "style": ["function"]
+  },
+  {
+    "token_type": "function",
+    "style": ["function"]
+  },
+  {
+    "token_type": "type",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"]
+  },
+  {
+    "token_type": "type",
+    "token_modifiers": ["declaration"],
+    "style": ["type"]
+  },
+  {
+    "token_type": "type",
+    "style": ["type"]
+  },
+  {
+    "token_type": "typeParameter",
+    "token_modifiers": ["declaration"],
+    "style": ["constant", "type"]
+  },
+  {
+    "token_type": "typeParameter",
+    "style": ["constant", "type"]
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["readonly"],
+    "style": ["constant", "variable"]
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["declaration"],
+    "style": ["variable"]
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["modification"],
+    "style": ["variable"]
+  },
+  {
+    "token_type": "parameter",
+    "token_modifiers": ["declaration"],
+    "style": ["variable.parameter", "variable"]
+  },
+  {
+    "token_type": "parameter",
+    "style": ["variable.parameter", "variable"]
+  },
+  {
+    "token_type": "property",
+    "token_modifiers": ["declaration"],
+    "style": ["property"]
+  },
+  {
+    "token_type": "property",
+    "style": ["property"]
+  }
+]

@@ -50,6 +50,47 @@ pub fn instance_chain(m: &Machine, from: PlaceAt, to: PlaceAt) -> Option<Vec<(Mo
     go(m, &path, 0, from, to, &mut dead)
 }
 
+/// Whether extending `v`'s stay at `q` across `[from, to)` keeps `(C1)` at `q`.
+fn can_extend(
+    f: &Flow,
+    m: &Machine,
+    map: &Map,
+    v: ValueId,
+    q: PlaceAt,
+    from: Time,
+    to: Time,
+) -> bool {
+    if to <= from {
+        return true;
+    }
+    let room = m.room(q.place);
+    let mut ts: Vec<Time> = vec![from];
+    for ss in &map.stays {
+        ts.extend(
+            ss.iter()
+                .filter(|s| s.at == q && from <= s.from && s.from < to)
+                .map(|s| s.from),
+        );
+    }
+    ts.sort_unstable();
+    ts.dedup();
+    for t in ts {
+        let bytes: u64 = (0..f.values.len())
+            .filter(|&u| {
+                u == v
+                    || map.stays[u]
+                        .iter()
+                        .any(|s| s.at == q && s.from <= t && t < s.to)
+            })
+            .map(|u| f.values[u].bytes)
+            .sum();
+        if bytes > room {
+            return false;
+        }
+    }
+    true
+}
+
 impl Map {
     /// The identity of `then`: no operation, no value.
     pub fn empty() -> Map {
@@ -63,16 +104,22 @@ impl Map {
         o.chain(v).max().unwrap_or(0)
     }
 
+    /// The last end of an operation, a move, or a stay (Lean's `PMap.dur`).
+    pub fn dur(&self) -> Time {
+        let s = self.stays.iter().flatten().map(|s| s.to);
+        s.max().unwrap_or(0).max(self.span())
+    }
+
     /// The map of `g ∘ f` (law 2) from `self`, a map of `f`, and `next`, a map
-    /// of `g`: `next` shifted to start when `self` ends plus the glue, and the
-    /// glue — for each link, moves along [`Machine::path`] from where `self`
-    /// leaves the value (its stay with the latest end) to where `next`
-    /// expects it (each stay beginning at 0), one after another from
-    /// `self.span()`. The same instance: the two stays become one. A true
-    /// input of `g` has its initial stay extended back to 0. The span is
-    /// `self.span()` plus the longest link's glue plus `next.span()`. None
-    /// when a linked value has no stay in `self`, or no chain of joined
-    /// instances.
+    /// of `g`: `next` shifted to start when `self` ends (`self.dur()`) plus
+    /// the glue, and the glue — for each link, moves along [`Machine::path`]
+    /// from a stay of `self` that can safely reach `s0` without overflowing
+    /// `(C1)` (preferring a stay already at the target) to where `next` expects
+    /// it (every stay beginning at 0), one after another from `self.dur()`.
+    /// The same instance: the two stays become one. A true input of `g` has its
+    /// initial stay extended back to 0. None when a link targets a value
+    /// written by `g`, a linked value has no valid stay in `self` that fits
+    /// `(C1)` through `s0`, or no chain of joined instances exists.
     pub fn then(
         &self,
         f: &Flow,
@@ -82,10 +129,16 @@ impl Map {
         m: &Machine,
         move_ticks: &dyn Fn(MoveEdge, u64) -> Time,
     ) -> Option<Map> {
+        // Lean Theorem 6.3 precondition: every link's target must be an input of `g`.
+        for &(vf, vg) in link {
+            if vf >= f.values.len() || vg >= g.values.len() || g.producer(vg).is_some() {
+                return None;
+            }
+        }
         let at = f.then_ids(g, link);
         let nf = f.values.len();
         let nv = at.iter().copied().max().map_or(nf, |x| (x + 1).max(nf));
-        let s0 = self.span();
+        let s0 = self.dur();
         let linked = |vg: ValueId| at[vg] < nf;
         // Plan every link's glue first: its chains and its length.
         struct Glue {
@@ -116,10 +169,34 @@ impl Map {
                 continue;
             }
             let ss = &self.stays[vf];
-            let last = ss.iter().map(|s| s.to).max()?;
-            let leave = ss.iter().rposition(|s| s.to == last)?;
+            if ss.is_empty() {
+                return None;
+            }
+            // Candidates ordered by latest `to` (last index wins ties).
+            let mut order: Vec<usize> = (0..ss.len()).collect();
+            order.sort_by(|&a, &b| ss[b].to.cmp(&ss[a].to).then_with(|| b.cmp(&a)));
             for target in targets {
-                let chain = instance_chain(m, ss[leave].at, target)?;
+                // Deduplicate aliased links (`[(vf, vg1), (vf, vg2)]`) to one
+                // glue per `(vf, target)`.
+                if glues.iter().any(|gl| gl.vf == vf && gl.target == target) {
+                    continue;
+                }
+                // Prefer a stay already at `target` that fits `(C1)` to `s0`.
+                let same = order.iter().copied().find(|&k| {
+                    ss[k].at == target && can_extend(f, m, self, vf, target, ss[k].to, s0)
+                });
+                let picked = if let Some(leave) = same {
+                    Some((leave, Vec::new()))
+                } else {
+                    order.iter().copied().find_map(|k| {
+                        if !can_extend(f, m, self, vf, ss[k].at, ss[k].to, s0) {
+                            return None;
+                        }
+                        let chain = instance_chain(m, ss[k].at, target)?;
+                        Some((k, chain))
+                    })
+                };
+                let (leave, chain) = picked?;
                 glues.push(Glue {
                     vf,
                     leave,
@@ -153,7 +230,11 @@ impl Map {
             let bytes = f.values[gl.vf].bytes;
             let mut prev_end = None;
             for (k, &(e, to)) in gl.chain.iter().enumerate() {
-                let end = now + move_ticks(e, bytes);
+                let dt = move_ticks(e, bytes);
+                let end = now + dt;
+                // An instant move (`dt == 0`) needs the source stay to hold
+                // the instant `now`, i.e. `to >= now + 1`.
+                let hold_to = if dt == 0 { now + 1 } else { end };
                 out.moves.push(MoveAt {
                     value: gl.vf,
                     from: cur,
@@ -163,12 +244,12 @@ impl Map {
                 });
                 if k == 0 {
                     let s = &mut out.stays[gl.vf][gl.leave];
-                    s.to = s.to.max(end);
+                    s.to = s.to.max(hold_to);
                 } else {
                     out.stays[gl.vf].push(Stay {
                         at: cur,
                         from: prev_end.unwrap_or(now),
-                        to: end,
+                        to: hold_to,
                     });
                 }
                 prev_end = Some(end);
@@ -188,16 +269,13 @@ impl Map {
         for (vg, ss) in next.stays.iter().enumerate() {
             let v = at[vg];
             let input = g.producer(vg).is_none();
-            let mut done: Vec<PlaceAt> = Vec::new();
             for s in ss {
                 let (from, to) = (s.from + shift, s.to + shift);
-                if linked(vg) && s.from == 0 && !done.contains(&s.at) {
-                    done.push(s.at);
+                if linked(vg) && s.from == 0 {
                     if let Some(&(_, _, leave)) =
                         merged.iter().find(|&&(w, q, _)| w == v && q == s.at)
                     {
-                        // The leaving stay becomes this one: it lasts
-                        // through `next`'s, wherever it ended in `self`.
+                        // Every boundary stay at `s.at` merges into the leaving stay.
                         let l = &mut out.stays[v][leave];
                         l.to = l.to.max(to);
                         continue;

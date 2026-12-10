@@ -1,0 +1,5 @@
+name = "mapal"
+defaultTargets = ["Mapal"]
+
+[[lean_lib]]
+name = "Mapal"

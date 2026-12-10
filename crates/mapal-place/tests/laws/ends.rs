@@ -626,15 +626,13 @@ fn a_faster_bound_is_never_slower_where_a_place_is_reached_two_ways() {
     assert_eq!(c(Bound::Value).carry(&m, hw, 64), None);
 }
 
-/// **Pinned limit of `place`** (left open): it never frees a stay, so a
-/// place instance's room is a budget over every value ever put there, and it
-/// finds no map where one exists. A chain of three operations of 16-byte
-/// values on one core whose memory holds 32 bytes: `place` reserves the
-/// scratchpad and the way back for the first result and has no room for the
-/// second; the map below frees each value after its reader and passes both
-/// checks. When `place` frees stays, the first assertion fails: flip it.
+/// **Time-aware stay freeing in `place`** (ADR-0055 D5.3, formerly pinned as
+/// `None` when stays were never freed): a chain of three operations of 16-byte
+/// values on one core whose memory holds 32 bytes (and 16 B scratchpad). With
+/// stay freeing, `place` finds a valid map passing `check`, `check_ends`, and
+/// `check_goes`, while legacy `keep_stays: true` still returns `None`.
 #[test]
-fn place_finds_no_map_where_one_exists_because_it_frees_no_stay() {
+fn place_frees_stays_to_fit_tight_memory_where_legacy_mode_fails() {
     let m = hand(1, 32, 16);
     let op = |r: usize, w: usize| FlowOp {
         reads: vec![r],
@@ -646,25 +644,75 @@ fn place_finds_no_map_where_one_exists_because_it_frees_no_stay() {
         ops: vec![op(0, 1), op(1, 2), op(2, 3)],
     };
     let ends = Ends::at(&f, root());
-    assert_eq!(mapal_place::place(&f, &m, &ends, &UnitClock, 0), None);
-    let x = ExecAt { level: 1, index: 0 };
-    let at = |start| OpAt {
-        exec: x,
-        start,
-        end: start + 17,
+    assert_eq!(
+        mapal_place::place_with(
+            &f,
+            &m,
+            &ends,
+            &UnitClock,
+            PlaceOpts {
+                seed: 0,
+                one_worker: false,
+                keep_stays: true,
+            }
+        ),
+        None
+    );
+    let placed = mapal_place::place(&f, &m, &ends, &UnitClock, 0)
+        .expect("time-aware stay freeing must find a valid map");
+    assert_eq!(check(&f, &m, &placed), vec![]);
+    assert_eq!(check_ends(&f, &m, &placed, &ends), vec![]);
+    assert_eq!(check_goes(&f, &m, &placed, &ends), vec![]);
+}
+
+#[test]
+fn check_ends_rejects_out_of_range_move_places_and_reversed_intervals() {
+    let m = hand(1, 1 << 20, 1 << 10);
+    let f = chain_flow();
+    let ends = Ends::at(&f, root());
+    let mut map = mapal_place::place(&f, &m, &ends, &UnitClock, 0).unwrap();
+    // Out-of-range move place must yield Shape, not panic or pass silently.
+    map.moves.push(MoveAt {
+        value: 0,
+        from: PlaceAt {
+            place: 99,
+            index: 0,
+        },
+        to: root(),
+        start: 0,
+        end: 1,
+    });
+    assert!(matches!(
+        check_ends(&f, &m, &map, &ends).as_slice(),
+        [Violation::Shape(_)]
+    ));
+    // Reversed stay interval must yield Shape.
+    let mut bad_iv = mapal_place::place(&f, &m, &ends, &UnitClock, 0).unwrap();
+    bad_iv.stays[0][0] = Stay {
+        at: root(),
+        from: 10,
+        to: 5,
     };
-    let stay = |from, to| {
-        vec![Stay {
-            at: root(),
-            from,
-            to,
-        }]
-    };
-    let map = Map {
-        ops: vec![at(0), at(17), at(34)],
-        stays: vec![stay(0, 17), stay(17, 34), stay(34, 51), stay(51, 51)],
-        moves: vec![],
-    };
-    assert_eq!(check(&f, &m, &map), vec![]);
-    assert_eq!(check_ends(&f, &m, &map, &ends), vec![]);
+    assert!(matches!(
+        check_ends(&f, &m, &bad_iv, &ends).as_slice(),
+        [Violation::Shape(_)]
+    ));
+}
+
+#[test]
+fn check_goes_enforces_b2_on_passthrough_values_too() {
+    let m = hand(2, 1 << 20, 1 << 10);
+    let f = chain_flow();
+    let ends = Ends::at(&f, root());
+    let map = mapal_place::place(&f, &m, &ends, &UnitClock, 0).unwrap();
+    assert_eq!(check_goes(&f, &m, &map, &ends), vec![]);
+    // Moving passthrough value 3's result end somewhere it never reaches fails
+    // `check_goes` (Lean `PMap.Goes` (B2)), even though `check_ends` exempts it.
+    let mut other = ends.clone();
+    other.results[1] = PlaceAt { place: 1, index: 0 };
+    assert_eq!(check_ends(&f, &m, &map, &other), vec![]);
+    assert_eq!(
+        check_goes(&f, &m, &map, &other),
+        vec![Violation::Lost { value: 3 }]
+    );
 }

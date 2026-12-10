@@ -105,6 +105,7 @@ fn site(m: u64, n: u64, k: u64) -> Site {
         kcut: true,
         fmts: vec![Fmt::F32],
         warm: [false, false],
+        alias_ab: false,
     }
 }
 

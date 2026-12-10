@@ -346,6 +346,7 @@ fn p4_time_is_monotone_in_rates_and_extents_and_above_the_bound() {
                     kcut: true,
                     fmts: vec![Fmt::F32],
                     warm: [false, false],
+                    alias_ab: false,
                 };
                 let x0 = toy::schedule(tm, tn, tx, ty, bk, st, Traversal::Ordered { h: 1 });
                 if m % x0.bm() != 0 || n % x0.bn() != 0 || k % bk != 0 {

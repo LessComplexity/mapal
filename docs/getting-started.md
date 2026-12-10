@@ -92,9 +92,10 @@ syntax is reported without replacing the source. LLVM and GPU tools are not need
 
 ## Editors
 
-Both editors get the language server (`mapal lsp`: go to definition, references, hover, rename,
-completion, diagnostics, semantic highlighting), highlighting, formatting through `mapal fmt`, and a file
-icon. Neither is published to a registry, so both load from disk.
+Neovim, VS Code / Cursor, and Zed all get the language server (`mapal lsp`: go to definition, references, hover,
+rename, completion, diagnostics, semantic highlighting), syntax highlighting, file icons, and formatting through
+`mapal fmt` / `mapal lsp`. None is published to a registry yet, so each installs from disk.
 
 Formatting uses unsaved buffer text and supports format-on-save through the editor's configuration; see the
-plugin READMEs for setup: [Neovim](../editors/nvim/README.md) and [VS Code / Cursor](../editors/vscode/README.md).
+plugin READMEs for setup: [Neovim](../editors/nvim/README.md), [VS Code / Cursor](../editors/vscode/README.md),
+and [Zed](../editors/zed/README.md).
