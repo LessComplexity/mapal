@@ -107,6 +107,7 @@ static CUevent trial_ev[2];
 
 /* A trial run: the recipe to completion (the device was idle before it). */
 static uint64_t site_timed(void *e, uint32_t i) {
+  graph_mark_trial();
   struct site_env *x = e;
   x->trialed = 1;
   int mode = trial_get();

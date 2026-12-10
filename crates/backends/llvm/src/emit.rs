@@ -539,6 +539,12 @@ pub(super) fn emit_module(
     if funcs.contains("@mapal_gpu_site(") {
         out.push_str(crate::func::gpu::SITE_DECL);
     }
+    // CUDA Graph capture/replay brackets around multi-launch GPU loops.
+    if funcs.contains("@mapal_gpu_graph_begin(") {
+        out.push_str(
+            "declare void @mapal_gpu_graph_begin(i64)\ndeclare void @mapal_gpu_graph_end(i64)\n",
+        );
+    }
     // gaps-disasm C1 `load-dispatch`: the tables registered before the init.
     let host_rungs = crate::func::gpu::host_rungs(profile, opts.contract, opts.gpu);
     let (n_sites, registry) = match gpu_host && host_rungs.load_dispatch {

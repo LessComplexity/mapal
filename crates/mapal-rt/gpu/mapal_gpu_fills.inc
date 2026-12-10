@@ -58,10 +58,18 @@ static void zero_on(unsigned k, CUdeviceptr d, uint64_t bytes) {
   if (zero_fn && !(d & 15)) {
     uint64_t w = bytes / 16, b = (w + ZERO_THREADS - 1) / ZERO_THREADS;
     unsigned grid = (unsigned)(b < zero_grid_max ? (b ? b : 1) : zero_grid_max);
+    if (!k) {
+      uint64_t vals[2] = {(uint64_t)d, bytes};
+      if (graph_kernel(zero_fn, grid, 1, ZERO_THREADS, 0, 2, vals))
+        return;
+    } else {
+      graph_disable_and_flush();
+    }
     void *args[] = {&d, &bytes};
     CK(cuLaunchKernel(zero_fn, grid, 1, 1, ZERO_THREADS, 1, 1, 0, streams[k], args, 0));
     last_kernel[k] = 1;
   } else {
+    graph_disable_and_flush();
     CK(cuMemsetD8Async(d, 0, bytes, streams[k]));
     last_kernel[k] = 0;
   }

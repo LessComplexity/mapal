@@ -158,9 +158,16 @@ static int chains_busy;
  * when it is enqueued, so re-recording it later is safe). */
 static CUevent evs[MAPAL_GPU_STREAMS + 1];
 
+static int graph_kernel(CUfunction fn, uint32_t gx, uint32_t gy, uint32_t block,
+                        uint32_t smem, uint32_t nptr, const uint64_t *vals);
+static void graph_disable_and_flush(void);
+static void graph_flush(void);
+static void graph_mark_trial(void);
+
 #include "mapal_gpu_fills.inc"
 #include "mapal_gpu_modscan.inc"
 #include "mapal_gpu_init.inc"
+#include "mapal_gpu_graph.inc"
 #include "mapal_gpu_memory.inc"
 #include "mapal_gpu_launch.inc"
 #include "mapal_gpu_transfer.inc"

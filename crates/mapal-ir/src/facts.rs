@@ -14,9 +14,9 @@ use std::sync::OnceLock;
 use slotmap::SecondaryMap;
 
 use crate::algo::{
-    BoundsProof, CellSite, Delta, ElemPlan, EmissionPlan, FootprintPlan, GuardSite, LastUsePlan,
-    LinearSite, LoopPlan, LoopScc, MovePlan, PathPlan, PrecisionPlan, RadixForm, RowFoldSite,
-    StepAlgebra, TilePlan, TileSite, TripSplit,
+    ArgFoldSite, BoundsProof, CellSite, Delta, ElemPlan, EmissionPlan, FootprintPlan, GuardSite,
+    LastUsePlan, LinearSite, LoopPlan, LoopScc, MovePlan, PathPlan, PrecisionPlan, RadixForm,
+    RowFoldSite, StepAlgebra, TilePlan, TileSite, TripSplit,
 };
 use crate::graph::{CategoryIr, FuncId, MorphismId, ObjectId};
 
@@ -37,6 +37,7 @@ pub(crate) struct FuncFacts {
     pub(crate) move_plan: OnceLock<MovePlan>,
     pub(crate) row_fold: OnceLock<SecondaryMap<MorphismId, RowFoldSite>>,
     pub(crate) whole_fold: OnceLock<SecondaryMap<MorphismId, RowFoldSite>>,
+    pub(crate) arg_fold: OnceLock<SecondaryMap<MorphismId, ArgFoldSite>>,
     pub(crate) cell_plan: OnceLock<SecondaryMap<MorphismId, CellSite>>,
     pub(crate) trap_cell_plan: OnceLock<SecondaryMap<MorphismId, CellSite>>,
     pub(crate) linear_plan: OnceLock<SecondaryMap<MorphismId, LinearSite>>,

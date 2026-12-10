@@ -380,6 +380,7 @@ impl FnEmit<'_> {
                 lanes: c.lanes,
                 zero: 0,
                 clip: false,
+                vec: c.vec,
             }
             .grid(c.n);
             return Some(Shape {

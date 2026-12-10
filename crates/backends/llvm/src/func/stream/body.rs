@@ -146,7 +146,10 @@ impl UnitGen<'_> {
         self.line(format!("%j00 = mul i64 %tlo, {kb}"));
         // The prologue: the producers' row panels and first windows, then
         // the consumers' first windows. `stream-mma`: each producer's row
-        // operand into its `a` fragments, once.
+        // operand into its `a` fragments, once. When `!cp && st.mma.is_some()`,
+        // K and V are staged together at the top of each window loop (no
+        // prologue duplicate, 2× L2 MLP, and 2 barriers/window).
+        let joint_stage = !cp && st.mma.is_some();
         let mut afrag: Vec<Vec<[String; 4]>> = vec![Vec::new(); n];
         for k in 0..n {
             if roles[k] == StreamRole::Produce {
@@ -154,16 +157,20 @@ impl UnitGen<'_> {
                     Some(_) => afrag[k] = self.mma_rows(st, k, &grow, &x),
                     None => self.stage_panel(st, &lay, k),
                 }
-                self.stage_window(st, &lay, k, "%j00", true);
+                if !joint_stage {
+                    self.stage_window(st, &lay, k, "%j00", true);
+                }
             }
         }
         self.commit(cp);
-        for k in 0..n {
-            if matches!(roles[k], StreamRole::Consume { .. }) {
-                self.stage_window(st, &lay, k, "%j00", false);
+        if cp {
+            for k in 0..n {
+                if matches!(roles[k], StreamRole::Consume { .. }) {
+                    self.stage_window(st, &lay, k, "%j00", false);
+                }
             }
+            self.commit(cp);
         }
-        self.commit(cp);
         // The window loop.
         let pre = self.cur.clone();
         self.line("br label %W_h");
@@ -180,7 +187,20 @@ impl UnitGen<'_> {
         // The windows this block walks: all `nb`, or its slice's.
         let walk = if st.s > 1 { nb / st.s } else { nb };
         self.line(format!("%wmore = icmp ult i64 %wtn, {walk}"));
-        if !cp {
+        if joint_stage {
+            // Stage K and V together so both global-load batches overlap in L2
+            // behind one barrier; no barrier is needed between Produce and Consume.
+            for k in 0..n {
+                if roles[k] == StreamRole::Produce {
+                    self.stage_window(st, &lay, k, "%j0", true);
+                }
+            }
+            for k in 0..n {
+                if matches!(roles[k], StreamRole::Consume { .. }) {
+                    self.stage_window(st, &lay, k, "%j0", false);
+                }
+            }
+        } else if !cp {
             // Synchronous loads: this window's operands now.
             let pre_k = (0..n).any(|k| roles[k] == StreamRole::Produce);
             if pre_k {
@@ -423,7 +443,7 @@ impl UnitGen<'_> {
                         }
                     }
                     if first_consume {
-                        if !cp {
+                        if !cp && !joint_stage {
                             for j in 0..n {
                                 if matches!(roles[j], StreamRole::Consume { .. }) {
                                     self.stage_window(st, &lay, j, "%j0", false);
@@ -433,7 +453,9 @@ impl UnitGen<'_> {
                         self.wait(cp, 1);
                         first_consume = false;
                     }
-                    self.barrier();
+                    if !joint_stage {
+                        self.barrier();
+                    }
                     // The window's rescale, then its products.
                     let (oc, _) = st.oc(site.c);
                     for y in 0..rt as usize {
@@ -537,7 +559,64 @@ impl UnitGen<'_> {
                     };
                     let seed = const_literal(&site.seed);
                     let (oc, contig) = st.oc(site.c);
+                    let out = Addr::of(site, Operand::Out);
+                    let vec2_out = st.mma.is_some()
+                        && site.elem == mapal_ir::Ty::f32()
+                        && oc.is_multiple_of(2)
+                        && matches!(out, Addr::Out(c) if c.is_multiple_of(2))
+                        && match &self.calls[k] {
+                            None => true,
+                            Some(c) => matches!(c.ret.as_str(), "float" | "bfloat" | "half"),
+                        };
                     for y in 0..rt as usize {
+                        let row = self.member_row(st, k, &grow[y]);
+                        if vec2_out {
+                            let x2 = self.op("mul", &x, 2);
+                            for p in 0..oc / 2 {
+                                let q0 = 2 * p;
+                                let q1 = q0 + 1;
+                                let o0 = self.tmp();
+                                self.line(format!(
+                                    "{o0} = load float, ptr %O{k}_{}",
+                                    y as u64 * oc + q0
+                                ));
+                                let v0 = self.laws_after(&laws, &fin, y, &o0, k);
+                                let r0 = self.tmp();
+                                self.step(&op, "float", &seed, &v0, &r0);
+                                let o1 = self.tmp();
+                                self.line(format!(
+                                    "{o1} = load float, ptr %O{k}_{}",
+                                    y as u64 * oc + q1
+                                ));
+                                let v1 = self.laws_after(&laws, &fin, y, &o1, k);
+                                let r1 = self.tmp();
+                                self.step(&op, "float", &seed, &v1, &r1);
+                                let col0 = self.op("add", &x2, MMA_N * p);
+                                let at0 = self.addr_at(&out, &row, &col0, "0");
+                                let (r0, r1) = match &site.post {
+                                    Some(post) => {
+                                        let per_row: Vec<(u32, String)> = post
+                                            .reads
+                                            .iter()
+                                            .zip(&mb.srcs[2..])
+                                            .filter_map(|(&slot, x)| match x {
+                                                USrc::Member { k: v, .. } => {
+                                                    Some((slot, fin[*v][y].clone()))
+                                                }
+                                                _ => None,
+                                            })
+                                            .collect();
+                                        let at1 = self.op("add", &at0, 1);
+                                        let r0 = self.post_call(k, &at0, &r0, &per_row);
+                                        let r1 = self.post_call(k, &at1, &r1, &per_row);
+                                        (r0, r1)
+                                    }
+                                    None => (r0, r1),
+                                };
+                                self.store2(k, &r0, &r1, &at0);
+                            }
+                            continue;
+                        }
                         for q in 0..oc {
                             let o = self.tmp();
                             self.line(format!("{o} = load float, ptr %O{k}_{}", y as u64 * oc + q));
@@ -553,8 +632,6 @@ impl UnitGen<'_> {
                                 (None, false) => self.op("add", &x, g * q),
                             };
                             // Its own row's output cell; the epilogue there.
-                            let row = self.member_row(st, k, &grow[y]);
-                            let out = Addr::of(site, Operand::Out);
                             let at = self.addr_at(&out, &row, &col, "0");
                             let res = match &site.post {
                                 Some(post) => {

@@ -469,11 +469,9 @@ impl<'a> FnEmit<'a> {
                 // vector form (S54: softmax_rows' `exp` pass ran scalar, +17 ms).
                 // ponytail: every `d2h` is just as non-capturing; marked here only,
                 // so no other program's text moves.
-                let fold = self
-                    .ir
-                    .in_edges(o)
-                    .first()
-                    .is_some_and(|m| plan.rowfold.contains_key(*m));
+                let fold = self.ir.in_edges(o).first().is_some_and(|m| {
+                    plan.rowfold.contains_key(*m) || plan.argfold.contains_key(*m)
+                });
                 let h = if fold { format!("nocapture {h}") } else { h };
                 self.d2h(s, &h, &d, "0", bytes);
             }

@@ -66,6 +66,18 @@ impl<'a> FnEmit<'a> {
             );
             out.push(m);
         }
+        // Keyed-extremum (`argmax` / `argmin`) whole folds over device arrays.
+        // Free order preserves exact tie-breaking across finite values while
+        // keeping `--exact` / fixed-order faces on the sequential host chain.
+        if rungs.scalar_fold && self.order == crate::Order::Free {
+            for (m, site) in self.ir.arg_fold(self.f).iter() {
+                if sites.contains_key(m) || site.k == 0 {
+                    continue;
+                }
+                sites.insert(m, DevSite::ArgFold(site.clone()));
+                out.push(m);
+            }
+        }
         out
     }
 

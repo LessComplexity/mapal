@@ -156,4 +156,21 @@ impl<'a> FnEmit<'a> {
             )
         });
     }
+
+    /// The device half of a placed keyed-extremum (`argmax` / `argmin`) fold:
+    /// runs on the device over its already-resident operand array, returning
+    /// only the 8–16 byte `(val, idx)` tuple to the host.
+    pub(super) fn emit_argfold(&mut self, m: MorphismId, af: &mapal_ir::ArgFoldSite) {
+        let morph = self.ir.morphism(m).expect("argfold morphism resolves");
+        let (source, target) = (morph.source, morph.target);
+        let id = gpu::argfold_id(af, self.profile) as i64;
+        let (blocks, threads) = gpu::argfold_grid(af, self.profile);
+        self.emit_site_resident(source, target, &[af.a.slot], None, |ops, o| {
+            let a = &ops[0];
+            format!(
+                "call void @mapal_gpu_launch(i64 {id}, i64 {a}, i64 {a}, i64 {o}, \
+                 i32 {blocks}, i32 1, i32 {threads}, i32 0)"
+            )
+        });
+    }
 }

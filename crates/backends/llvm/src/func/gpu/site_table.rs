@@ -204,6 +204,9 @@ pub(crate) fn group_order(
 /// ([`crate::rules::streamk_epi_pays`]); `--gpu-on=streamk-epi` forces it
 /// (the measurement arm).
 pub(crate) fn epi_walk(site: &TileSite, profile: &TargetProfile, arms: crate::GpuArms) -> bool {
+    if site.radix.is_some() {
+        return false;
+    }
     let operands = site.rows * site.k * site.a.elem_bytes(&site.elem)
         + site.k * site.c * site.b.elem_bytes(&site.elem);
     arms.on.get("streamk-epi")
@@ -226,7 +229,12 @@ pub(crate) fn epi_order(
         Some(true) => {
             let mut a = arms;
             *a.off.rung("splitk-atomic").expect("a rung") = true;
-            *a.off.rung("streamk").expect("a rung") = true;
+            // `tile-post` groups (`x0[e] + y`, `h1[e] + y2`) can also use the
+            // stream-K ticket workspace (`Kernel::ticket` calls `store_cells`,
+            // which evaluates `epi.post` once the tile's sum is complete).
+            if arms.off.get("streamk-epi") || !walk {
+                *a.off.rung("streamk").expect("a rung") = true;
+            }
             (a, order)
         }
         Some(_) if !arms.off.get("streamk-epi") && walk => {

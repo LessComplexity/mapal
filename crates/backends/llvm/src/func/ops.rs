@@ -54,9 +54,9 @@ impl<'a> FnEmit<'a> {
                 if self.host_free(source) {
                     // S54 `arena`: the field of a device-only array is never
                     // read on the host (device sites take the device copy).
-                    let (llt, dst) = self
-                        .component_ptr(target, slot)
-                        .expect("Pair array target ptr");
+                    let Some((llt, dst)) = self.component_ptr(target, slot) else {
+                        return;
+                    };
                     // `scalar-fold`: a device-only number's field is read by
                     // cells from its device buffer — nothing to store.
                     if !matches!(self.obj_ty(source), Ty::Array { .. }) {

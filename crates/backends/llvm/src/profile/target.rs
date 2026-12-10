@@ -114,14 +114,20 @@ impl TargetProfile {
     /// window rung reads this same budget via `crate::func::window_subrows`, over a different
     /// quantity over a memory accumulator).
     ///
-    /// The `2 ×` is the headroom policy: spend at most HALF the vector file on
-    /// accumulators, leaving the rest for the shared b tile, the a splat and
-    /// the products. `generic`: `32 / (2 × 4) = 4`. It reproduces S26's swept
-    /// result *including its failure* — TI=8 would need 32 accumulator
-    /// registers, and that sweep recorded "8 spills: 128 accumulators ≫ 32 NEON
-    /// regs".
+    /// The headroom policy keeps the shared `b` tile (`acc_vecs_per_row` regs)
+    /// and `a` splats resident without spilling. On 16/32-byte vectors (`generic`,
+    /// NEON, AVX2) half the vector file holds accumulators (`32 / (2 × 4) = 4`,
+    /// reproducing S26's swept result where `TI=8` spilled). On wide 64-byte
+    /// 32-register files (AVX-512), `2 × acc_vecs_per_row` (8 ZMMs) suffices for
+    /// the 4 `b` vectors and broadcast temporaries, leaving 24 ZMMs for
+    /// accumulators (`TI = 6`, +50% FMA per `b` load, 0 spills).
     pub fn tile_i(&self) -> u64 {
-        (self.vec_regs / (2 * self.acc_vecs_per_row)).max(1)
+        if self.vec_bytes >= 64 && self.vec_regs >= 32 {
+            let headroom = 2 * self.acc_vecs_per_row;
+            (self.vec_regs.saturating_sub(headroom) / self.acc_vecs_per_row).max(1)
+        } else {
+            (self.vec_regs / (2 * self.acc_vecs_per_row)).max(1)
+        }
     }
 
     /// The KC rung's j-block width in lanes (was `tile_nc_for`).

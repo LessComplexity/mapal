@@ -73,6 +73,16 @@ fn zen3_moves_two_constants_at_once() {
 }
 
 #[test]
+fn avx512_uses_24_zmm_accumulators_without_spilling() {
+    let mut avx512 = ZEN3.clone();
+    avx512.vec_bytes = 64;
+    avx512.vec_regs = 32;
+    assert_eq!(avx512.tile_j(&F32), 64);
+    assert_eq!(avx512.tile_i(), 6);
+    assert_eq!(avx512.tile_i() * avx512.acc_vecs_per_row, 24);
+}
+
+#[test]
 fn unknown_name_is_not_silently_generic() {
     assert_eq!(resolve("generic"), Some(&GENERIC));
     assert_eq!(resolve("apple-m"), Some(&APPLE_M));

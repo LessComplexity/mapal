@@ -2,6 +2,15 @@
 use super::*;
 
 impl UnitGen<'_> {
+    /// `stream-mma`: round one f32 value to TF32 (`cvt.rna.tf32.f32`).
+    pub(super) fn mma_tf32(&mut self, x: &str) -> String {
+        let r = self.tmp();
+        self.line(format!(
+            "{r} = call i32 asm \"cvt.rna.tf32.f32 $0, $1;\", \"=r,f\"(float {x})"
+        ));
+        r
+    }
+
     /// `stream-mma`: two f32 values rounded once into one register of the
     /// format, the lower `k` in the low half (the tile kernel's `pack`).
     pub(super) fn mma_pack(&mut self, fmt: crate::profile::MmaFmt, lo: &str, hi: &str) -> String {
@@ -13,10 +22,8 @@ impl UnitGen<'_> {
         r
     }
 
-    /// `stream-mma`: one `m16n8k16` product into the accumulators `c` (the
-    /// PTX ISA's fragment layouts: `a` = (g, 2t), (g+8, 2t), (g, 2t+8),
-    /// (g+8, 2t+8); `b` = (k 2t, n g), (k 2t+8, n g); `c` = (g, 2t..2t+1),
-    /// (g+8, 2t..2t+1)).
+    /// `stream-mma`: one `m16n8k16` (`bf16`/`f16`) or `m16n8k8` (`tf32`) product
+    /// into the accumulators `c` (same C layout for both: `(g, 2t..2t+1)`, `(g+8, 2t..2t+1)`).
     pub(super) fn mma_step(
         &mut self,
         fmt: crate::profile::MmaFmt,
@@ -26,8 +33,12 @@ impl UnitGen<'_> {
     ) -> [String; 4] {
         let r = self.tmp();
         let f = fmt.ptx();
+        let shape = match fmt {
+            crate::profile::MmaFmt::Tf32 => "m16n8k8",
+            _ => "m16n8k16",
+        };
         self.line(format!(
-            "{r} = call {{ float, float, float, float }} asm \"mma.sync.aligned.m16n8k16.row.col.f32.{f}.{f}.f32 {{$0,$1,$2,$3}}, {{$4,$5,$6,$7}}, {{$8,$9}}, {{$10,$11,$12,$13}};\", \"=f,=f,=f,=f,r,r,r,r,r,r,0,1,2,3\"(i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, float {}, float {}, float {}, float {})",
+            "{r} = call {{ float, float, float, float }} asm \"mma.sync.aligned.{shape}.row.col.f32.{f}.{f}.f32 {{$0,$1,$2,$3}}, {{$4,$5,$6,$7}}, {{$8,$9}}, {{$10,$11,$12,$13}};\", \"=f,=f,=f,=f,r,r,r,r,r,r,0,1,2,3\"(i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, float {}, float {}, float {}, float {})",
             a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], c[2], c[3]
         ));
         std::array::from_fn(|q| {
@@ -39,9 +50,42 @@ impl UnitGen<'_> {
         })
     }
 
+    /// `stream-mma`: load `n` (`2` or `4`) 8×8 `b16` matrices from shared memory
+    /// at element offset `elem_idx` (from `smem_off`, in `elem_ty` elements) using
+    /// `ldmatrix.sync.aligned.m8n8.x{n}{.trans}.shared.b16`.
+    pub(super) fn mma_ldsm(
+        &mut self,
+        smem_off: u64,
+        elem_ty: &str,
+        elem_idx: &str,
+        n: usize,
+        trans: bool,
+    ) -> Vec<String> {
+        let p = self.smem(smem_off, elem_ty, elem_idx);
+        let a32 = self.tmp();
+        self.line(format!("{a32} = ptrtoint ptr addrspace(3) {p} to i32"));
+        let ty = vec!["i32"; n].join(", ");
+        let outs = (0..n)
+            .map(|j| format!("${j}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let cons = vec!["=r"; n].join(",");
+        let m = self.tmp();
+        self.line(format!(
+            "{m} = call {{ {ty} }} asm sideeffect \"ldmatrix.sync.aligned.m8n8.x{n}{}.shared.b16 {{{outs}}}, [${n}];\", \"{cons},r\"(i32 {a32})",
+            if trans { ".trans" } else { "" }
+        ));
+        (0..n)
+            .map(|j| {
+                let x = self.tmp();
+                self.line(format!("{x} = extractvalue {{ {ty} }} {m}, {j}"));
+                x
+            })
+            .collect()
+    }
+
     /// `stream-mma`: producer `k`'s row operand as `a` fragments, each
-    /// `k`-step's four registers — the thread's rows `grow` (`g`, `g+8`),
-    /// elements `16s + 2x (+8)` and the next, from memory once a block.
+    /// `k`-step's four registers, from memory once a block.
     pub(super) fn mma_rows(
         &mut self,
         st: &Stream,
@@ -60,15 +104,60 @@ impl UnitGen<'_> {
         let fmt = st.mma.expect("stream-mma");
         let a = Addr::of(&site, Operand::A);
         let narrow = site.a.narrow.is_some();
-        let x2 = self.op("mul", x, 2);
-        // prefill-integrate: each row as the producer numbers its rows (its
-        // tile order, [`mapal_ir::out_rows`]) — `stage_panel`'s mapping;
-        // the group row read as the tile row took another token's query.
         let rows: Vec<String> = grow.iter().map(|r| self.member_row(st, k, r)).collect();
+        if fmt == crate::profile::MmaFmt::Tf32 {
+            // m16n8k8 TF32 A layout: (g, t), (g+8, t), (g, t+4), (g+8, t+4).
+            let mut out = Vec::new();
+            for s in 0..site.k / 8 {
+                let mut q: Vec<String> = Vec::new();
+                for (yy, kc) in [(0usize, 0u64), (1, 0), (0, 4), (1, 4)] {
+                    let kk = self.op("add", x, s * 8 + kc);
+                    let i = self.addr_at(&a, &rows[yy], "0", &kk);
+                    let ptr = self.tmp();
+                    self.line(format!(
+                        "{ptr} = getelementptr inbounds float, ptr addrspace(1) %x{gi}, i64 {i}"
+                    ));
+                    let f = self.tmp();
+                    self.line(format!("{f} = load float, ptr addrspace(1) {ptr}, align 4"));
+                    q.push(self.mma_tf32(&f));
+                }
+                out.push([q[0].clone(), q[1].clone(), q[2].clone(), q[3].clone()]);
+            }
+            return out;
+        }
+        let unit_k = a.vec_by(Ax::K, site.k, 2);
+        let x2 = self.op("mul", x, 2);
         let mut out = Vec::new();
         for s in 0..site.k / MMA_K {
             let mut q: Vec<String> = Vec::new();
             for (yy, kc) in [(0usize, 0u64), (1, 0), (0, 8), (1, 8)] {
+                if unit_k {
+                    let kk = self.op("add", &x2, s * MMA_K + kc);
+                    let i = self.addr_at(&a, &rows[yy], "0", &kk);
+                    if narrow {
+                        let ptr = self.tmp();
+                        self.line(format!(
+                            "{ptr} = getelementptr inbounds i16, ptr addrspace(1) %x{gi}, i64 {i}"
+                        ));
+                        let r = self.tmp();
+                        self.line(format!("{r} = load i32, ptr addrspace(1) {ptr}, align 4"));
+                        q.push(r);
+                    } else {
+                        let ptr = self.tmp();
+                        self.line(format!(
+                            "{ptr} = getelementptr inbounds float, ptr addrspace(1) %x{gi}, i64 {i}"
+                        ));
+                        let v2 = self.tmp();
+                        self.line(format!(
+                            "{v2} = load <2 x float>, ptr addrspace(1) {ptr}, align 8"
+                        ));
+                        let (e0, e1) = (self.tmp(), self.tmp());
+                        self.line(format!("{e0} = extractelement <2 x float> {v2}, i32 0"));
+                        self.line(format!("{e1} = extractelement <2 x float> {v2}, i32 1"));
+                        q.push(self.mma_pack(fmt, &e0, &e1));
+                    }
+                    continue;
+                }
                 let mut v: Vec<String> = Vec::new();
                 let ety = if narrow { "i16" } else { "float" };
                 for e in 0..2 {
@@ -86,8 +175,6 @@ impl UnitGen<'_> {
                     v.push(l);
                 }
                 if narrow {
-                    // bf16-class `narrow-window`: the stored bf16 pair, the
-                    // lower `k` in the low half.
                     let (lo, hi) = (self.tmp(), self.tmp());
                     self.line(format!("{lo} = zext i16 {} to i32", v[0]));
                     self.line(format!("{hi} = zext i16 {} to i32", v[1]));
@@ -107,57 +194,72 @@ impl UnitGen<'_> {
 
     /// `stream-mma`: producer `k`'s window — its `kb ÷ 8` accumulator tiles
     /// from the site's seed, folded over `d` by `k`-steps against the
-    /// window's `b` fragments (key `8t + gq`'s elements `16s + 2x (+8)`, two
-    /// values a load) — returned as the cells `(y, z)`: tile `t`'s `c0 c1`
-    /// row 0 columns `2t`, `2t+1`, `c2 c3` row 1.
+    /// window's `b` fragments loaded two `n`-tiles at a time via
+    /// `ldmatrix.sync.aligned.m8n8.x4.shared.b16` (works for both 16-bit
+    /// `k=16` and TF32 `k=8`, since 4×`b32` = 8×`b16` = 16 bytes per row).
     pub(super) fn produce_mma(
         &mut self,
         st: &Stream,
         lay: &Layout,
         k: usize,
         af: &[[String; 4]],
-        x: &str,
-        gq: &str,
+        _x: &str,
+        _gq: &str,
     ) -> Vals {
         let UKind::Tile { site } = &self.u.members[k].kind else {
             unreachable!("a producer is a tile")
         };
         let site = site.clone();
         let fmt = st.mma.expect("stream-mma");
+        let mk = mma_k(fmt);
+        let elem_ty = if fmt == crate::profile::MmaFmt::Tf32 {
+            "i32"
+        } else {
+            "i16"
+        };
+        let c_half = mk / 2;
         let (koff, dp) = lay.k[k].expect("window");
-        let narrow = win_bytes(&site) == 2;
         let seed = const_literal(&site.seed);
         let nt = (st.kb / MMA_N) as usize;
-        let x2 = self.op("mul", x, 2);
-        let gr = self.op("mul", gq, dp);
-        let base = self.op("add", &gr, &x2);
+        // Lane address for `ldmatrix.m8n8.x4`:
+        //   matrix 0 (lanes  0..7 ): keys  0..7,  k  0..mk/2-1 -> tile 2t   b[0]
+        //   matrix 1 (lanes  8..15): keys  0..7,  k  mk/2..mk-1 -> tile 2t   b[1]
+        //   matrix 2 (lanes 16..23): keys  8..15, k  0..mk/2-1 -> tile 2t+1 b[0]
+        //   matrix 3 (lanes 24..31): keys  8..15, k  mk/2..mk-1 -> tile 2t+1 b[1]
+        let lw = self.op("urem", "%l", 32);
+        let i8 = self.op("urem", &lw, 8);
+        let q = self.op("udiv", &lw, 8);
+        let qr = self.op("urem", &q, 2);
+        let qk = self.op("udiv", &q, 2);
+        let r_off = self.op("mul", &qk, 8);
+        let r_off = self.op("add", &r_off, &i8);
+        let r_mul = self.op("mul", &r_off, dp);
+        let c_off = self.op("mul", &qr, c_half);
+        let base = self.op("add", &r_mul, &c_off);
+        let base2 = if nt % 2 == 1 {
+            let r2 = self.op("mul", &i8, dp);
+            Some(self.op("add", &r2, &c_off))
+        } else {
+            None
+        };
+
         let mut c: Vec<[String; 4]> = vec![std::array::from_fn(|_| seed.clone()); nt];
         for (s, a) in af.iter().enumerate() {
-            for (t, ct) in c.iter_mut().enumerate() {
-                let mut b: Vec<String> = Vec::new();
-                for kc in [0u64, 8] {
-                    let i = self.op("add", &base, t as u64 * MMA_N * dp + s as u64 * MMA_K + kc);
-                    if narrow {
-                        // bf16-class `narrow-window`: the pair `k`, `k + 1`
-                        // stored bf16 is the fragment register (the lower `k`
-                        // in the low half).
-                        let p = self.smem(koff, "i16", &i);
-                        let v = self.tmp();
-                        self.line(format!("{v} = load i32, ptr addrspace(3) {p}, align 4"));
-                        b.push(v);
-                        continue;
-                    }
-                    let p = self.smem(koff, "float", &i);
-                    let v = self.tmp();
-                    self.line(format!(
-                        "{v} = load <2 x float>, ptr addrspace(3) {p}, align 8"
-                    ));
-                    let (e0, e1) = (self.tmp(), self.tmp());
-                    self.line(format!("{e0} = extractelement <2 x float> {v}, i64 0"));
-                    self.line(format!("{e1} = extractelement <2 x float> {v}, i64 1"));
-                    b.push(self.mma_pack(fmt, &e0, &e1));
-                }
-                *ct = self.mma_step(fmt, a, &[b[0].clone(), b[1].clone()], ct);
+            let ks = s as u64 * mk;
+            let mut t = 0usize;
+            while t + 1 < nt {
+                let off = t as u64 * MMA_N * dp + ks;
+                let idx = self.op("add", &base, off);
+                let b = self.mma_ldsm(koff, elem_ty, &idx, 4, false);
+                c[t] = self.mma_step(fmt, a, &[b[0].clone(), b[1].clone()], &c[t]);
+                c[t + 1] = self.mma_step(fmt, a, &[b[2].clone(), b[3].clone()], &c[t + 1]);
+                t += 2;
+            }
+            if t < nt {
+                let off = t as u64 * MMA_N * dp + ks;
+                let idx = self.op("add", base2.as_ref().unwrap(), off);
+                let b = self.mma_ldsm(koff, elem_ty, &idx, 2, false);
+                c[t] = self.mma_step(fmt, a, &[b[0].clone(), b[1].clone()], &c[t]);
             }
         }
         let ctn = st.ct() as usize;
@@ -171,11 +273,10 @@ impl UnitGen<'_> {
         out
     }
 
-    /// `stream-mma`: consumer `k`'s window — the producer's cells `pv` (the
-    /// accumulator layout is the `a` fragment's: `k`-step `s` packs columns
-    /// `4s`, `4s+1` / `4s+2`, `4s+3` of rows 0 and 1) against the window's
-    /// `b` fragments (keys `16s + 2x (+1, +8, +9)` of column `8t + gq`),
-    /// into its accumulators `O(y, 2t + e)`.
+    /// `stream-mma`: consumer `k`'s window — for 16-bit formats, `pv` packed in
+    /// registers against `V` loaded two `n`-tiles at a time via
+    /// `ldmatrix.m8n8.x4.trans`; for TF32, `pv` quad-shuffled to `m16n8k8` `a`
+    /// fragments against bank-conflict-free `LDS.32` `V` loads.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn consume_mma(
         &mut self,
@@ -189,12 +290,97 @@ impl UnitGen<'_> {
     ) {
         let fmt = st.mma.expect("stream-mma");
         let (voff, cpd) = lay.v[k].expect("window");
-        let narrow = win_bytes(site) == 2;
         let (oc, _) = st.oc(site.c);
         let ct = st.ct() as usize;
-        let x2 = self.op("mul", x, 2);
-        let xr = self.op("mul", &x2, cpd);
-        let base = self.op("add", &xr, gq);
+        let nt = (site.c / MMA_N) as usize;
+
+        if fmt == crate::profile::MmaFmt::Tf32 {
+            // `pv[2*s + e]` holds P[row0, 8*s + 2*x + e] (`e in 0..2`).
+            // m16n8k8 A wants lane (gq, x) to hold k = x (a0/a1) and k = x + 4 (a2/a3),
+            // assembled within the 4-lane quad via `shfl.sync.idx.b32`.
+            let lw = self.op("urem", "%l", 32);
+            let qbase = self.tmp();
+            self.line(format!("{qbase} = and i64 {lw}, -4"));
+            let xhalf = self.op("udiv", x, 2);
+            let slo64 = self.op("add", &qbase, &xhalf);
+            let shi64 = self.op("add", &slo64, 2);
+            let (slo, shi) = (self.tmp(), self.tmp());
+            self.line(format!("{slo} = trunc i64 {slo64} to i32"));
+            self.line(format!("{shi} = trunc i64 {shi64} to i32"));
+            let xbit = self.op("urem", x, 2);
+            let xodd = self.tmp();
+            self.line(format!("{xodd} = icmp ne i64 {xbit}, 0"));
+            let b0_row = self.op("mul", x, cpd);
+            let b0_base = self.op("add", &b0_row, gq);
+            let b1_base = self.op("add", &b0_base, 4 * cpd);
+
+            let shfl_pick = |g: &mut Self, ev: &str, od: &str, src: &str| -> String {
+                let (se, so, r) = (g.tmp(), g.tmp(), g.tmp());
+                g.line(format!(
+                    "{se} = call i32 asm \"shfl.sync.idx.b32 $0, $1, $2, 31, 0xffffffff;\", \"=r,r,r\"(i32 {ev}, i32 {src})"
+                ));
+                g.line(format!(
+                    "{so} = call i32 asm \"shfl.sync.idx.b32 $0, $1, $2, 31, 0xffffffff;\", \"=r,r,r\"(i32 {od}, i32 {src})"
+                ));
+                g.line(format!("{r} = select i1 {xodd}, i32 {so}, i32 {se}"));
+                r
+            };
+
+            for s in 0..(st.kb / 8) as usize {
+                let z = 2 * s;
+                let e0 = self.mma_tf32(&pv[z]);
+                let o0 = self.mma_tf32(&pv[z + 1]);
+                let e1 = self.mma_tf32(&pv[ct + z]);
+                let o1 = self.mma_tf32(&pv[ct + z + 1]);
+                let a = [
+                    shfl_pick(self, &e0, &o0, &slo),
+                    shfl_pick(self, &e1, &o1, &slo),
+                    shfl_pick(self, &e0, &o0, &shi),
+                    shfl_pick(self, &e1, &o1, &shi),
+                ];
+                let ks = s as u64 * 8 * cpd;
+                for t in 0..nt as u64 {
+                    let off = ks + t * MMA_N;
+                    let i0 = self.op("add", &b0_base, off);
+                    let p0 = self.smem(voff, "i32", &i0);
+                    let b0 = self.tmp();
+                    self.line(format!("{b0} = load i32, ptr addrspace(3) {p0}, align 4"));
+                    let i1 = self.op("add", &b1_base, off);
+                    let p1 = self.smem(voff, "i32", &i1);
+                    let b1 = self.tmp();
+                    self.line(format!("{b1} = load i32, ptr addrspace(3) {p1}, align 4"));
+                    let slots = [2 * t, 2 * t + 1, oc + 2 * t, oc + 2 * t + 1];
+                    let cur: [String; 4] = std::array::from_fn(|q| {
+                        let v = self.tmp();
+                        self.line(format!("{v} = load float, ptr %O{k}_{}", slots[q]));
+                        v
+                    });
+                    let r = self.mma_step(fmt, &a, &[b0, b1], &cur);
+                    for (q, v) in r.iter().enumerate() {
+                        self.line(format!("store float {v}, ptr %O{k}_{}", slots[q]));
+                    }
+                }
+            }
+            return;
+        }
+
+        // Lane address for `ldmatrix.m8n8.x4.trans`:
+        //   matrix 0 (lanes  0..7 ): k rows 0..7,  n cols 0..7  -> tile 2t   b[0]
+        //   matrix 1 (lanes  8..15): k rows 8..15, n cols 0..7  -> tile 2t   b[1]
+        //   matrix 2 (lanes 16..23): k rows 0..7,  n cols 8..15 -> tile 2t+1 b[0]
+        //   matrix 3 (lanes 24..31): k rows 8..15, n cols 8..15 -> tile 2t+1 b[1]
+        let lw = self.op("urem", "%l", 32);
+        let k_row = self.op("urem", &lw, 16);
+        let n_hi = self.op("udiv", &lw, 16);
+        let k_mul = self.op("mul", &k_row, cpd);
+        let n_off = self.op("mul", &n_hi, MMA_N);
+        let base = self.op("add", &k_mul, &n_off);
+        let base2 = if nt % 2 == 1 {
+            Some(k_mul.clone())
+        } else {
+            None
+        };
+
         for s in 0..(st.kb / MMA_K) as usize {
             let z = 4 * s;
             let a = [
@@ -203,39 +389,35 @@ impl UnitGen<'_> {
                 self.mma_pack(fmt, &pv[z + 2], &pv[z + 3]),
                 self.mma_pack(fmt, &pv[ct + z + 2], &pv[ct + z + 3]),
             ];
-            for t in 0..site.c / MMA_N {
-                let mut b: Vec<String> = Vec::new();
-                for kc in [0u64, 8] {
-                    let mut v: Vec<String> = Vec::new();
-                    for e in 0..2 {
-                        let off = (s as u64 * MMA_K + kc + e) * cpd + t * MMA_N;
-                        let i = self.op("add", &base, off);
-                        let l = self.tmp();
-                        if narrow {
-                            let p = self.smem(voff, "i16", &i);
-                            self.line(format!("{l} = load i16, ptr addrspace(3) {p}, align 2"));
-                        } else {
-                            let p = self.smem(voff, "float", &i);
-                            self.line(format!("{l} = load float, ptr addrspace(3) {p}, align 4"));
-                        }
-                        v.push(l);
-                    }
-                    if narrow {
-                        // bf16-class `narrow-window`: the two keys' stored
-                        // bf16 elements, the lower key in the low half.
-                        let (lo, hi) = (self.tmp(), self.tmp());
-                        self.line(format!("{lo} = zext i16 {} to i32", v[0]));
-                        self.line(format!("{hi} = zext i16 {} to i32", v[1]));
-                        let sh = self.tmp();
-                        self.line(format!("{sh} = shl i32 {hi}, 16"));
-                        let r = self.tmp();
-                        self.line(format!("{r} = or i32 {sh}, {lo}"));
-                        b.push(r);
-                    } else {
-                        b.push(self.mma_pack(fmt, &v[0], &v[1]));
+            let ks = s as u64 * MMA_K * cpd;
+            let mut t = 0usize;
+            while t + 1 < nt {
+                let off = ks + t as u64 * MMA_N;
+                let idx = self.op("add", &base, off);
+                let b = self.mma_ldsm(voff, "i16", &idx, 4, true);
+                for (dt, pair) in [
+                    (t as u64, [b[0].clone(), b[1].clone()]),
+                    ((t + 1) as u64, [b[2].clone(), b[3].clone()]),
+                ] {
+                    let slots = [2 * dt, 2 * dt + 1, oc + 2 * dt, oc + 2 * dt + 1];
+                    let cur: [String; 4] = std::array::from_fn(|q| {
+                        let v = self.tmp();
+                        self.line(format!("{v} = load float, ptr %O{k}_{}", slots[q]));
+                        v
+                    });
+                    let r = self.mma_step(fmt, &a, &pair, &cur);
+                    for (q, v) in r.iter().enumerate() {
+                        self.line(format!("store float {v}, ptr %O{k}_{}", slots[q]));
                     }
                 }
-                let slots = [2 * t, 2 * t + 1, oc + 2 * t, oc + 2 * t + 1];
+                t += 2;
+            }
+            if t < nt {
+                let off = ks + t as u64 * MMA_N;
+                let idx = self.op("add", base2.as_ref().unwrap(), off);
+                let b = self.mma_ldsm(voff, "i16", &idx, 2, true);
+                let dt = t as u64;
+                let slots = [2 * dt, 2 * dt + 1, oc + 2 * dt, oc + 2 * dt + 1];
                 let cur: [String; 4] = std::array::from_fn(|q| {
                     let v = self.tmp();
                     self.line(format!("{v} = load float, ptr %O{k}_{}", slots[q]));

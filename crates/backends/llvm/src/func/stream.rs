@@ -124,19 +124,34 @@ const STREAM_P_UNROLL: u64 = 4;
 /// scheduling, not a part's property); the test asserts it holds.
 const STREAM_REG_SLACK: u64 = 40;
 
-/// `m16n8k16`'s `m` / `n` / `k`: the fragment geometry `stream-mma` lays the
-/// threads out by ([`crate::profile::MMA_SYNC_16`]).
+/// `m16n8k16` (`bf16`/`f16`) or `m16n8k8` (`tf32`): the fragment geometry
+/// `stream-mma` lays the threads out by.
 const MMA_M: u64 = 16;
 const MMA_N: u64 = 8;
 const MMA_K: u64 = 16;
 
+/// `k`-step width of a `stream-mma` format (`8` for TF32, `16` for 16-bit).
+pub(crate) const fn mma_k(fmt: crate::profile::MmaFmt) -> u64 {
+    match fmt {
+        crate::profile::MmaFmt::Tf32 => 8,
+        _ => MMA_K,
+    }
+}
+
+/// Shared-memory element size in bytes for a `stream-mma` format.
+pub(crate) const fn mma_smem_bytes(fmt: crate::profile::MmaFmt) -> u64 {
+    match fmt {
+        crate::profile::MmaFmt::Tf32 => 4,
+        _ => 2,
+    }
+}
+
 /// **sweep-attention-2 `stream-mma`: the warp matrix product a stream pass's
-/// products fold on** — the 16-bit member every producer and consumer
-/// product admits ([`mapal_ir::TileSite::half`], one format), where the part
-/// lists a warp product of it whose geometry is `m16n8k16` and whose
-/// accumulator meets the member's `u_a = 2⁻²³` ([`profile::MatrixOp::acc_meets`]),
-/// at a rate the part states. The operands are f32 rounded once to the
-/// member as each fragment is formed: `bf16` (an `f16` member rounds no f32
+/// products fold on** — `bf16` (`m16n8k16`) first, then `tf32` (`m16n8k8`) —
+/// where the part lists a warp product of it whose accumulator meets the
+/// member's `u_a = 2⁻²³` ([`profile::MatrixOp::acc_meets`]), at a rate the
+/// part states. The operands are f32 rounded once to the format when staged
+/// into shared memory (`bf16` or `tf32`; an `f16` member rounds no f32
 /// operand without a range fact, `half_operands`' rule). A producer's `d`
 /// whole `k`-steps, a consumer's `c` whole `n` tiles. `None`: FFMA.
 pub(crate) fn mma_fmt(
@@ -144,26 +159,40 @@ pub(crate) fn mma_fmt(
     roles: &[StreamRole],
     gpu: &crate::profile::Gpu,
 ) -> Option<crate::profile::MmaFmt> {
-    use crate::profile::{Home, MMA_SYNC_16, MmaFmt};
+    use crate::profile::{Home, MMA_SYNC_16, MMA_SYNC_TF32, MmaFmt};
     let f32t = mapal_ir::Ty::f32();
+    if !gpu.caps.ldmatrix {
+        return None;
+    }
     let mut fmt: Option<MmaFmt> = None;
     for (k, mb) in members.iter().enumerate() {
         let UKind::Tile { site } = &mb.kind else {
             continue;
         };
+        if !matches!(roles[k], StreamRole::Produce | StreamRole::Consume { .. }) {
+            continue;
+        }
+        let f = match site.half.map(MmaFmt::of_narrow) {
+            Some(MmaFmt::Bf16) => MmaFmt::Bf16,
+            None if site.tf32 && site.a.narrow.is_none() && site.b.narrow.is_none() => MmaFmt::Tf32,
+            _ => return None,
+        };
+        let mk = mma_k(f);
+        let shape = match f {
+            MmaFmt::Tf32 => MMA_SYNC_TF32,
+            _ => MMA_SYNC_16,
+        };
         let whole = match roles[k] {
-            StreamRole::Produce => site.k.is_multiple_of(MMA_K),
+            StreamRole::Produce => site.k.is_multiple_of(mk),
             StreamRole::Consume { .. } => site.c.is_multiple_of(MMA_N),
             _ => continue,
         };
-        let f = MmaFmt::of_narrow(site.half?);
         let op = gpu.caps.matrix_op(f, Home::Regs)?;
         if !whole
-            || f != MmaFmt::Bf16
             || site.elem != f32t
             || site.a.narrow.is_some_and(|n| MmaFmt::of_narrow(n) != f)
             || site.b.narrow.is_some_and(|n| MmaFmt::of_narrow(n) != f)
-            || op.shape != MMA_SYNC_16
+            || op.shape != shape
             || !op.acc_meets(-23)
             || gpu.matrix_flops_per_clk(&op) == 0
             || fmt.is_some_and(|x| x != f)
@@ -344,27 +373,29 @@ impl Stream {
                 }
                 _ => {}
             }
-            match (&self.group.roles[k], self.mma.is_some()) {
+            match (&self.group.roles[k], self.mma) {
                 // `stream-mma`: the row operand's fragments live in registers
-                // (no panel, no row window). A window row `≡ 8 (mod 16)`
-                // words apart: a half-warp's 8-byte `b` fragment loads (rows
-                // `l%32÷4`, words `2·(l%4)`) on distinct banks; the
-                // consumer's rows `≡ 4 (mod 8)` apart: its 4-byte loads (rows
-                // `2·(l%4)`, column `l%32÷4`) likewise.
-                //
-                // bf16-class `narrow-window`: a bf16 window's rows `≡ 4 (mod
-                // 8)` words apart either way (`k + 8` / `c + 8` elements):
-                // the producer's 4-byte pair loads (rows `l%32÷4`, words
-                // `l%4`) and the consumer's 2-byte loads (rows `2·(l%4)`, a
-                // column pair a word) on distinct banks.
-                (StreamRole::Produce, true) => {
-                    let eb = win_bytes(site);
-                    let dp = site.k + 8;
+                // (no panel, no row window).
+                // - `bf16`/`f16`: 2-byte elements, stride `next_multiple_of(16) + 8`
+                //   (16-byte aligned and conflict-free for `ldmatrix.m8n8.x4(.trans)`).
+                // - `tf32`: 4-byte elements; K stride `next_multiple_of(8) + 4`
+                //   (conflict-free `ldmatrix.x4` and `STS.128`), V stride
+                //   `next_multiple_of(8) + 8` (`(8*t + g) mod 32` bijective:
+                //   conflict-free `LDS.32` and `STS.128`).
+                (StreamRole::Produce, Some(fmt)) => {
+                    let eb = mma_smem_bytes(fmt);
+                    let dp = match fmt {
+                        crate::profile::MmaFmt::Tf32 => site.k.next_multiple_of(8) + 4,
+                        _ => site.k.next_multiple_of(16) + 8,
+                    };
                     lay.k[k] = Some((take(self.kb * dp * eb), dp));
                 }
-                (StreamRole::Consume { .. }, true) => {
-                    let eb = win_bytes(site);
-                    let cp = site.c + if eb == 2 { 8 } else { 4 };
+                (StreamRole::Consume { .. }, Some(fmt)) => {
+                    let eb = mma_smem_bytes(fmt);
+                    let cp = match fmt {
+                        crate::profile::MmaFmt::Tf32 => site.c.next_multiple_of(8) + 8,
+                        _ => site.c.next_multiple_of(16) + 8,
+                    };
                     lay.v[k] = Some((take(self.kb * cp * eb), cp));
                 }
                 _ => {}
@@ -390,13 +421,19 @@ impl Stream {
         let (up, uc) = self.unroll;
         let planned = up > 0 && self.mma.is_none();
         let mut r = crate::profile::FMA_ADDR_REGS;
-        let mut fly = 4 * (self.rt + ct);
+        let mut fly = if self.mma.is_some() {
+            // `stream-mma` uses `ldmatrix.x4` (4 b-fragment regs in flight) + staging temps.
+            16
+        } else {
+            4 * (self.rt + ct)
+        };
         for (k, mb) in members.iter().enumerate() {
             r += match (&self.group.roles[k], &mb.kind) {
                 // `stream-mma`: and the row operand's `a` fragments, four
                 // registers a `k`-step.
                 (StreamRole::Produce, UKind::Tile { site }) if self.mma.is_some() => {
-                    self.rt * ct + 4 * site.k / MMA_K
+                    let mk = mma_k(self.mma.unwrap());
+                    self.rt * ct + 4 * site.k / mk
                 }
                 // `lane-stream`: a thread's `b` rows' partials, each step's
                 // `b` row vectors and its key's.
@@ -484,7 +521,7 @@ impl Stream {
     pub fn plan_regs(&mut self, gpu: &crate::profile::Gpu, members: &[UMember], smem: u64) -> bool {
         if self.mma.is_some() {
             self.unroll = (0, 0);
-            return true;
+            return self.regs(members) <= gpu.regs_per_thread;
         }
         let cap = gpu.reg_cap(self.threads, self.fit_sm(gpu, smem));
         let d = members

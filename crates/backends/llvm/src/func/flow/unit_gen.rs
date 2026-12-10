@@ -208,6 +208,42 @@ impl UnitGen<'_> {
         }
     }
 
+    pub(in crate::func) fn store2(&mut self, k: usize, v0: &str, v1: &str, at: &str) {
+        if let Some(j) = self.ys[k] {
+            let ty = match &self.calls[k] {
+                Some(c) => c.ret.clone(),
+                None => match &self.u.members[k].kind {
+                    UKind::Fold { site, .. } => lower_ty(&site.elem).expect("fold elem"),
+                    UKind::Tile { site } => lower_ty(&site.elem).expect("tile elem"),
+                    UKind::Cell { .. } => unreachable!("a cell has a call"),
+                },
+            };
+            let p = self.tmp();
+            self.line(format!(
+                "{p} = getelementptr inbounds {ty}, ptr addrspace(1) %y{j}, i64 {at}"
+            ));
+            let a0 = self.tmp();
+            self.line(format!(
+                "{a0} = insertelement <2 x {ty}> poison, {ty} {v0}, i32 0"
+            ));
+            let a1 = self.tmp();
+            self.line(format!(
+                "{a1} = insertelement <2 x {ty}> {a0}, {ty} {v1}, i32 1"
+            ));
+            if ty == "float" {
+                self.line(format!(
+                    "store <2 x float> {a1}, ptr addrspace(1) {p}, align 8"
+                ));
+            } else {
+                // Bitcast `<2 x bfloat>`/`<2 x half>` to `i32` so NVPTX emits a single
+                // 32-bit `STG.E` instead of two scalar `STG.E.U16` stores.
+                let w = self.tmp();
+                self.line(format!("{w} = bitcast <2 x {ty}> {a1} to i32"));
+                self.line(format!("store i32 {w}, ptr addrspace(1) {p}, align 4"));
+            }
+        }
+    }
+
     /// `out = acc ⊕ v`: the fold's own step, in the source's operand order.
     pub(super) fn step(&mut self, op: &RowFoldOp, t: &str, acc: &str, v: &str, out: &str) {
         match *op {

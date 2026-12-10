@@ -218,13 +218,22 @@ impl<'a> FnEmit<'a> {
             true => &[1, 2, 4, 8, 16, 32, 64],
             false => &[1, 2, 4, 8, 16],
         };
+        let all_narrow_b = members
+            .iter()
+            .zip(&sg.roles)
+            .all(|(mb, r)| match (r, &mb.kind) {
+                (StreamRole::Produce | StreamRole::Consume { .. }, UKind::Tile { site }) => {
+                    site.b.narrow.is_some()
+                }
+                _ => true,
+            });
         for threads in [256u64, 128, 64, 32] {
             for b in [128u64, 64, 32, 16, 8, 4, 2, 1] {
                 // A block's rows inside one panel batch (`unit_plan`'s).
                 if !rows.is_multiple_of(b) || !grp.panel.is_multiple_of(b) {
                     continue;
                 }
-                for kb in [64u64, 32, 16] {
+                for kb in [128u64, 64, 32, 16] {
                     // A window of at least 16 keys keeps the rescales inside
                     // the bound; a row shorter than that is one window.
                     let kb = if axis < 16 {
@@ -300,12 +309,12 @@ impl<'a> FnEmit<'a> {
                                 }
                                 // `stream-mma`: the instruction's layout — two
                                 // rows and a quad's columns a thread, a warp's
-                                // 16 rows, whole 16-key `k`-steps a window.
+                                // 16 rows, whole `k`-steps a window (`16` for bf16, `8` for tf32).
                                 let frag = rt == 2
                                     && g == 4
                                     && lanes == 0
                                     && b.is_multiple_of(MMA_M)
-                                    && kb.is_multiple_of(MMA_K);
+                                    && kb.is_multiple_of(mma.map_or(MMA_K, mma_k));
                                 let both = [mma, None];
                                 let fmts: &[Option<crate::profile::MmaFmt>] = match (mma, frag) {
                                     (Some(_), true) if narrow => &both[..1],
@@ -314,6 +323,11 @@ impl<'a> FnEmit<'a> {
                                     _ => &[None][..],
                                 };
                                 for &fmt in fmts {
+                                    // `stream-mma` over f32 global K/V converts once into
+                                    // 2-byte bf16 SMEM during staging (LDG.128 -> CVT -> STS.64,
+                                    // 2 barriers/window, no cp.async); narrow bf16 K/V keeps
+                                    // cp.async pipelining directly into bf16 SMEM.
+                                    let st_cp = cp && (fmt.is_none() || all_narrow_b);
                                     let st = Stream {
                                         group: sg.clone(),
                                         b,
@@ -321,7 +335,7 @@ impl<'a> FnEmit<'a> {
                                         rt,
                                         g,
                                         threads,
-                                        cp,
+                                        cp: st_cp,
                                         ns: (0, 0),
                                         tail: 0,
                                         s: sp,
@@ -516,28 +530,40 @@ impl<'a> FnEmit<'a> {
         let mma_op = st
             .mma
             .and_then(|f| gpu.caps.matrix_op(f, crate::profile::Home::Regs));
-        let (mut mma_flops, mut packs) = (0u64, 0u64);
+        let (mut mma_flops, mut packs, mut stage_thr) = (0u64, 0u64, 0u64);
+        let mk = st.mma.map_or(MMA_K, mma_k);
+        let is_tf32 = st.mma == Some(crate::profile::MmaFmt::Tf32);
         for (k, mb) in members.iter().enumerate() {
             match (&st.group.roles[k], &mb.kind) {
-                // A warp's `b` fragments a window: two 8-byte loads an `n`
-                // tile and `k`-step (two wavefronts each), packed in pairs;
-                // its `a` fragments are the registers loaded once.
+                // `stream-mma` Produce: `ldmatrix.m8n8.x4` over bf16/tf32 SMEM
+                // loads two `n`-tiles (4 wavefronts); zero inner-loop K conversions.
                 (StreamRole::Produce, UKind::Tile { site }) if mma_op.is_some() => {
                     mma_flops += 2 * st.b * st.kb * site.k;
-                    let loads = warps * (site.k / MMA_K) * (st.kb / MMA_N) * 2;
-                    lds += 2 * loads;
+                    let loads = warps * (site.k / mk) * (st.kb / MMA_N).div_ceil(2);
+                    lds += 4 * loads;
                     lsu += loads;
-                    packs += loads * gpu.warp;
+                    if !st.cp {
+                        stage_thr += st.kb * site.k;
+                    }
                 }
-                // Its `b` fragments: four 4-byte loads an `n` tile and
-                // `k`-step (one wavefront each); its `a` fragments are the
-                // producer's cells, packed.
+                // `stream-mma` Consume: `ldmatrix.m8n8.x4.trans` for bf16 (two
+                // `n`-tiles per inst) or bank-conflict-free `LDS.32` for tf32.
                 (StreamRole::Consume { .. }, UKind::Tile { site }) if mma_op.is_some() => {
                     mma_flops += 2 * st.b * st.kb * site.c;
-                    let loads = warps * (st.kb / MMA_K) * (site.c / MMA_N) * 4;
-                    lds += loads;
-                    lsu += loads;
-                    packs += (loads / 2 + warps * (st.kb / MMA_K) * 4) * gpu.warp;
+                    if is_tf32 {
+                        let loads = warps * (st.kb / mk) * (site.c / MMA_N) * 2;
+                        lds += loads;
+                        lsu += loads;
+                        packs += warps * (st.kb / mk) * 16 * gpu.warp;
+                    } else {
+                        let loads = warps * (st.kb / mk) * (site.c / MMA_N).div_ceil(2);
+                        lds += 4 * loads;
+                        lsu += loads;
+                        packs += warps * (st.kb / mk) * 4 * gpu.warp;
+                    }
+                    if !st.cp {
+                        stage_thr += st.kb * site.c;
+                    }
                 }
                 // `lane-stream`: a thread's `k ÷ (4·lanes)` steps, each its
                 // `b` rows' vectors (the warp's keys share a lane's: `lanes`
@@ -596,6 +622,7 @@ impl<'a> FnEmit<'a> {
         };
         let thr = ffma * gpu.warp
             + packs
+            + stage_thr
             + st.b * st.kb * cells_w * STREAM_CELL_INSTR * st.rep()
             + lane_bfly
             + st.threads
@@ -605,8 +632,19 @@ impl<'a> FnEmit<'a> {
         // blocks' issue hides them in part.
         // `lane-stream`: and the scores' window's (where no window prefetch
         // already meets after the producer).
-        let bars = 4.0 + f64::from(st.lanes > 0 && !(st.cp && st.nb() > 1));
+        let bars = if !st.cp && st.mma.is_some() {
+            2.0
+        } else {
+            4.0 + f64::from(st.lanes > 0 && !(st.cp && st.nb() > 1))
+        };
         let bar_cycles = bars * gpu.bar_ns() as f64 * gpu.clock_khz as f64 / 1e6 / per_sm as f64;
+        // Without `cp.async`, synchronous `stage_window` stalls the block on one
+        // L2 round-trip latency before `barrier()`, hidden only across `per_sm`.
+        let stage_lat_cycles = if !st.cp && st.mma.is_some() {
+            (d.lat_ns as f64 * 0.5) * gpu.clock_khz as f64 / 1e6 / per_sm as f64
+        } else {
+            0.0
+        };
         // `stream-mma`: the products' issue on the SM's matrix pipe at the
         // part's rate for the instruction (`calib.cu matrix`).
         let mma_cycles = match &mma_op {
@@ -635,6 +673,7 @@ impl<'a> FnEmit<'a> {
                     .max(mma_cycles)
                     / eff
                     + bar_cycles
+                    + stage_lat_cycles
             }
             None => {
                 let loads = lsu as f64 / d.lds_bcast(gpu.warp);
@@ -644,9 +683,16 @@ impl<'a> FnEmit<'a> {
         };
         // Every resident block of an SM shares its pipes: a wave of `per_sm`.
         let windows = (blocks as f64 / gpu.sms as f64).ceil() * nb as f64 * seen;
-        let pipe_ns = cycles * windows * starve * 1e6 / gpu.clock_khz.max(1) as f64;
-        let fma_ns = fma_ns.max(pipe_ns);
         let l2_ns = (blocks * win_bytes) as f64 / d.l2_bytes_per_ns.max(1) as f64;
+        // Without `cp.async`, K/V L2 staging does not overlap with MMA inside a
+        // block, so L2 transfer partially serializes with the compute pipe.
+        let stage_l2_ns = if !st.cp && st.mma.is_some() {
+            0.5 * l2_ns
+        } else {
+            0.0
+        };
+        let pipe_ns = cycles * windows * starve * 1e6 / gpu.clock_khz.max(1) as f64 + stage_l2_ns;
+        let fma_ns = fma_ns.max(pipe_ns);
         // mojo-gaps `lane-stream`: and each SM's blocks' windows through its
         // own path — at the rate one SM streams alone (`sm_bytes_per_ns`,
         // `calib.cu bw sms=1`), at most the bytes its resident blocks keep in

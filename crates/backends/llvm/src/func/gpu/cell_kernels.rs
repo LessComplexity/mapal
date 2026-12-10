@@ -97,11 +97,21 @@ pub(crate) fn cell_kernel_text(
     caps: &[CapArg],
     g: CellGeo,
 ) -> String {
-    let mut params = vec!["ptr addrspace(1) %o".to_string()];
+    let vec4 = g.vec == 4 && g.range.is_none() && g.lanes == 1 && n.is_multiple_of(4);
+    let mut params = vec![if vec4 {
+        "ptr addrspace(1) align 16 %o".to_string()
+    } else {
+        "ptr addrspace(1) %o".to_string()
+    }];
     if elem.is_some() {
-        params.push("ptr addrspace(1) %x".into());
+        params.push(if vec4 {
+            "ptr addrspace(1) readonly align 16 %x".into()
+        } else {
+            "ptr addrspace(1) %x".into()
+        });
     }
     params.extend(caps.iter().enumerate().filter_map(|(k, c)| match c {
+        CapArg::Ptr if vec4 => Some(format!("ptr addrspace(1) readonly align 16 %c{k}")),
         CapArg::Ptr => Some(format!("ptr addrspace(1) %c{k}")),
         CapArg::Uniform(_) => Some(format!("i64 %c{k}")),
         CapArg::Dev(_) => Some(format!("ptr addrspace(1) %c{k}")),
@@ -113,6 +123,129 @@ pub(crate) fn cell_kernel_text(
     }
     if g.zero > 0 {
         params.extend(super::super::zero::zero_params(g.zero));
+    }
+    if vec4 {
+        let mut body = String::new();
+        let n4 = n / 4;
+        // Hoist capture struct prefix once across all 4 contiguous cells.
+        let cap_prev = if caps.is_empty() {
+            String::new()
+        } else {
+            let mut prev = "poison".to_string();
+            for (k, c) in caps.iter().enumerate() {
+                match c {
+                    CapArg::Law(..) => continue,
+                    CapArg::Ptr => body.push_str(&format!(
+                        "  %g{k} = addrspacecast ptr addrspace(1) %c{k} to ptr\n  %a{k} = insertvalue {arg} {prev}, ptr %g{k}, {k}\n"
+                    )),
+                    CapArg::Uniform(t) => body.push_str(&format!(
+                        "{}  %a{k} = insertvalue {arg} {prev}, {t} %g{k}, {k}\n",
+                        uniform_from_i64(&format!("%g{k}"), &format!("%c{k}"), t)
+                    )),
+                    CapArg::Dev(t) => body.push_str(&format!(
+                        "  %g{k} = load {t}, ptr addrspace(1) %c{k}\n  %a{k} = insertvalue {arg} {prev}, {t} %g{k}, {k}\n"
+                    )),
+                    CapArg::Trip(..) => unreachable!("vec=4 excludes range/trip-batch"),
+                }
+                prev = format!("%a{k}");
+            }
+            prev
+        };
+        let e_ty = match elem {
+            Some(t) => {
+                let is16 = matches!(t, "bfloat" | "half" | "i16");
+                body.push_str(&format!(
+                    "  %xp = getelementptr inbounds {t}, ptr addrspace(1) %x, i64 %i0\n"
+                ));
+                if is16 {
+                    body.push_str(&format!(
+                        "  %xraw = load i64, ptr addrspace(1) %xp, align 8\n  %xvec = bitcast i64 %xraw to <4 x {t}>\n"
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "  %xvec = load <4 x {t}>, ptr addrspace(1) %xp, align 16\n"
+                    ));
+                }
+                for j in 0..4 {
+                    body.push_str(&format!(
+                        "  %e{j} = extractelement <4 x {t}> %xvec, i32 {j}\n"
+                    ));
+                }
+                t
+            }
+            None => {
+                for j in 0..4 {
+                    if j == 0 {
+                        body.push_str("  %e0 = trunc i64 %i0 to i32\n");
+                    } else {
+                        body.push_str(&format!(
+                            "  %i{j} = add i64 %i0, {j}\n  %e{j} = trunc i64 %i{j} to i32\n"
+                        ));
+                    }
+                }
+                "i32"
+            }
+        };
+        for j in 0..4 {
+            let mut call_arg = if caps.is_empty() {
+                format!("{e_ty} %e{j}")
+            } else {
+                body.push_str(&format!(
+                    "  %arg{j} = insertvalue {arg} {cap_prev}, {e_ty} %e{j}, {}\n",
+                    caps.len()
+                ));
+                format!("{arg} %arg{j}")
+            };
+            for (k, c) in caps.iter().enumerate() {
+                if let CapArg::Law(law, t) = c {
+                    body.push_str(&format!("  %l{k}_{j} = call {t} @{law}(i32 %e{j})\n"));
+                    call_arg.push_str(&format!(", {t} %l{k}_{j}"));
+                }
+            }
+            body.push_str(&format!("  %v{j} = call {out} @{callee}({call_arg})\n"));
+        }
+        let mut prev_v = "poison".to_string();
+        for j in 0..4 {
+            body.push_str(&format!(
+                "  %sv{j} = insertelement <4 x {out}> {prev_v}, {out} %v{j}, i32 {j}\n"
+            ));
+            prev_v = format!("%sv{j}");
+        }
+        body.push_str(&format!(
+            "  %p = getelementptr inbounds {out}, ptr addrspace(1) %o, i64 %i0\n"
+        ));
+        if matches!(out, "bfloat" | "half" | "i16") {
+            body.push_str(&format!(
+                "  %sw = bitcast <4 x {out}> {prev_v} to i64\n  store i64 %sw, ptr addrspace(1) %p, align 8\n"
+            ));
+        } else {
+            body.push_str(&format!(
+                "  store <4 x {out}> {prev_v}, ptr addrspace(1) %p, align 16\n"
+            ));
+        }
+        return format!(
+            "define ptx_kernel void @{name}({params}) \"nvvm.maxntid\"=\"{NAIVE_THREADS}\" {{\n\
+             entry:\n\
+             \x20 %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+             \x20 %b = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n\
+             \x20 %t64 = zext i32 %t to i64\n\
+             \x20 %b64 = zext i32 %b to i64\n\
+             \x20 %base = mul i64 %b64, {NAIVE_THREADS}\n\
+             \x20 %g = add i64 %base, %t64\n\
+             \x20 %in = icmp ult i64 %g, {n4}\n\
+             \x20 br i1 %in, label %body, label %done\n\
+             body:\n\
+             \x20 %i0 = shl i64 %g, 2\n\
+             {body}\
+             \x20 br label %done\n\
+             done:\n\
+             {tail}\
+             \x20 ret void\n\
+             }}\n",
+            name = kernel_name(id),
+            params = params.join(", "),
+            tail = super::super::zero::zero_tail(g.zero, NAIVE_THREADS),
+        );
     }
     let mut body = String::new();
     let e_ty = match elem {
@@ -282,6 +415,8 @@ pub(crate) struct CellGeo {
     /// caching-memory `retain-cell`: a range cell past the extent stores
     /// nothing (a delta's window may reach past the array's end).
     pub clip: bool,
+    /// Contiguous cells evaluated per thread (`1` or `4`).
+    pub vec: u64,
 }
 
 impl CellGeo {
@@ -292,11 +427,13 @@ impl CellGeo {
         lanes: 1,
         zero: 0,
         clip: false,
+        vec: 1,
     };
 
     /// `(blocks, threads)` for `cells` cells.
     pub(crate) fn grid(self, cells: u64) -> (u64, u64) {
-        cell_grid(cells.saturating_mul(self.lanes.max(1)))
+        let v = self.vec.max(1);
+        cell_grid(cells.div_ceil(v).saturating_mul(self.lanes.max(1)))
     }
 }
 

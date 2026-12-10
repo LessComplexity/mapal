@@ -36,6 +36,34 @@ impl<'a> FnEmit<'a> {
         jt_hi: &str,
         base: Option<&str>,
     ) {
+        self.emit_pack_panels_k(
+            source,
+            site,
+            packed,
+            jt_lo,
+            jt_hi,
+            base,
+            "0",
+            &site.k.to_string(),
+            None,
+        );
+    }
+
+    /// Pack k-slab `[k_lo, k_hi)` of j-tiles `[jt_lo, jt_hi)` of `site.b` into
+    /// `packed`: row `k` lands at `(k − k_base)·tile_j` (`k_base`: `None` = 0).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::func) fn emit_pack_panels_k(
+        &mut self,
+        source: ObjectId,
+        site: &TileSite,
+        packed: &PackedBuffer,
+        jt_lo: &str,
+        jt_hi: &str,
+        base: Option<&str>,
+        k_lo: &str,
+        k_hi: &str,
+        k_base: Option<&str>,
+    ) {
         debug_assert!(packing_site(site, self.profile, self.contract));
         let source_ty = self.obj_ty(source);
         let b_ty = source_ty
@@ -79,18 +107,26 @@ impl<'a> FnEmit<'a> {
                 self.line(format!("{panel_base} = mul i64 {local}, {panel_elems}"));
             }
         }
-        self.line(format!("store i64 0, ptr {k_ctr}"));
+        self.line(format!("store i64 {k_lo}, ptr {k_ctr}"));
         self.line(format!("br label %{k_head}"));
 
         self.label_line(&k_head);
         let k = self.tmp();
         self.line(format!("{k} = load i64, ptr {k_ctr}"));
         let all_k = self.tmp();
-        self.line(format!("{all_k} = icmp uge i64 {k}, {}", site.k));
+        self.line(format!("{all_k} = icmp uge i64 {k}, {k_hi}"));
         self.line(format!("br i1 {all_k}, label %{k_done}, label %{k_body}"));
         self.label_line(&k_body);
+        let k_rel = match k_base {
+            Some(kb) if kb != "0" => {
+                let d = self.tmp();
+                self.line(format!("{d} = sub i64 {k}, {kb}"));
+                d
+            }
+            _ => k.clone(),
+        };
         let packed_k = self.tmp();
-        self.line(format!("{packed_k} = mul i64 {k}, {tile_j}"));
+        self.line(format!("{packed_k} = mul i64 {k_rel}, {tile_j}"));
         let packed_row = self.tmp();
         self.line(format!("{packed_row} = add i64 {panel_base}, {packed_k}"));
         self.line(format!("store i64 0, ptr {lane_ctr}"));

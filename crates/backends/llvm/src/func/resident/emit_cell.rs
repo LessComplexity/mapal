@@ -146,6 +146,7 @@ impl<'a> FnEmit<'a> {
             lanes: c.lanes,
             zero: 0,
             clip: false,
+            vec: c.vec,
         }
         .grid(c.n);
         let gx = gx_dyn.unwrap_or_else(|| gx.to_string());
@@ -228,6 +229,7 @@ impl<'a> FnEmit<'a> {
             lanes: c.lanes,
             zero: 0,
             clip: false,
+            vec: c.vec,
         };
         let (gx, block) = geo.grid(c.n);
         self.launch_cell(c.id, ptrs, &gx.to_string(), block);
@@ -262,6 +264,7 @@ impl<'a> FnEmit<'a> {
             lanes: c.lanes,
             zero: 0,
             clip: false,
+            vec: c.vec,
         };
         let (gx, block) = geo.grid(c.n);
         self.launch_cell(c.id, ptrs, &gx.to_string(), block);
@@ -455,6 +458,7 @@ impl<'a> FnEmit<'a> {
                     lanes: c.lanes,
                     zero: plan.zero_by.get(m).map_or(0, Vec::len),
                     clip: false,
+                    vec: c.vec,
                 };
                 let mut facts = format!("nested={} work={work}", c.nested.len());
                 if let Some(ou) = c.range {
@@ -509,6 +513,7 @@ impl<'a> FnEmit<'a> {
                                 lanes: 1,
                                 zero: 0,
                                 clip: false,
+                                vec: 1,
                             },
                         );
                         (
@@ -556,6 +561,7 @@ impl<'a> FnEmit<'a> {
                             lanes: r.lanes,
                             zero: 0,
                             clip: true,
+                            vec: 1,
                         },
                     );
                     (

@@ -33,6 +33,7 @@ impl<'a> FnEmit<'a> {
     /// `b` carries lane coefficient 1. Composition rule 3: the load takes the
     /// **element** alignment, never the vector type's ABI alignment — `j0` is
     /// arbitrary and `<16 x float>` would claim 64.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_tile_b_vector(
         &mut self,
         site: &TileSite,
@@ -41,13 +42,22 @@ impl<'a> FnEmit<'a> {
         b_row: &Option<String>,
         k: &str,
         panel_base: Option<&str>,
+        panel_k_lo: Option<&str>,
     ) -> String {
         let (llt, base, index) = if let Some(packed) = &ctx.packed {
             // A packed site addresses the panel, never `b` — the gate on this
             // path guarantees the hoisted base is there.
             let panel_base = panel_base.expect("vector tile b needs a hoisted panel base");
+            let packed_k = match panel_k_lo {
+                Some(lo) if lo != "0" => {
+                    let d = self.tmp();
+                    self.line(format!("{d} = sub i64 {k}, {lo}"));
+                    d
+                }
+                _ => k.to_owned(),
+            };
             let k_offset = self.tmp();
-            self.line(format!("{k_offset} = mul i64 {k}, {}", ctx.tile_j));
+            self.line(format!("{k_offset} = mul i64 {packed_k}, {}", ctx.tile_j));
             let row = self.tmp();
             self.line(format!("{row} = add i64 {panel_base}, {k_offset}"));
             (packed.llt.as_str(), packed.ptr.as_str(), row)
@@ -61,11 +71,15 @@ impl<'a> FnEmit<'a> {
         self.line(format!(
             "{ptr} = getelementptr {llt}, ptr {base}, i64 0, i64 {index}"
         ));
+        let align = if ctx.packed.is_some() && self.profile.vec_bytes >= 64 {
+            self.profile.vec_bytes.min(64)
+        } else {
+            llt_align(&ctx.elem_llt)
+        };
         let value = self.tmp();
         self.line(format!(
-            "{value} = load {}, ptr {ptr}, align {}",
+            "{value} = load {}, ptr {ptr}, align {align}",
             tile_vec_llt(ctx),
-            llt_align(&ctx.elem_llt)
         ));
         value
     }
@@ -85,6 +99,7 @@ impl<'a> FnEmit<'a> {
         a_rows: &[Option<String>],
         b_row: &Option<String>,
         panel_base: Option<&str>,
+        panel_k_lo: Option<&str>,
         apack: Option<(&PackedBuffer, &str)>,
         k: &str,
         accs: &[String],
@@ -99,7 +114,7 @@ impl<'a> FnEmit<'a> {
             }
             None => self.emit_tile_a_values(site, ctx, a_rows, k),
         };
-        let b = self.emit_tile_b_vector(site, ctx, j0, b_row, k, panel_base);
+        let b = self.emit_tile_b_vector(site, ctx, j0, b_row, k, panel_base, panel_k_lo);
         let mut next = Vec::with_capacity(accs.len());
         for (r, a) in a_scalars.iter().enumerate() {
             let a_vec = self.emit_vec_splat(ctx, a);
@@ -146,6 +161,7 @@ impl<'a> FnEmit<'a> {
         a_rows: &[Option<String>],
         b_row: &Option<String>,
         panel_base: Option<&str>,
+        panel_k_lo: Option<&str>,
         apack: Option<(&PackedBuffer, &str)>,
         k_lo: &str,
         k_hi: &str,
@@ -196,8 +212,19 @@ impl<'a> FnEmit<'a> {
         if let (Some(packed), Some(panel_base)) = (&ctx.packed, panel_base) {
             let next_k = self.tmp();
             self.line(format!("{next_k} = add i64 {kk}, 2"));
+            let next_packed_k = match panel_k_lo {
+                Some(lo) if lo != "0" => {
+                    let d = self.tmp();
+                    self.line(format!("{d} = sub i64 {next_k}, {lo}"));
+                    d
+                }
+                _ => next_k,
+            };
             let next_offset = self.tmp();
-            self.line(format!("{next_offset} = mul i64 {next_k}, {}", ctx.tile_j));
+            self.line(format!(
+                "{next_offset} = mul i64 {next_packed_k}, {}",
+                ctx.tile_j
+            ));
             let next_index = self.tmp();
             self.line(format!(
                 "{next_index} = add i64 {panel_base}, {next_offset}"
@@ -212,7 +239,7 @@ impl<'a> FnEmit<'a> {
             ));
         }
         let mid = self.emit_tile_vec_step(
-            site, ctx, j0, a_rows, b_row, panel_base, apack, &kk, &accs, None,
+            site, ctx, j0, a_rows, b_row, panel_base, panel_k_lo, apack, &kk, &accs, None,
         );
         self.emit_tile_vec_step(
             site,
@@ -221,6 +248,7 @@ impl<'a> FnEmit<'a> {
             a_rows,
             b_row,
             panel_base,
+            panel_k_lo,
             apack,
             &kk1,
             &mid,
@@ -237,7 +265,7 @@ impl<'a> FnEmit<'a> {
         self.line(format!("br i1 {tail}, label %{k_tail}, label %{k_done}"));
         self.label_line(&k_tail);
         let tail_accs = self.emit_tile_vec_step(
-            site, ctx, j0, a_rows, b_row, panel_base, apack, &kk, &accs, None,
+            site, ctx, j0, a_rows, b_row, panel_base, panel_k_lo, apack, &kk, &accs, None,
         );
         self.line(format!("br label %{k_done}"));
 
@@ -310,6 +338,7 @@ impl<'a> FnEmit<'a> {
             b_row,
             panel_base,
             None,
+            None,
             "0",
             &site.k.to_string(),
             &seeds,
@@ -365,7 +394,61 @@ impl<'a> FnEmit<'a> {
             &[],
             &None,
             Some(panel_base),
+            None,
             Some((apack, k_lo)),
+            k_lo,
+            k_hi,
+            &seeds,
+        );
+        for (ptr, acc) in ptrs.iter().zip(&accs) {
+            self.line(format!("store {vllt} {acc}, ptr {ptr}, align {align}"));
+        }
+    }
+
+    /// Direct zero-copy `panel-kc` vector tile: reads `a` directly without an
+    /// `apack` stack copy (since each `panel-split` slice processes one `TJ`-wide
+    /// `b` panel at a time), reading packed `b` slab `[k_lo, k_hi)` at offset 0
+    /// of the L2-resident lane buffer and parking partial sums in `out` between
+    /// `kc` slabs. Works for both `rows == tile_i` blocks and `rows == 1` tails.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_tile_kc_trio_vec_direct(
+        &mut self,
+        site: &TileSite,
+        ctx: &TileCtx,
+        j0: &str,
+        row0: &str,
+        a_rows: &[Option<String>],
+        panel_base: &str,
+        k_lo: &str,
+        k_hi: &str,
+        first: bool,
+    ) {
+        let vllt = tile_vec_llt(ctx);
+        let align = llt_align(&ctx.elem_llt);
+        let out_start = self.tmp();
+        self.line(format!("{out_start} = add i64 {row0}, {j0}"));
+        let ptrs = self.emit_tile_vec_out_ptrs(site, ctx, &out_start, a_rows.len() as u64);
+        let seeds: Vec<String> = if first {
+            let seed = self.emit_vec_splat(ctx, &ctx.seed);
+            vec![seed; a_rows.len()]
+        } else {
+            ptrs.iter()
+                .map(|ptr| {
+                    let value = self.tmp();
+                    self.line(format!("{value} = load {vllt}, ptr {ptr}, align {align}"));
+                    value
+                })
+                .collect()
+        };
+        let accs = self.emit_tile_vec_k_loop(
+            site,
+            ctx,
+            j0,
+            a_rows,
+            &None,
+            Some(panel_base),
+            Some(k_lo),
+            None,
             k_lo,
             k_hi,
             &seeds,

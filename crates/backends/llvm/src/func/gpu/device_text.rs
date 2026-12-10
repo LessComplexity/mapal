@@ -147,6 +147,11 @@ pub(crate) fn device_module(
             );
             kernels.entry(name).or_insert(text);
         }
+        // Keyed-extremum (`argmax` / `argmin`) whole folds on the device.
+        for (_, af) in ir.arg_fold(f).iter() {
+            let (name, text) = argfold_entry(af, profile);
+            kernels.entry(name).or_insert(text);
+        }
     }
     // S65: the folds a function placed over a device output no tile site
     // wrote (the host's plan names them).
@@ -214,6 +219,12 @@ pub(crate) fn device_module(
         out.push_str(l);
     }
     out.push_str(DEVICE_PREAMBLE);
+    if kernels
+        .values()
+        .any(|k| k.contains("@llvm.nvvm.shfl.sync.bfly.i32"))
+    {
+        out.push_str("declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32)\n");
+    }
     // bf16-class `device-trap`: the trap word and its record, where a cell
     // body checks an index.
     if cells

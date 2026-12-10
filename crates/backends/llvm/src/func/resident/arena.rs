@@ -362,11 +362,22 @@ impl<'a> FnEmit<'a> {
         d
     }
 
-    /// An array's bytes; a number's own (`scalar-fold`: a whole fold's
-    /// one-element device buffer).
+    /// An array's bytes; a number's or scalar tuple's own (`scalar-fold` /
+    /// `argfold`: a one-element device buffer matching LLVM struct layout).
     pub(in crate::func) fn array_bytes(&self, ty: &Ty) -> u64 {
         match ty {
             Ty::Float { .. } | Ty::Int { .. } | Ty::Narrow(_) => crate::profile::elem_bytes(ty),
+            Ty::Tuple(ts) => {
+                let mut off = 0u64;
+                let mut max_a = 1u64;
+                for t in ts {
+                    let sz = crate::profile::elem_bytes(t);
+                    let a = sz.max(1);
+                    max_a = max_a.max(a);
+                    off = off.next_multiple_of(a) + sz;
+                }
+                off.next_multiple_of(max_a)
+            }
             _ => array_len(ty) * crate::profile::elem_bytes(array_elem(ty)),
         }
     }
@@ -386,6 +397,10 @@ impl<'a> FnEmit<'a> {
         }
         if let Some(r) = plan.rowfold.get(m).cloned() {
             self.emit_rowfold(m, &r);
+            return true;
+        }
+        if let Some(af) = plan.argfold.get(m).cloned() {
+            self.emit_argfold(m, &af);
             return true;
         }
         if let Some(c) = plan.cells.get(m).cloned() {

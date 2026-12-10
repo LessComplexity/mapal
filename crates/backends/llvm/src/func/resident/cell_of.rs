@@ -186,8 +186,36 @@ impl<'a> FnEmit<'a> {
             })
             .flatten()
             .or(same);
+        let eff_lanes = if site.traps.is_empty() { lanes } else { 1 };
+        let out_ok = matches!(
+            array_elem(&self.obj_ty(morph.target)),
+            Ty::Float { bits: 32 } | Ty::Narrow(_) | Ty::Int { bits: 32, .. }
+        );
+        let mapped_ok = !loaded
+            || matches!(
+                array_elem(&self.obj_ty(mapped)),
+                Ty::Float { bits: 32 } | Ty::Narrow(_) | Ty::Int { bits: 32, .. }
+            );
+        let sms = self.profile.gpu().map_or(84, |g| g.sms);
+        let vec = if range.is_none()
+            && eff_lanes == 1
+            && site.traps.is_empty()
+            && site.nested.is_empty()
+            && site.extent >= 4 * sms * gpu::NAIVE_THREADS
+            && site.extent.is_multiple_of(4)
+            && out_ok
+            && mapped_ok
+        {
+            4
+        } else {
+            1
+        };
+        let mut id_tag = tag;
+        if vec > 1 {
+            id_tag.push_str(&format!("|vec={vec}"));
+        }
         let cell = Cell {
-            id: gpu::cell_id(&tag, site.extent, self.profile),
+            id: gpu::cell_id(&id_tag, site.extent, self.profile),
             body,
             n: site.extent,
             mapped: loaded.then_some(mapped),
@@ -197,9 +225,10 @@ impl<'a> FnEmit<'a> {
             nested: site.nested.clone(),
             range,
             dev: Vec::new(),
-            lanes: if site.traps.is_empty() { lanes } else { 1 },
+            lanes: eff_lanes,
             retain: if site.traps.is_empty() { retain } else { None },
             trap: !site.traps.is_empty(),
+            vec,
         };
         // The output, then every operand and uniform (and an interval's start
         // and count): one 8-byte argument each.

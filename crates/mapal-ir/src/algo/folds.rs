@@ -208,6 +208,249 @@ impl CategoryIr {
         })
     }
 
+    /// **Keyed-extremum whole folds (`argmax` / `argmin`):** a `Fold` of `f`
+    /// over a counted range carrying `(val, idx)` that updates the tuple when
+    /// `a[base + ck·t] cmp best.val`.
+    pub fn arg_fold(&self, f: FuncId) -> SecondaryMap<MorphismId, ArgFoldSite> {
+        self.fact(
+            f,
+            |s| &s.arg_fold,
+            || {
+                let mut sites = SecondaryMap::new();
+                for &m in self.func(f).map(|d| d.morphisms.as_slice()).unwrap_or(&[]) {
+                    if let Some(site) = self.arg_fold_site(m) {
+                        sites.insert(m, site);
+                    }
+                }
+                sites
+            },
+        )
+    }
+
+    pub(super) fn arg_fold_site(&self, m: MorphismId) -> Option<ArgFoldSite> {
+        let fold = self.morphisms.get(m)?;
+        let Operation::Fold {
+            body: fbody,
+            captures: fcap,
+        } = fold.op
+        else {
+            return None;
+        };
+        let Ty::Tuple(fields) = &self.objects.get(fold.target)?.ty else {
+            return None;
+        };
+        if fields.len() != 2 {
+            return None;
+        }
+        let k = self.tile_iota_size(self.pair_slot_source(fold.source, fcap.checked_add(1)?)?)?;
+        if k == 0 {
+            return None;
+        }
+        let fdef = self.func(fbody)?;
+        if self.objects.get(fdef.output)?.ty != self.objects.get(fold.target)?.ty {
+            return None;
+        }
+        // Output must be a Phi selecting between `acc` and `(e, t)`.
+        let [step_id] = self.in_edges(fdef.output) else {
+            return None;
+        };
+        let step = self.morphisms.get(*step_id)?;
+        if step.op != Operation::Phi {
+            return None;
+        }
+        let arm_true = self.pair_slot_source(step.source, 0)?;
+        let arm_false = self.pair_slot_source(step.source, 1)?;
+        let cond_obj = self.pair_slot_source(step.source, 2)?;
+        let is_acc = |o: ObjectId| self.tile_input_proj_index(o, fdef.input) == Some(fcap);
+        let is_idx = |o: ObjectId| self.tile_input_proj_index(o, fdef.input) == Some(fcap + 1);
+        // Accept `-true-> (e, t); -false-> best` (exact NaN semantics preserved).
+        if !is_acc(arm_false) {
+            return None;
+        }
+        let c0 = self.pair_slot_source(arm_true, 0)?;
+        let c1 = self.pair_slot_source(arm_true, 1)?;
+        let (val_slot, e_arm) = if is_idx(c1) {
+            (0u32, c0)
+        } else if is_idx(c0) {
+            (1u32, c1)
+        } else {
+            return None;
+        };
+        let idx_slot = 1 - val_slot;
+        let val_ty = fields[val_slot as usize].clone();
+        let idx_ty = fields[idx_slot as usize].clone();
+        if !matches!(
+            val_ty,
+            Ty::Float { bits: 32 | 64 } | Ty::Int { bits: 32 | 64, .. }
+        ) || !matches!(idx_ty, Ty::Int { bits: 32 | 64, .. })
+        {
+            return None;
+        }
+        let [cmp_id] = self.in_edges(cond_obj) else {
+            return None;
+        };
+        let cmp = self.morphisms.get(*cmp_id)?;
+        if !matches!(
+            cmp.op,
+            Operation::Gt | Operation::Lt | Operation::Ge | Operation::Le
+        ) {
+            return None;
+        }
+        let x = self.pair_slot_source(cmp.source, 0)?;
+        let y = self.pair_slot_source(cmp.source, 1)?;
+        let is_acc_val = |o: ObjectId| {
+            let [pm] = self.in_edges(o) else {
+                return false;
+            };
+            let m = &self.morphisms[*pm];
+            m.op == (Operation::Proj { index: val_slot }) && is_acc(m.source)
+        };
+        let (e_cmp, norm_cmp) = match (is_acc_val(x), is_acc_val(y)) {
+            (false, true) => (x, cmp.op),
+            (true, false) => (
+                y,
+                match cmp.op {
+                    Operation::Gt => Operation::Lt,
+                    Operation::Lt => Operation::Gt,
+                    Operation::Ge => Operation::Le,
+                    Operation::Le => Operation::Ge,
+                    _ => unreachable!(),
+                },
+            ),
+            _ => return None,
+        };
+        let idx_cmp = self.tile_definer(e_cmp, Operation::Index)?;
+        let idx_arm = self.tile_definer(e_arm, Operation::Index)?;
+        // Every Index in fbody must be one of these two (identical array & address).
+        for &bm in &fdef.morphisms {
+            let mo = self.morphisms.get(bm)?;
+            if mo.op == Operation::Index && mo.target != e_cmp && mo.target != e_arm {
+                return None;
+            }
+        }
+        let arr_c = self.pair_slot_source(idx_cmp.source, 0)?;
+        let addr_c = self.pair_slot_source(idx_cmp.source, 1)?;
+        let arr_a = self.pair_slot_source(idx_arm.source, 0)?;
+        let addr_a = self.pair_slot_source(idx_arm.source, 1)?;
+        let slot = self.tile_input_proj_index(arr_c, fdef.input)?;
+        if slot >= fcap || self.tile_input_proj_index(arr_a, fdef.input) != Some(slot) {
+            return None;
+        }
+        let source_arr = self.pair_slot_source(fold.source, slot)?;
+        let Ty::Array {
+            elem: read_elem, ..
+        } = &self.objects.get(source_arr)?.ty
+        else {
+            return None;
+        };
+        if **read_elem != val_ty {
+            return None;
+        }
+        let aff = self.tile_affine(
+            addr_c,
+            fold.source,
+            fdef.input,
+            fcap,
+            None,
+            fold.target,
+            None,
+        )?;
+        let aff_a = self.tile_affine(
+            addr_a,
+            fold.source,
+            fdef.input,
+            fcap,
+            None,
+            fold.target,
+            None,
+        )?;
+        if aff.base != aff_a.base
+            || aff.ck != aff_a.ck
+            || aff.ci != 0
+            || aff.clane != 0
+            || aff.cq != 0
+            || aff.cr != 0
+            || aff_a.ci != 0
+            || aff_a.clane != 0
+            || aff_a.cq != 0
+            || aff_a.cr != 0
+        {
+            return None;
+        }
+        // Inspect the seed tuple `(seed_val, seed_idx)` at slot `fcap` of fold.source.
+        let seed_obj = self.pair_slot_source(fold.source, fcap)?;
+        let seed_val_obj = self.pair_slot_source(seed_obj, val_slot)?;
+        let seed_idx_obj = self.pair_slot_source(seed_obj, idx_slot)?;
+        let seed_idx_v = self.objects.get(seed_idx_obj)?;
+        if seed_idx_v.kind != ObjectKind::Constant {
+            return None;
+        }
+        let seed_idx = match seed_idx_v.value.as_ref()? {
+            Value::I32(n) => i64::from(*n),
+            Value::I64(n) => *n,
+            _ => return None,
+        };
+        let (seed_first, seed_val, seed_idx0) = if let Some(sv) = self
+            .objects
+            .get(seed_val_obj)
+            .filter(|o| o.kind == ObjectKind::Constant)
+            .and_then(|o| o.value.clone())
+        {
+            if sv.ty() != val_ty {
+                return None;
+            }
+            let tie_ok = match norm_cmp {
+                Operation::Gt | Operation::Lt => seed_idx <= 0,
+                Operation::Ge | Operation::Le => seed_idx >= k as i64,
+                _ => false,
+            };
+            if !tie_ok {
+                return None;
+            }
+            (false, Some(sv), None)
+        } else {
+            let [m0] = self.in_edges(seed_val_obj) else {
+                return None;
+            };
+            let idx0 = self.morphisms.get(*m0)?;
+            if idx0.op != Operation::Index {
+                return None;
+            }
+            let s_arr = self.pair_slot_source(idx0.source, 0)?;
+            let s_idx = self.pair_slot_source(idx0.source, 1)?;
+            if s_arr != source_arr
+                || self.tile_literal_u64(s_idx) != Some(aff.base)
+                || seed_idx != 0
+            {
+                return None;
+            }
+            (true, None, Some(*m0))
+        };
+        if !self.tile_trap_free(fbody, &self.bounds_proof(fbody), None) {
+            return None;
+        }
+        Some(ArgFoldSite {
+            k,
+            a: TileRead {
+                slot,
+                base: aff.base,
+                ci: 0,
+                ck: aff.ck,
+                clane: 0,
+                ksplit: None,
+                narrow: None,
+            },
+            val_ty,
+            idx_ty,
+            val_slot,
+            cmp: norm_cmp,
+            seed_first,
+            seed_val,
+            seed_idx,
+            seed_idx0,
+        })
+    }
+
     pub(super) fn row_fold_compute(&self, f: FuncId) -> SecondaryMap<MorphismId, RowFoldSite> {
         let mut sites = SecondaryMap::new();
         if let Some(fd) = self.func(f) {

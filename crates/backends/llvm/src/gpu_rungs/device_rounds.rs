@@ -708,13 +708,11 @@ macro_rules! device_rounds {
             pub line_align: bool,
             /// cpu-track `panel-kc`: a `panel-split` slice whose panel is deeper
             /// than half of one core's L2 (`TargetProfile::panel_kc`: `k · TJ ·
-            /// elem` past it) sweeps its rows once per k-block of that depth, the
-            /// partial sums parked in `out` between blocks (the KC nest's
-            /// machinery) — the block's slab stays in L2 across the rows. Off
-            /// (`--gpu-off=panel-kc`): the whole-K panel, re-read by every row
-            /// block from wherever it was evicted to. **Default off** (forced on by
-            /// `--gpu-on=panel-kc` only): measured slower where it fires (4096², 32
-            /// lanes: 26.8 vs 20.8 ms; open).
+            /// elem` past it) packs each `kc × TJ` slab straight into offset 0 of
+            /// its L2-resident lane buffer and sweeps its rows directly over `a`
+            /// (zero `apack` stack copy, parking partial sums in `out` between
+            /// slabs) — the slab stays in L2 across the rows instead of re-streaming
+            /// from L3. Off (`--gpu-off=panel-kc`): the whole-K panel.
             pub panel_kc: bool,
             /// cpu-track `core-lanes`: a `panel-split` tile whose one-lane roofline
             /// is compute-bound runs one executor a physical core: `cores − 1`

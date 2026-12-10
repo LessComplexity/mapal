@@ -42,8 +42,14 @@ impl<'a> FnEmit<'a> {
             }
         }
         for (m, site) in sites.iter() {
-            if let DevSite::RowFold(r) = site {
-                plan.rowfold.insert(m, r.clone());
+            match site {
+                DevSite::RowFold(r) => {
+                    plan.rowfold.insert(m, r.clone());
+                }
+                DevSite::ArgFold(af) => {
+                    plan.argfold.insert(m, af.clone());
+                }
+                DevSite::Tile(_) => {}
             }
         }
         let mut device = Vec::new(); // every object given a device copy here
@@ -133,6 +139,32 @@ impl<'a> FnEmit<'a> {
                 plan.keep.insert(x, ());
             }
         }
+        // Keyed-extremum folds initialized from `(a[base], 0)` absorb the
+        // `Index(a, base)` read into the device kernel: skip it (and its dead
+        // seed tuple assembly) when nothing else reads `a[base]`, avoiding a
+        // synchronous 4-byte `d2h` immediately before the GPU `argmax`.
+        for (m, af) in &plan.argfold {
+            let Some(m0) = af.seed_idx0 else { continue };
+            let o0 = self.ir.morphism(m0).expect("seed idx0").target;
+            let fold_src = self.ir.morphism(m).expect("argfold").source;
+            if self.ir.out_edges(o0).len() == 1 {
+                let p0 = self.ir.out_edges(o0)[0];
+                let seed_obj = self.ir.morphism(p0).expect("seed pair").target;
+                if self.ir.out_edges(seed_obj).len() == 1
+                    && self
+                        .ir
+                        .morphism(self.ir.out_edges(seed_obj)[0])
+                        .is_some_and(|x| x.target == fold_src)
+                    && self.ir.out_edges(fold_src) == [m]
+                {
+                    plan.skip.insert(m0, ());
+                    for &in_m in self.ir.in_edges(seed_obj) {
+                        plan.skip.insert(in_m, ());
+                    }
+                    plan.skip.insert(self.ir.out_edges(seed_obj)[0], ());
+                }
+            }
+        }
         // One-element copy-outs, for every kept object (and the carry views).
         let kept: Vec<ObjectId> = plan
             .keep
@@ -141,7 +173,9 @@ impl<'a> FnEmit<'a> {
             .collect();
         for o in kept {
             for u in self.uses(&sites, &cells, o, &[]) {
-                if let Use::Elem(m) = u {
+                if let Use::Elem(m) = u
+                    && !plan.skip.contains_key(m)
+                {
                     plan.elem.insert(m, ());
                 }
             }
@@ -420,7 +454,7 @@ impl<'a> FnEmit<'a> {
         };
         let tile = |m: MorphismId| match &sites[m] {
             DevSite::Tile(t) => Some(t),
-            DevSite::RowFold(_) => None,
+            DevSite::RowFold(_) | DevSite::ArgFold(_) => None,
         };
         let mut order: Vec<(u32, MorphismId, usize)> = sites
             .keys()

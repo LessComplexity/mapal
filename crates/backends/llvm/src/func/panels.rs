@@ -74,9 +74,25 @@ impl<'a> FnEmit<'a> {
             .saturating_mul(site.rows)
     }
 
-    /// The lane buffer one panel is packed into: `k × TJ` elements.
+    /// Zero-copy `panel-kc` depth when a single `k × TJ` panel exceeds half a
+    /// core's L2 (`TargetProfile::panel_kc`): pack `[k_lo, k_hi)` straight into
+    /// the L2-resident lane buffer and sweep `[r0, r1)` reading `a` directly
+    /// (no `apack` stack copy, parking partial sums in `out` between slabs).
+    pub(super) fn panel_kc_direct(&self, site: &TileSite) -> Option<u64> {
+        let kc = self.profile.panel_kc(&site.elem);
+        (!self.gpu_arms.off.panel_kc && site.k > kc && site.c >= self.profile.tile_j(&site.elem))
+            .then_some(kc)
+    }
+
+    /// The lane buffer one panel (or one `panel-kc` slab when every panel is
+    /// full-width) is packed into.
     pub(super) fn lane_panel_buffer(&mut self, site: &TileSite) -> PackedBuffer {
-        let elems = site.k * self.profile.tile_j(&site.elem);
+        let tj = self.profile.tile_j(&site.elem);
+        let buf_k = match self.panel_kc_direct(site) {
+            Some(kc) if site.c % tj == 0 => kc,
+            _ => site.k,
+        };
+        let elems = buf_k * tj;
         let bytes = elems.saturating_mul(crate::profile::elem_bytes(&site.elem));
         let ptr = format!("%lanebuf{}", self.fresh());
         self.line(format!("{ptr} = call ptr @mapal_rt_lane_buf(i64 {bytes})"));
@@ -105,24 +121,8 @@ impl<'a> FnEmit<'a> {
             .expect("panel-split slices pack into their lane buffer");
         let rows = site.rows;
         let tj = ctx.tile_j;
-        // cpu-track `panel-kc`: a panel deeper than half a core's L2 is swept
-        // in k-blocks of `panel_kc` (each row block's partial sums parked in
-        // `out` between blocks — the KC nest's machinery, its a panel packed
-        // per (row block, k-block)), so the block's slab of the panel stays in
-        // L2 across the slice's rows instead of streaming from L3.
-        let kc = self.profile.panel_kc(&site.elem);
-        // Measured slower than the whole-K panel where it fires (4096², 32
-        // lanes: 26.8 vs 20.8 ms), so it runs only on its ON arm
-        // (`--gpu-on=panel-kc`) until the KC trio's cost is explained (open).
-        let apack = (self.gpu_arms.on.panel_kc && site.k > kc).then(|| {
-            let elem = lower_ty(&site.elem).expect("tile element lowers");
-            let llt = format!("[{} x {elem}]", ctx.tile_i * kc);
-            let ptr = format!("%s{}", self.fresh());
-            self.allocas
-                .push_str(&format!("  {ptr} = alloca {llt}, align 64\n"));
-            PackedBuffer { ptr, llt }
-        });
-        let kc_ctr = apack.as_ref().map(|_| self.scratch("i64"));
+        let kc_direct = self.panel_kc_direct(site);
+        let kc_ctr = kc_direct.map(|_| self.scratch("i64"));
         let full = site.c / tj;
         let ragged = site.c % tj != 0;
         let (lo, hi) = self.bulk_bounds(self.panel_units(site));
@@ -170,45 +170,16 @@ impl<'a> FnEmit<'a> {
         ));
         let jt_next = self.tmp();
         self.line(format!("{jt_next} = add i64 {jt}, 1"));
-        // The consumer packs its own panel: panel `jt` at the buffer's start.
-        self.emit_pack_panels(source, site, &packed, &jt, &jt_next, Some(&jt));
+        if kc_direct.is_none() {
+            // The consumer packs its own whole panel at the buffer's start.
+            self.emit_pack_panels(source, site, &packed, &jt, &jt_next, Some(&jt));
+        }
         let lo_c = self.tmp();
         self.line(format!("{lo_c} = mul i64 {r0}, {}", site.c));
         let hi_c = self.tmp();
         self.line(format!("{hi_c} = mul i64 {r1}, {}", site.c));
         let j0 = self.tmp();
         self.line(format!("{j0} = mul i64 {jt}, {tj}"));
-        if let (Some(apack), Some(kc_ctr)) = (&apack, &kc_ctr) {
-            let mut kctx = ctx.clone();
-            kctx.tile_kc = kc;
-            kctx.panel_jt0 = Some(jt.clone());
-            let jb_end = self.tmp();
-            if ragged {
-                let plus = self.tmp();
-                self.line(format!("{plus} = add i64 {j0}, {tj}"));
-                let over = self.tmp();
-                self.line(format!("{over} = icmp ugt i64 {plus}, {}", site.c));
-                self.line(format!(
-                    "{jb_end} = select i1 {over}, i64 {}, i64 {plus}",
-                    site.c
-                ));
-            } else {
-                self.line(format!("{jb_end} = add i64 {j0}, {tj}"));
-            }
-            self.emit_panel_kc(
-                site, &kctx, i_ctr, j_ctr, &lo_c, &hi_c, &r0, &r1, apack, &j0, &jb_end, kc_ctr,
-            );
-            self.line(format!("br label %{next}"));
-            self.label_line(&main);
-            self.line(format!("br label %{next}"));
-            self.label_line(&rem);
-            self.line(format!("br label %{next}"));
-            self.label_line(&next);
-            self.line(format!("store i64 {jt_next}, ptr {jt_ctr}"));
-            self.line(format!("br label %{head}"));
-            self.label_line(&done);
-            return;
-        }
         if ragged {
             let is_full = self.tmp();
             self.line(format!("{is_full} = icmp ult i64 {jt}, {full}"));
@@ -218,24 +189,33 @@ impl<'a> FnEmit<'a> {
         }
 
         self.label_line(&main);
-        let lane_full = tj.to_string();
-        self.emit_tile_i_regions(
-            site,
-            ctx,
-            i_ctr,
-            j_ctr,
-            &lo_c,
-            &hi_c,
-            &r0,
-            &r1,
-            &r0,
-            &r1,
-            Some((&j0, &lane_full, true, "0")),
-        );
+        if let (Some(kc), Some(kc_ctr)) = (kc_direct, &kc_ctr) {
+            self.emit_panel_kc_direct(
+                source, site, ctx, &packed, i_ctr, &jt, &jt_next, &j0, &r0, &r1, kc, kc_ctr,
+            );
+        } else {
+            let lane_full = tj.to_string();
+            self.emit_tile_i_regions(
+                site,
+                ctx,
+                i_ctr,
+                j_ctr,
+                &lo_c,
+                &hi_c,
+                &r0,
+                &r1,
+                &r0,
+                &r1,
+                Some((&j0, &lane_full, true, "0")),
+            );
+        }
         self.line(format!("br label %{next}"));
 
         self.label_line(&rem);
         if ragged {
+            if kc_direct.is_some() {
+                self.emit_pack_panels(source, site, &packed, &jt, &jt_next, Some(&jt));
+            }
             let lanes = self.tmp();
             self.line(format!("{lanes} = sub i64 {}, {j0}", site.c));
             self.emit_tile_i_regions(
@@ -260,45 +240,40 @@ impl<'a> FnEmit<'a> {
         self.label_line(&done);
     }
 
-    /// One panel's rows in k-blocks of `ctx.tile_kc`: the peeled first block
-    /// seeds, every later one reloads the parked partial sums (the KC nest's
-    /// `emit_tile_kc_i_regions`, over the one j-tile `[j0, jb_end)` in the
-    /// lane buffer).
+    /// Zero-copy `panel-kc`: for one full `TJ`-wide panel `jt`, pack each
+    /// `[k_lo, k_hi)` slab of `b` (`kc * TJ` elements, ≤ half of one core's L2)
+    /// into offset 0 of the lane buffer, then sweep `[r0, r1)` directly over `a`
+    /// (peeling `k_lo == 0` to seed `out` and reloading `out` on later slabs).
     #[allow(clippy::too_many_arguments)]
-    fn emit_panel_kc(
+    fn emit_panel_kc_direct(
         &mut self,
+        source: ObjectId,
         site: &TileSite,
         ctx: &TileCtx,
+        packed: &PackedBuffer,
         i_ctr: &str,
-        j_ctr: &str,
-        lo: &str,
-        hi: &str,
+        jt: &str,
+        jt_next: &str,
+        j0: &str,
         r0: &str,
         r1: &str,
-        apack: &PackedBuffer,
-        j0: &str,
-        jb_end: &str,
+        kc: u64,
         kc_ctr: &str,
     ) {
-        let kc = ctx.tile_kc;
-        self.emit_tile_kc_i_regions(
+        let kc_s = kc.to_string();
+        self.emit_pack_panels_k(
+            source,
             site,
-            ctx,
-            i_ctr,
-            j_ctr,
-            lo,
-            hi,
-            r0,
-            r1,
-            r0,
-            r1,
-            apack,
-            j0,
-            jb_end,
+            packed,
+            jt,
+            jt_next,
+            Some(jt),
             "0",
-            &kc.to_string(),
-            true,
+            &kc_s,
+            Some("0"),
         );
+        self.emit_panel_kc_sweep(site, ctx, i_ctr, j0, r0, r1, "0", &kc_s, true);
+
         let (head, body, done) = (self.label(), self.label(), self.label());
         self.line(format!("store i64 {kc}, ptr {kc_ctr}"));
         self.line(format!("br label %{head}"));
@@ -318,11 +293,101 @@ impl<'a> FnEmit<'a> {
             "{k_hi} = select i1 {over}, i64 {}, i64 {plus}",
             site.k
         ));
-        self.emit_tile_kc_i_regions(
-            site, ctx, i_ctr, j_ctr, lo, hi, r0, r1, r0, r1, apack, j0, jb_end, &k_lo, &k_hi, false,
+        self.emit_pack_panels_k(
+            source,
+            site,
+            packed,
+            jt,
+            jt_next,
+            Some(jt),
+            &k_lo,
+            &k_hi,
+            Some(&k_lo),
         );
+        self.emit_panel_kc_sweep(site, ctx, i_ctr, j0, r0, r1, &k_lo, &k_hi, false);
         self.line(format!("store i64 {plus}, ptr {kc_ctr}"));
         self.line(format!("br label %{head}"));
         self.label_line(&done);
+    }
+
+    /// Sweep rows `[r0, r1)` for one `panel-kc` slab `[k_lo, k_hi)` of a full
+    /// `TJ`-wide panel: `tile_i` vector blocks followed by vectorized `TI=1`
+    /// tail rows.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_panel_kc_sweep(
+        &mut self,
+        site: &TileSite,
+        ctx: &TileCtx,
+        i_ctr: &str,
+        j0: &str,
+        r0: &str,
+        r1: &str,
+        k_lo: &str,
+        k_hi: &str,
+        first: bool,
+    ) {
+        let (blk_head, blk_body, blk_done) = (self.label(), self.label(), self.label());
+        self.line(format!("store i64 {r0}, ptr {i_ctr}"));
+        self.line(format!("br label %{blk_head}"));
+        self.label_line(&blk_head);
+        let i_blk = self.tmp();
+        self.line(format!("{i_blk} = load i64, ptr {i_ctr}"));
+        let i_blk_end = self.tmp();
+        self.line(format!("{i_blk_end} = add i64 {i_blk}, {}", ctx.tile_i));
+        let fits = self.tmp();
+        self.line(format!("{fits} = icmp ule i64 {i_blk_end}, {r1}"));
+        self.line(format!(
+            "br i1 {fits}, label %{blk_body}, label %{blk_done}"
+        ));
+        self.label_line(&blk_body);
+        let row0 = self.tmp();
+        self.line(format!("{row0} = mul i64 {i_blk}, {}", site.c));
+        let mut a_rows = Vec::with_capacity(ctx.tile_i as usize);
+        for r in 0..ctx.tile_i {
+            let base_r = site.a.base + site.a.ci * r;
+            a_rows.push(self.emit_tile_index(
+                (base_r != 0).then(|| base_r.to_string()),
+                &[(site.a.ci, i_blk.as_str())],
+            ));
+        }
+        self.emit_tile_kc_trio_vec_direct(site, ctx, j0, &row0, &a_rows, "0", k_lo, k_hi, first);
+        self.line(format!("store i64 {i_blk_end}, ptr {i_ctr}"));
+        self.line(format!("br label %{blk_head}"));
+        self.label_line(&blk_done);
+
+        for tail_rows in [2_u64, 1_u64] {
+            if tail_rows >= ctx.tile_i {
+                continue;
+            }
+            let (tail_head, tail_body, tail_done) = (self.label(), self.label(), self.label());
+            self.line(format!("br label %{tail_head}"));
+            self.label_line(&tail_head);
+            let i = self.tmp();
+            self.line(format!("{i} = load i64, ptr {i_ctr}"));
+            let i_end = self.tmp();
+            self.line(format!("{i_end} = add i64 {i}, {tail_rows}"));
+            let fits = self.tmp();
+            self.line(format!("{fits} = icmp ule i64 {i_end}, {r1}"));
+            self.line(format!(
+                "br i1 {fits}, label %{tail_body}, label %{tail_done}"
+            ));
+            self.label_line(&tail_body);
+            let row0 = self.tmp();
+            self.line(format!("{row0} = mul i64 {i}, {}", site.c));
+            let mut a_rows = Vec::with_capacity(tail_rows as usize);
+            for r in 0..tail_rows {
+                let base_r = site.a.base + site.a.ci * r;
+                a_rows.push(self.emit_tile_index(
+                    (base_r != 0).then(|| base_r.to_string()),
+                    &[(site.a.ci, i.as_str())],
+                ));
+            }
+            self.emit_tile_kc_trio_vec_direct(
+                site, ctx, j0, &row0, &a_rows, "0", k_lo, k_hi, first,
+            );
+            self.line(format!("store i64 {i_end}, ptr {i_ctr}"));
+            self.line(format!("br label %{tail_head}"));
+            self.label_line(&tail_done);
+        }
     }
 }

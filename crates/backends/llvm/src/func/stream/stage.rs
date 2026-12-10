@@ -143,6 +143,7 @@ impl UnitGen<'_> {
             (st.b, d),
             (gi, vec, 4),
             None,
+            None,
             &mut |g, r, c| {
                 // mask-frontend: the block's row `r` as the producer numbers
                 // its rows (its tile order, [`mapal_ir::out_rows`]).
@@ -174,12 +175,16 @@ impl UnitGen<'_> {
         };
         let bb = Addr::of(site, Operand::B);
         let eb = win_bytes(site);
+        // `stream-mma`: stage f32 K/V directly into 2-byte bf16 SMEM once
+        // per window, halving SMEM footprint and enabling `ldmatrix.x4(.trans)`.
+        let cvt = st.mma.filter(|_| eb == 4);
         let w = st.group.axis;
         let j0 = j0.to_string();
         let tag = format!("{}{k}_{}", if produce { "K" } else { "V" }, self.n);
         // The block's first row as this member numbers it.
         let first = self.walk_row(st, "%i");
         let i0 = self.member_row(st, k, &first);
+        let lim = (!w.is_multiple_of(st.kb)).then(|| (j0.clone(), w));
         if produce {
             // Key `j`'s row: `b(i, j, kk)`, `kk < d`.
             let (off, dp) = lay.k[k].expect("a producer's window");
@@ -190,7 +195,8 @@ impl UnitGen<'_> {
                 (off, dp),
                 (st.kb, site.k),
                 (gi, vec, eb),
-                Some((j0.clone(), w)),
+                cvt,
+                lim,
                 &mut |g, r, c| {
                     let j = g.op("add", &j0, r);
                     g.addr_at(&bb, &i0, &j, c)
@@ -206,7 +212,8 @@ impl UnitGen<'_> {
                 (off, cpd),
                 (st.kb, site.c),
                 (gi, vec, eb),
-                Some((j0.clone(), w)),
+                cvt,
+                lim,
                 &mut |g, r, c| {
                     let j = g.op("add", &j0, r);
                     g.addr_at(&bb, &i0, c, &j)
@@ -290,11 +297,17 @@ impl UnitGen<'_> {
         (off, stride): (u64, u64),
         (rows, cols): (u64, u64),
         (gi, vec, eb): (usize, bool, u64),
+        cvt: Option<crate::profile::MmaFmt>,
         limit: Option<(String, u64)>,
         at: &mut dyn FnMut(&mut Self, &str, &str) -> String,
     ) {
         let cp = st.cp;
         let ety = if eb == 2 { "i16" } else { "float" };
+        let sety = match cvt {
+            Some(crate::profile::MmaFmt::Tf32) => "i32",
+            Some(_) => "i16",
+            None => ety,
+        };
         let v = if vec { 16 / eb } else { 1 };
         let per = cols / v;
         let total = rows * per;
@@ -325,8 +338,8 @@ impl UnitGen<'_> {
             ));
             let rs = g.op("mul", &r, stride);
             let di = g.op("add", &rs, &cc);
-            let dst = g.smem(off, ety, &di);
-            let dumpp = g.smem(dump, ety, "0");
+            let dst = g.smem(off, sety, &di);
+            let dumpp = g.smem(dump, sety, "0");
             let (into, zero_at) = match &ok {
                 Some(ok) => {
                     let a = g.tmp();
@@ -341,6 +354,90 @@ impl UnitGen<'_> {
                 }
                 None => (dst.clone(), None),
             };
+            if let Some(crate::profile::MmaFmt::Tf32) = cvt {
+                // Load f32 from gmem, round once to TF32 (`cvt.rna.tf32.f32`), store to 4-byte SMEM.
+                if vec {
+                    let xf = g.tmp();
+                    g.line(format!("{xf} = load <4 x float>, ptr addrspace(1) {src}, align 16"));
+                    let mut v = "poison".to_string();
+                    for j in 0..4 {
+                        let s = g.tmp();
+                        g.line(format!("{s} = extractelement <4 x float> {xf}, i32 {j}"));
+                        let t = g.mma_tf32(&s);
+                        let nv = g.tmp();
+                        g.line(format!("{nv} = insertelement <4 x i32> {v}, i32 {t}, i32 {j}"));
+                        v = nv;
+                    }
+                    let val = match &ok {
+                        Some(ok) => {
+                            let s = g.tmp();
+                            g.line(format!("{s} = select i1 {ok}, <4 x i32> {v}, <4 x i32> zeroinitializer"));
+                            s
+                        }
+                        None => v,
+                    };
+                    g.line(format!("store <4 x i32> {val}, ptr addrspace(3) {dst}, align 16"));
+                } else {
+                    let xf = g.tmp();
+                    g.line(format!("{xf} = load float, ptr addrspace(1) {src}, align 4"));
+                    let t = g.mma_tf32(&xf);
+                    let val = match &ok {
+                        Some(ok) => {
+                            let s = g.tmp();
+                            g.line(format!("{s} = select i1 {ok}, i32 {t}, i32 0"));
+                            s
+                        }
+                        None => t,
+                    };
+                    g.line(format!("store i32 {val}, ptr addrspace(3) {dst}, align 4"));
+                }
+                return;
+            }
+            if let Some(fmt) = cvt {
+                // Load f32 from gmem, round once to 16-bit MMA format, store to SMEM.
+                // On tail windows (`ok` present), select zero in registers and store once
+                // directly to `dst` (avoiding a 32-way bank conflict on `dumpp`).
+                if vec {
+                    let xf = g.tmp();
+                    g.line(format!("{xf} = load <4 x float>, ptr addrspace(1) {src}, align 16"));
+                    let es: [String; 4] = std::array::from_fn(|j| {
+                        let s = g.tmp();
+                        g.line(format!("{s} = extractelement <4 x float> {xf}, i32 {j}"));
+                        s
+                    });
+                    let p0 = g.mma_pack(fmt, &es[0], &es[1]);
+                    let p1 = g.mma_pack(fmt, &es[2], &es[3]);
+                    let v0 = g.tmp();
+                    g.line(format!("{v0} = insertelement <2 x i32> poison, i32 {p0}, i32 0"));
+                    let v1 = g.tmp();
+                    g.line(format!("{v1} = insertelement <2 x i32> {v0}, i32 {p1}, i32 1"));
+                    let val = match &ok {
+                        Some(ok) => {
+                            let s = g.tmp();
+                            g.line(format!("{s} = select i1 {ok}, <2 x i32> {v1}, <2 x i32> zeroinitializer"));
+                            s
+                        }
+                        None => v1,
+                    };
+                    g.line(format!("store <2 x i32> {val}, ptr addrspace(3) {dst}, align 8"));
+                } else {
+                    let xf = g.tmp();
+                    g.line(format!("{xf} = load float, ptr addrspace(1) {src}, align 4"));
+                    let p0 = g.mma_pack(fmt, &xf, "0.0");
+                    let h = g.tmp();
+                    g.line(format!("{h} = trunc i32 {p0} to i16"));
+                    let val = match &ok {
+                        Some(ok) => {
+                            let s = g.tmp();
+                            g.line(format!("{s} = select i1 {ok}, i16 {h}, i16 0"));
+                            s
+                        }
+                        None => h,
+                    };
+                    g.line(format!("store i16 {val}, ptr addrspace(3) {dst}, align 2"));
+                }
+                return;
+            }
             // A 16-byte chunk moves as four words whatever its elements.
             let vt = if vec { "<4 x float>" } else { ety };
             let zero = match (vec, eb) {

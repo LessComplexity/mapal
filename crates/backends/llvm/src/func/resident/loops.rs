@@ -205,6 +205,49 @@ impl<'a> FnEmit<'a> {
             }
     }
 
+    /// CUDA Graph loop bracket: wrap a GPU loop's advance cone when it issues
+    /// at least two device launches so trips 2+ replay as one `cuGraphLaunch`
+    /// with per-node parameter updates only where arguments change.
+    pub(crate) fn resident_graph_begin(&mut self, plan: &mapal_ir::LoopPlan) -> Option<u64> {
+        let p = self.resident.as_ref()?;
+        let mut launches = 0usize;
+        for &mo in &plan.advance_order {
+            if self.gated.contains_key(mo) || p.skip.contains_key(mo) {
+                continue;
+            }
+            if p.units.contains_key(mo)
+                || p.rowfold.contains_key(mo)
+                || p.argfold.contains_key(mo)
+                || p.cells.contains_key(mo)
+                || self.device.contains_key(mo)
+            {
+                launches += 1;
+                if launches >= 2 {
+                    break;
+                }
+            }
+        }
+        if launches < 2 {
+            return None;
+        }
+        let id = format!("graph|{}|{:?}", self.fnames[self.f], plan.merge)
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+        self.line(format!(
+            "call void @mapal_gpu_graph_begin(i64 {})",
+            id as i64
+        ));
+        Some(id)
+    }
+
+    pub(crate) fn resident_graph_end(&mut self, id: Option<u64>) {
+        if let Some(id) = id {
+            self.line(format!("call void @mapal_gpu_graph_end(i64 {})", id as i64));
+        }
+    }
+
     /// The back edge: the next state's buffer becomes the carry's, and the old
     /// state's buffer (dead past the back edge) is the next launch's output.
     pub(crate) fn resident_loop_back(&mut self, merge: ObjectId) {

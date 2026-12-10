@@ -147,7 +147,7 @@ impl Kernel<'_> {
         };
         let mut s = String::new();
         for i in 0..epi.caps {
-            s.push_str(&format!(", ptr addrspace(1) readonly %x{i}"));
+            s.push_str(&format!(", ptr addrspace(1) readonly align {align} %x{i}"));
         }
         let stored = epi.calls.iter().filter(|c| c.store).count();
         for j in 0..stored {
@@ -324,10 +324,22 @@ impl Kernel<'_> {
                 (vt, vec)
             };
             let gp = self.gep_ty(1, &ty, &p, oi);
-            self.line(format!(
-                "store {sty} {v}, ptr addrspace(1) {gp}, align {}",
-                n * e
-            ));
+            // Bitcast narrow 16-bit vectors (`<2 x bfloat>` -> `i32`, `<4 x bfloat>` -> `i64`)
+            // so NVPTX emits wide `STG.E` / `STG.E.64` instead of scalar `STG.E.U16`.
+            if e == 2 && (n == 2 || n == 4) {
+                let it = if n == 2 { "i32" } else { "i64" };
+                let w = self.tmp();
+                self.line(format!("{w} = bitcast {sty} {v} to {it}"));
+                self.line(format!(
+                    "store {it} {w}, ptr addrspace(1) {gp}, align {}",
+                    n * e
+                ));
+            } else {
+                self.line(format!(
+                    "store {sty} {v}, ptr addrspace(1) {gp}, align {}",
+                    n * e
+                ));
+            }
         }
     }
 

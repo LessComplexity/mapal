@@ -54,6 +54,10 @@ static int pinned_src(const void *h) {
  * the return: it takes the synchronous copy. */
 void mapal_gpu_h2d_async(uint64_t d, const void *h, uint64_t bytes) {
   load_module();
+  if (active_graph && !active_graph->closed_segment &&
+      ((active_graph->state == G_RECORD && active_graph->n_ops > 0) ||
+       (active_graph->state == G_REPLAY && active_graph->cursor > 0)))
+    graph_disable_and_flush();
   if (!(stage_buf && bytes <= STAGE_SLOT) && pinned_src(h)) {
     mapal_gpu_h2d(d, h, bytes);
     return;
@@ -92,6 +96,7 @@ void mapal_gpu_h2d_async(uint64_t d, const void *h, uint64_t bytes) {
 void mapal_gpu_h2d_on(uint32_t stream, uint64_t d, const void *h,
                       uint64_t bytes) {
   load_module();
+  graph_disable_and_flush();
   unsigned k = slot_of(stream);
   int staged = stage_buf && bytes <= STAGE_SLOT;
   if (!staged && pinned_src(h)) {
@@ -196,6 +201,7 @@ void mapal_gpu_launch_l2(uint64_t id, uint64_t a, uint64_t b, uint64_t out,
   cfg.attrs = &attr;
   cfg.numAttrs = 1;
   double t0 = now_ms();
+  graph_disable_and_flush();
   if (cuLaunchKernelEx(&cfg, fn, args, 0) != CUDA_SUCCESS) {
     if (trace)
       fprintf(stderr, "mapal_gpu_trace op=l2 refused: plain launches\n");

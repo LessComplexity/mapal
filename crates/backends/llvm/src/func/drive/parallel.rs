@@ -399,7 +399,15 @@ impl<'a> FnEmit<'a> {
                 // the second piece lets a lane that finished early take a late
                 // lane's (1024²: 0.50 against 0.93 ms at one piece a lane;
                 // 2048², 4096²: null).
-                (_, Some(_)) if kind == 1 => (profile.tile_i(), 2),
+                (_, Some(site)) if kind == 1 => {
+                    let ti = profile.tile_i();
+                    let q = if profile.vec_bytes >= 64 && !site.rows.is_multiple_of(ti) {
+                        2
+                    } else {
+                        ti
+                    };
+                    (q, 2)
+                }
                 (TaskKind::Split { site, .. }, _) => host
                     .tile_plan
                     .as_ref()

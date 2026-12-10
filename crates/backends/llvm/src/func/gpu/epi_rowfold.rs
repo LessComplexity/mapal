@@ -460,3 +460,403 @@ pub(super) fn rowfold_kernel_text(
          }}\n"
     )
 }
+
+/// A device keyed-extremum (`argmax` / `argmin`) kernel's id: FNV-1a over the
+/// site and profile. Named `mapal_tile_<id>` so `mapal_gpu_launch` finds it.
+pub(crate) fn argfold_id(site: &mapal_ir::ArgFoldSite, profile: &TargetProfile) -> u64 {
+    format!(
+        "argfold|k={}|base={}|ck={}|vt={:?}|it={:?}|vs={}|cmp={:?}|sf={}|sv={:?}|si={}|{}",
+        site.k,
+        site.a.base,
+        site.a.ck,
+        site.val_ty,
+        site.idx_ty,
+        site.val_slot,
+        site.cmp,
+        site.seed_first,
+        site.seed_val,
+        site.seed_idx,
+        profile.name
+    )
+    .bytes()
+    .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// Single-CTA block size for a keyed-extremum reduction: power-of-two warps up
+/// to 1024 threads, avoiding workspace allocations and extra kernel launches
+/// while hiding L2 latency across warps.
+pub(crate) fn argfold_grid(site: &mapal_ir::ArgFoldSite, profile: &TargetProfile) -> (u64, u64) {
+    let g = profile.gpu().expect("a device argfold has a GPU profile");
+    let max_t = g.max_threads_per_sm.min(1024);
+    let want = if site.val_ty == Ty::f32()
+        && site.a.ck == 1
+        && site.a.base.is_multiple_of(4)
+        && site.k >= 1024
+    {
+        (site.k / 4).next_power_of_two()
+    } else {
+        site.k.next_power_of_two()
+    };
+    let threads = want.clamp(g.warp.max(32), max_t);
+    (1, threads)
+}
+
+pub(super) fn argfold_entry(
+    s: &mapal_ir::ArgFoldSite,
+    profile: &TargetProfile,
+) -> (String, String) {
+    let name = kernel_name(argfold_id(s, profile));
+    let (gx, block) = argfold_grid(s, profile);
+    let text = format!(
+        "; mapal.plan kernel={name} kind=argfold k={} gx={gx} block={block}\n",
+        s.k
+    ) + &argfold_kernel_text(&name, s, profile);
+    (name, text)
+}
+
+/// Single-CTA vectorized warp-shuffle + SMEM-tree keyed-extremum kernel.
+/// Preserves exact tie-breaking (`Gt`/`Lt` keep lowest index, `Ge`/`Le` keep
+/// highest index) and writes `{ val, idx }` (or `{ idx, val }` per `val_slot`)
+/// to `%o`.
+pub(super) fn argfold_kernel_text(
+    name: &str,
+    s: &mapal_ir::ArgFoldSite,
+    profile: &TargetProfile,
+) -> String {
+    let (_, threads) = argfold_grid(s, profile);
+    let warps = threads / 32;
+    let vt = lower_ty(&s.val_ty).expect("argfold val_ty lowers");
+    let it = lower_ty(&s.idx_ty).expect("argfold idx_ty lowers");
+    let ve = elem_bytes_of(&s.val_ty);
+    let ie = elem_bytes_of(&s.idx_ty);
+    let is_flt = is_float(&s.val_ty);
+    let is_unsigned = matches!(s.val_ty, Ty::Int { signed: false, .. });
+    let out_align = ve.max(ie);
+    let (t0, t1, a0, a1) = if s.val_slot == 0 {
+        (&vt, &it, ve, ie)
+    } else {
+        (&it, &vt, ie, ve)
+    };
+    let out_ty = format!("{{ {t0}, {t1} }}");
+
+    let better = |cv: &str, ci: &str, bv: &str, bi: &str, tag: &str| -> String {
+        let tie_pred = match s.cmp {
+            Operation::Gt | Operation::Lt => "slt",
+            _ => "sgt",
+        };
+        if is_flt {
+            let vpred = match s.cmp {
+                Operation::Gt | Operation::Ge => "ogt",
+                _ => "olt",
+            };
+            format!(
+                "  %gt_{tag} = fcmp {vpred} {vt} {cv}, {bv}\n\
+                 \x20 %eq_{tag} = fcmp oeq {vt} {cv}, {bv}\n\
+                 \x20 %ti_{tag} = icmp {tie_pred} {it} {ci}, {bi}\n\
+                 \x20 %te_{tag} = and i1 %eq_{tag}, %ti_{tag}\n\
+                 \x20 %b_{tag} = or i1 %gt_{tag}, %te_{tag}\n"
+            )
+        } else {
+            let vpred = match (s.cmp, is_unsigned) {
+                (Operation::Gt | Operation::Ge, false) => "sgt",
+                (Operation::Gt | Operation::Ge, true) => "ugt",
+                (_, false) => "slt",
+                (_, true) => "ult",
+            };
+            format!(
+                "  %gt_{tag} = icmp {vpred} {vt} {cv}, {bv}\n\
+                 \x20 %eq_{tag} = icmp eq {vt} {cv}, {bv}\n\
+                 \x20 %ti_{tag} = icmp {tie_pred} {it} {ci}, {bi}\n\
+                 \x20 %te_{tag} = and i1 %eq_{tag}, %ti_{tag}\n\
+                 \x20 %b_{tag} = or i1 %gt_{tag}, %te_{tag}\n"
+            )
+        }
+    };
+
+    let shfl = |ty: &str, val: &str, off: u64, dst: &str| -> String {
+        match ty {
+            "float" => format!(
+                "  {dst} = call float @llvm.nvvm.shfl.sync.bfly.f32(i32 -1, float {val}, i32 {off}, i32 31)\n"
+            ),
+            "i32" => format!(
+                "  {dst} = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 {val}, i32 {off}, i32 31)\n"
+            ),
+            "i64" => format!(
+                "  {dst}_lo = trunc i64 {val} to i32\n\
+                 \x20 {dst}_sh = lshr i64 {val}, 32\n\
+                 \x20 {dst}_hi = trunc i64 {dst}_sh to i32\n\
+                 \x20 {dst}_slo = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 {dst}_lo, i32 {off}, i32 31)\n\
+                 \x20 {dst}_shi = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 {dst}_hi, i32 {off}, i32 31)\n\
+                 \x20 {dst}_zlo = zext i32 {dst}_slo to i64\n\
+                 \x20 {dst}_zhi = zext i32 {dst}_shi to i64\n\
+                 \x20 {dst}_s64 = shl i64 {dst}_zhi, 32\n\
+                 \x20 {dst} = or i64 {dst}_zlo, {dst}_s64\n"
+            ),
+            "double" => format!(
+                "  {dst}_bits = bitcast double {val} to i64\n\
+                 \x20 {dst}_lo = trunc i64 {dst}_bits to i32\n\
+                 \x20 {dst}_sh = lshr i64 {dst}_bits, 32\n\
+                 \x20 {dst}_hi = trunc i64 {dst}_sh to i32\n\
+                 \x20 {dst}_slo = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 {dst}_lo, i32 {off}, i32 31)\n\
+                 \x20 {dst}_shi = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 {dst}_hi, i32 {off}, i32 31)\n\
+                 \x20 {dst}_zlo = zext i32 {dst}_slo to i64\n\
+                 \x20 {dst}_zhi = zext i32 {dst}_shi to i64\n\
+                 \x20 {dst}_s64 = shl i64 {dst}_zhi, 32\n\
+                 \x20 {dst}_u64 = or i64 {dst}_zlo, {dst}_s64\n\
+                 \x20 {dst} = bitcast i64 {dst}_u64 to double\n"
+            ),
+            _ => unreachable!("unsupported argfold shuffle type {ty}"),
+        }
+    };
+
+    let mut out = String::new();
+    if warps > 1 {
+        out.push_str(&format!(
+            "@{name}.sv = internal addrspace(3) global [{warps} x {vt}] undef, align {ve}\n\
+             @{name}.si = internal addrspace(3) global [{warps} x {it}] undef, align {ie}\n"
+        ));
+    }
+
+    let seed_init = if s.seed_first {
+        format!(
+            "  %sp0 = getelementptr inbounds {vt}, ptr addrspace(1) %a, i64 {}\n\
+             \x20 %bv0 = load {vt}, ptr addrspace(1) %sp0, align {ve}\n",
+            s.a.base
+        )
+    } else {
+        let lit = const_literal(s.seed_val.as_ref().expect("constant argfold seed"));
+        format!("  %bv0 = select i1 true, {vt} {lit}, {vt} {lit}\n")
+    };
+    let bi0 = s.seed_idx;
+
+    let use_vec4 =
+        s.val_ty == Ty::f32() && s.a.ck == 1 && s.a.base.is_multiple_of(4) && s.k >= 1024;
+
+    let mut scan = String::new();
+    let (after_v, after_i) = if use_vec4 {
+        let n_vec = s.k / 4;
+        let v_end = n_vec * 4;
+        scan.push_str(&format!(
+            "  %v_in = icmp ult i64 %t64, {n_vec}\n\
+             \x20 br i1 %v_in, label %vloop, label %vdone\n\
+             vloop:\n\
+             \x20 %vi = phi i64 [%t64, %entry], [%vin, %vloop]\n\
+             \x20 %vbv = phi {vt} [%bv0, %entry], [%vbv3, %vloop]\n\
+             \x20 %vbi = phi {it} [{bi0}, %entry], [%vbi3, %vloop]\n\
+             \x20 %vi4 = shl i64 %vi, 2\n\
+             \x20 %voff = add i64 %vi4, {base}\n\
+             \x20 %vp = getelementptr inbounds float, ptr addrspace(1) %a, i64 %voff\n\
+             \x20 %vec = load <4 x float>, ptr addrspace(1) %vp, align 16\n",
+            base = s.a.base
+        ));
+        let mut prev_v = "%vbv".to_string();
+        let mut prev_i = "%vbi".to_string();
+        for lane in 0..4u64 {
+            let e_v = format!("%ve{lane}");
+            let i64_l = format!("%vi64_{lane}");
+            let i_l = format!("%vii_{lane}");
+            let next_v = format!("%vbv{lane}");
+            let next_i = format!("%vbi{lane}");
+            scan.push_str(&format!(
+                "  {e_v} = extractelement <4 x float> %vec, i32 {lane}\n"
+            ));
+            if lane == 0 {
+                scan.push_str(&format!("  {i64_l} = add i64 %vi4, 0\n"));
+            } else {
+                scan.push_str(&format!("  {i64_l} = add i64 %vi4, {lane}\n"));
+            }
+            if it == "i32" {
+                scan.push_str(&format!("  {i_l} = trunc i64 {i64_l} to i32\n"));
+            } else {
+                scan.push_str(&format!("  {i_l} = add i64 {i64_l}, 0\n"));
+            }
+            scan.push_str(&better(&e_v, &i_l, &prev_v, &prev_i, &format!("v{lane}")));
+            scan.push_str(&format!(
+                "  {next_v} = select i1 %b_v{lane}, {vt} {e_v}, {vt} {prev_v}\n\
+                 \x20 {next_i} = select i1 %b_v{lane}, {it} {i_l}, {it} {prev_i}\n"
+            ));
+            prev_v = next_v;
+            prev_i = next_i;
+        }
+        scan.push_str(&format!(
+            "  %vin = add i64 %vi, {threads}\n\
+             \x20 %vfin = icmp uge i64 %vin, {n_vec}\n\
+             \x20 br i1 %vfin, label %vdone, label %vloop\n\
+             vdone:\n\
+             \x20 %bv_v = phi {vt} [%bv0, %entry], [%vbv3, %vloop]\n\
+             \x20 %bi_v = phi {it} [{bi0}, %entry], [%vbi3, %vloop]\n"
+        ));
+        if v_end < s.k {
+            scan.push_str(&format!(
+                "  %ti0 = add i64 %t64, {v_end}\n\
+                 \x20 %t_in = icmp ult i64 %ti0, {k}\n\
+                 \x20 br i1 %t_in, label %tloop, label %tdone\n\
+                 tloop:\n\
+                 \x20 %tk = phi i64 [%ti0, %vdone], [%tkn, %tloop]\n\
+                 \x20 %tbv = phi {vt} [%bv_v, %vdone], [%tbvn, %tloop]\n\
+                 \x20 %tbi = phi {it} [%bi_v, %vdone], [%tbin, %tloop]\n\
+                 \x20 %toff = add i64 %tk, {base}\n\
+                 \x20 %tp = getelementptr inbounds {vt}, ptr addrspace(1) %a, i64 %toff\n\
+                 \x20 %tv = load {vt}, ptr addrspace(1) %tp, align {ve}\n",
+                k = s.k,
+                base = s.a.base
+            ));
+            if it == "i32" {
+                scan.push_str("  %tki = trunc i64 %tk to i32\n");
+            } else {
+                scan.push_str("  %tki = add i64 %tk, 0\n");
+            }
+            scan.push_str(&better("%tv", "%tki", "%tbv", "%tbi", "tail"));
+            scan.push_str(&format!(
+                "  %tbvn = select i1 %b_tail, {vt} %tv, {vt} %tbv\n\
+                 \x20 %tbin = select i1 %b_tail, {it} %tki, {it} %tbi\n\
+                 \x20 %tkn = add i64 %tk, {threads}\n\
+                 \x20 %tfin = icmp uge i64 %tkn, {k}\n\
+                 \x20 br i1 %tfin, label %tdone, label %tloop\n\
+                 tdone:\n\
+                 \x20 %rv0 = phi {vt} [%bv_v, %vdone], [%tbvn, %tloop]\n\
+                 \x20 %ri0 = phi {it} [%bi_v, %vdone], [%tbin, %tloop]\n",
+                k = s.k
+            ));
+            ("%rv0".to_string(), "%ri0".to_string())
+        } else {
+            ("%bv_v".to_string(), "%bi_v".to_string())
+        }
+    } else {
+        scan.push_str(&format!(
+            "  %s_in = icmp ult i64 %t64, {k}\n\
+             \x20 br i1 %s_in, label %sloop, label %sdone\n\
+             sloop:\n\
+             \x20 %sk = phi i64 [%t64, %entry], [%skn, %sloop]\n\
+             \x20 %sbv = phi {vt} [%bv0, %entry], [%sbvn, %sloop]\n\
+             \x20 %sbi = phi {it} [{bi0}, %entry], [%sbin, %sloop]\n\
+             \x20 %skm = mul i64 %sk, {ck}\n\
+             \x20 %soff = add i64 %skm, {base}\n\
+             \x20 %sp = getelementptr inbounds {vt}, ptr addrspace(1) %a, i64 %soff\n\
+             \x20 %sv = load {vt}, ptr addrspace(1) %sp, align {ve}\n",
+            k = s.k,
+            ck = s.a.ck,
+            base = s.a.base
+        ));
+        if it == "i32" {
+            scan.push_str("  %ski = trunc i64 %sk to i32\n");
+        } else {
+            scan.push_str("  %ski = add i64 %sk, 0\n");
+        }
+        scan.push_str(&better("%sv", "%ski", "%sbv", "%sbi", "sc"));
+        scan.push_str(&format!(
+            "  %sbvn = select i1 %b_sc, {vt} %sv, {vt} %sbv\n\
+             \x20 %sbin = select i1 %b_sc, {it} %ski, {it} %sbi\n\
+             \x20 %skn = add i64 %sk, {threads}\n\
+             \x20 %sfin = icmp uge i64 %skn, {k}\n\
+             \x20 br i1 %sfin, label %sdone, label %sloop\n\
+             sdone:\n\
+             \x20 %rv0 = phi {vt} [%bv0, %entry], [%sbvn, %sloop]\n\
+             \x20 %ri0 = phi {it} [{bi0}, %entry], [%sbin, %sloop]\n",
+            k = s.k
+        ));
+        ("%rv0".to_string(), "%ri0".to_string())
+    };
+
+    let mut reduce = String::new();
+    let mut cur_v = after_v;
+    let mut cur_i = after_i;
+    for off in [16u64, 8, 4, 2, 1] {
+        let sh_v = format!("%wv{off}");
+        let sh_i = format!("%wi{off}");
+        let nv = format!("%wcv{off}");
+        let ni = format!("%wci{off}");
+        reduce.push_str(&shfl(&vt, &cur_v, off, &sh_v));
+        reduce.push_str(&shfl(&it, &cur_i, off, &sh_i));
+        reduce.push_str(&better(&sh_v, &sh_i, &cur_v, &cur_i, &format!("w{off}")));
+        reduce.push_str(&format!(
+            "  {nv} = select i1 %b_w{off}, {vt} {sh_v}, {vt} {cur_v}\n\
+             \x20 {ni} = select i1 %b_w{off}, {it} {sh_i}, {it} {cur_i}\n"
+        ));
+        cur_v = nv;
+        cur_i = ni;
+    }
+
+    let (fin_v, fin_i) = if warps > 1 {
+        reduce.push_str(&format!(
+            "  %lane = and i32 %tid, 31\n\
+             \x20 %wid = lshr i32 %tid, 5\n\
+             \x20 %is_l0 = icmp eq i32 %lane, 0\n\
+             \x20 br i1 %is_l0, label %wstore, label %wsync\n\
+             wstore:\n\
+             \x20 %wid64 = zext i32 %wid to i64\n\
+             \x20 %svp = getelementptr inbounds [{warps} x {vt}], ptr addrspace(3) @{name}.sv, i64 0, i64 %wid64\n\
+             \x20 store {vt} {cur_v}, ptr addrspace(3) %svp, align {ve}\n\
+             \x20 %sip = getelementptr inbounds [{warps} x {it}], ptr addrspace(3) @{name}.si, i64 0, i64 %wid64\n\
+             \x20 store {it} {cur_i}, ptr addrspace(3) %sip, align {ie}\n\
+             \x20 br label %wsync\n\
+             wsync:\n\
+             \x20 call void @llvm.nvvm.barrier0()\n\
+             \x20 %is_w0 = icmp eq i32 %wid, 0\n\
+             \x20 br i1 %is_w0, label %w0red, label %done\n\
+             w0red:\n\
+             \x20 %in_w = icmp ult i32 %lane, {warps}\n\
+             \x20 %lidx = select i1 %in_w, i32 %lane, i32 0\n\
+             \x20 %lidx64 = zext i32 %lidx to i64\n\
+             \x20 %fvp = getelementptr inbounds [{warps} x {vt}], ptr addrspace(3) @{name}.sv, i64 0, i64 %lidx64\n\
+             \x20 %fv0 = load {vt}, ptr addrspace(3) %fvp, align {ve}\n\
+             \x20 %fip = getelementptr inbounds [{warps} x {it}], ptr addrspace(3) @{name}.si, i64 0, i64 %lidx64\n\
+             \x20 %fi0 = load {it}, ptr addrspace(3) %fip, align {ie}\n"
+        ));
+        let mut fv = "%fv0".to_string();
+        let mut fi = "%fi0".to_string();
+        let mut off = warps / 2;
+        while off >= 1 {
+            let sh_v = format!("%fv_s{off}");
+            let sh_i = format!("%fi_s{off}");
+            let nv = format!("%fv_c{off}");
+            let ni = format!("%fi_c{off}");
+            reduce.push_str(&shfl(&vt, &fv, off, &sh_v));
+            reduce.push_str(&shfl(&it, &fi, off, &sh_i));
+            reduce.push_str(&better(&sh_v, &sh_i, &fv, &fi, &format!("f{off}")));
+            reduce.push_str(&format!(
+                "  {nv} = select i1 %b_f{off}, {vt} {sh_v}, {vt} {fv}\n\
+                 \x20 {ni} = select i1 %b_f{off}, {it} {sh_i}, {it} {fi}\n"
+            ));
+            fv = nv;
+            fi = ni;
+            off /= 2;
+        }
+        (fv, fi)
+    } else {
+        (cur_v, cur_i)
+    };
+
+    let (f0, f1) = if s.val_slot == 0 {
+        (&fin_v, &fin_i)
+    } else {
+        (&fin_i, &fin_v)
+    };
+
+    out.push_str(&format!(
+        "define ptx_kernel void @{name}(\
+         ptr addrspace(1) noalias readonly align {ve} %a, \
+         ptr addrspace(1) noalias readonly align {ve} %b, \
+         ptr addrspace(1) noalias align {out_align} %o) \"nvvm.maxntid\"=\"{threads}\" {{\n\
+         entry:\n\
+         \x20 %tid = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+         \x20 %t64 = zext i32 %tid to i64\n\
+         {seed_init}\
+         {scan}\
+         {reduce}\
+         \x20 %is_t0 = icmp eq i32 %tid, 0\n\
+         \x20 br i1 %is_t0, label %st, label %done\n\
+         st:\n\
+         \x20 %p0 = getelementptr inbounds {out_ty}, ptr addrspace(1) %o, i32 0, i32 0\n\
+         \x20 store {t0} {f0}, ptr addrspace(1) %p0, align {a0}\n\
+         \x20 %p1 = getelementptr inbounds {out_ty}, ptr addrspace(1) %o, i32 0, i32 1\n\
+         \x20 store {t1} {f1}, ptr addrspace(1) %p1, align {a1}\n\
+         \x20 br label %done\n\
+         done:\n\
+         \x20 ret void\n\
+         }}\n"
+    ));
+    out
+}

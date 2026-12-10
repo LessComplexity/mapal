@@ -543,6 +543,12 @@ impl TargetProfile {
         // f32 panel of a 16-bit product: `a` pairs (row g, k 2t..2t+1) as one
         // `LDS.64`, `b` words (k 2t + j, n g).
         // An `n × k` panel (`bt`) is read like `a`'s.
+        // Zero-padding XOR swizzle for 16-bit narrow SMEM panels whose row
+        // width is a power of two >= 32 elements (>= 64 B, 4+ 16-byte chunks):
+        // used strictly when padding would overflow `share` at that `(bk, stages)`,
+        // unlocking deeper `bk` / more stages without adding address registers
+        // when padded SMEM already fits.
+        let swizzle16 = |cols: u64| cols >= 32 && cols.is_power_of_two();
         let pad_kn = match (fmt, eb) {
             (MmaFmt::Tf32, _) => conflict_free_pad(bn, |l| (l % 4, l / 4)),
             (_, 4) => conflict_free_pad(bn, |l| (2 * (l % 4), l / 4)),
@@ -561,7 +567,7 @@ impl TargetProfile {
                 (true, 4) => pair_pad(bk)?,
                 (true, _) => ldmatrix_pad(bk),
             };
-            let geom = GpuMmaTile {
+            let padded = GpuMmaTile {
                 mt,
                 nt,
                 warps_x,
@@ -577,17 +583,43 @@ impl TargetProfile {
                 bt,
                 split: None,
             };
+            let swz_a = fmt != MmaFmt::Tf32 && ea == 2 && swizzle16(bk);
+            let swz_b = fmt != MmaFmt::Tf32 && eb == 2 && swizzle16(if bt { bk } else { bn });
+            let swizzled = GpuMmaTile {
+                pad_a: if swz_a { 0 } else { pad_a },
+                pad_b: if swz_b { 0 } else { pad_b },
+                ..padded
+            };
+            let stages_of = |g: GpuMmaTile| -> u64 {
+                if g.smem_bytes() > share {
+                    return 0;
+                }
+                let mut s = (share / g.stage_bytes()).min(k / bk).max(2);
+                if g.pad_a == 0 && g.pad_b == 0 && !(k / bk).is_multiple_of(s) {
+                    s = (1u64 << s.ilog2()).max(2);
+                }
+                s
+            };
+            let sp = stages_of(padded);
+            let ss = if swz_a || swz_b {
+                stages_of(swizzled)
+            } else {
+                0
+            };
+            let (geom, stages) = if ss > sp {
+                (swizzled, ss)
+            } else if sp > 0 {
+                (padded, sp)
+            } else {
+                break;
+            };
             // Whole 16-byte copies per thread, each panel row 16-byte aligned.
             let (la, lb) = (GPU_VEC_BYTES / ea, GPU_VEC_BYTES / eb);
             let whole = (bm * bk / la).is_multiple_of(threads)
                 && (bk * bn / lb).is_multiple_of(threads)
                 && (geom.lda() * ea).is_multiple_of(GPU_VEC_BYTES)
                 && (geom.ldb() * eb).is_multiple_of(GPU_VEC_BYTES);
-            if geom.smem_bytes() > share {
-                break;
-            }
             if k.is_multiple_of(bk) && whole {
-                let stages = (share / geom.stage_bytes()).min(k / bk).max(2);
                 cands.push(GpuMmaTile { stages, ..geom });
             }
             bk *= 2;

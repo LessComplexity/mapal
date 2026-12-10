@@ -73,6 +73,10 @@ static int arena_member(uint64_t *slot) {
 }
 
 void mapal_gpu_h2d(uint64_t d, const void *h, uint64_t bytes) {
+  if (active_graph && !active_graph->closed_segment &&
+      ((active_graph->state == G_RECORD && active_graph->n_ops > 0) ||
+       (active_graph->state == G_REPLAY && active_graph->cursor > 0)))
+    graph_disable_and_flush();
   double t0 = now_ms();
   CK(cuMemcpyHtoD((CUdeviceptr)d, h, bytes));
   legacy_ops++;
@@ -92,6 +96,7 @@ void mapal_gpu_h2d(uint64_t d, const void *h, uint64_t bytes) {
 void mapal_gpu_copy2d(uint64_t dst, uint64_t dpitch, uint64_t src,
                       uint64_t spitch, uint64_t width, uint64_t height) {
   load_module();
+  graph_disable_and_flush();
   double t0 = now_ms();
   CUDA_MEMCPY2D c;
   memset(&c, 0, sizeof c);
@@ -150,6 +155,7 @@ static void trap_poll(void);
  * computes on the element a trapped read stands in for (a loop whose exit
  * reads it may never end; the oracle stopped at the read). */
 void mapal_gpu_d2h(void *h, uint64_t d, uint64_t off, uint64_t bytes) {
+  graph_flush();
   double t0 = now_ms();
   CK(cuMemcpyDtoH(h, (CUdeviceptr)(d + off), bytes));
   last_kernel[0] = 0;

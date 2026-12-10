@@ -108,6 +108,29 @@ impl Kernel<'_> {
             false => 1,
         };
 
+        // Zero-padding XOR swizzle (`pad == 0` on 16-bit narrow SMEM panels):
+        // for a row of `cols >= 32` (power of 2) 2-byte elements (`chunks = cols / 8`),
+        // chunk `c` on row `r` maps to `c ^ ((r >> 1) & 3)` when `cols == 32`
+        // (64 B/row) or `c ^ (r & 7)` when `cols >= 64` (>= 128 B/row).
+        let swz_a = ea == 2 && g.pad_a == 0;
+        let swz_b = eb == 2 && g.pad_b == 0;
+        let swizzle_chunk = |k: &mut Self, r: &str, c: &str, row_elems: u64| -> String {
+            let mask = if row_elems == 32 {
+                let rs = k.tmp();
+                k.line(format!("{rs} = lshr i64 {r}, 1"));
+                let m = k.tmp();
+                k.line(format!("{m} = and i64 {rs}, 3"));
+                m
+            } else {
+                let m = k.tmp();
+                k.line(format!("{m} = and i64 {r}, 7"));
+                m
+            };
+            let x = k.tmp();
+            k.line(format!("{x} = xor i64 {c}, {mask}"));
+            x
+        };
+
         // cp.async: (is_a, global element index at k0 = 0, shared byte in
         // stage 0), one per 16-byte chunk this thread copies, A then B.
         let mut copies: Vec<(bool, String, String)> = Vec::new();
@@ -123,7 +146,13 @@ impl Kernel<'_> {
             let gsrc = self.op("add", &g0, s.a.base);
             let gsrc = self.at_z(gsrc, kext * s.a.ck);
             let sr = self.op("mul", &r, lda);
-            let se = self.op("add", &sr, &kc);
+            let sc = if swz_a {
+                let sw = swizzle_chunk(self, &r, &kc0, bk);
+                self.op("mul", &sw, la)
+            } else {
+                kc
+            };
+            let se = self.op("add", &sr, &sc);
             copies.push((true, gsrc, self.op("mul", &se, ea)));
         }
         for p in 0..bk * bn / lb / threads {
@@ -145,7 +174,14 @@ impl Kernel<'_> {
             let gsrc = self.op("add", &g0, s.b.base);
             let gsrc = self.at_z(gsrc, kext * s.b.ck);
             let sk = self.op("mul", &r, ldb);
-            let sn = self.op("add", &sk, &cc);
+            let sc = if swz_b {
+                let row_elems = if g.bt { bk } else { bn };
+                let sw = swizzle_chunk(self, &r, &c0, row_elems);
+                self.op("mul", &sw, lb)
+            } else {
+                cc
+            };
+            let sn = self.op("add", &sk, &sc);
             let sb = self.op("mul", &sn, eb);
             copies.push((false, gsrc, self.op("add", &sb, ab)));
         }
@@ -172,7 +208,8 @@ impl Kernel<'_> {
         // `mma-walk`: the piece's first `stages − 1` panels, each where the
         // piece has it (a piece may hold fewer panels than the ring), after
         // every warp has read the previous piece's last stage.
-        let (pre, p0, p1) = match &seg {
+        let use_ring = !g.stages.is_power_of_two();
+        let (pre, p0, p1, c0_st, n0_st) = match &seg {
             Some(sg) => {
                 self.line("call void @llvm.nvvm.barrier0()");
                 let mut pre = "seg".to_string();
@@ -189,7 +226,15 @@ impl Kernel<'_> {
                     self.line("call void @llvm.nvvm.cp.async.commit.group()");
                     pre = format!("pro{st}j");
                 }
-                (pre, sg.p0.clone(), sg.p1.clone())
+                let (cs0, ns0) = if use_ring {
+                    let c = self.op("urem", &sg.p0, g.stages);
+                    let pn0 = self.op("add", &sg.p0, g.stages - 1);
+                    let n = self.op("urem", &pn0, g.stages);
+                    (c, n)
+                } else {
+                    (String::new(), String::new())
+                };
+                (pre, sg.p0.clone(), sg.p1.clone(), cs0, ns0)
             }
             None => {
                 for st in 0..(g.stages - 1).min(nk) {
@@ -199,7 +244,13 @@ impl Kernel<'_> {
                 for _ in nk..g.stages - 1 {
                     self.line("call void @llvm.nvvm.cp.async.commit.group()");
                 }
-                ("entry".to_string(), "0".to_string(), nk.to_string())
+                (
+                    "entry".to_string(),
+                    "0".to_string(),
+                    nk.to_string(),
+                    "0".to_string(),
+                    (g.stages - 1).to_string(),
+                )
             }
         };
         // Per-thread fragment origins inside a stage, in bytes. `ldmatrix`:
@@ -262,11 +313,77 @@ impl Kernel<'_> {
             let o = self.op("mul", &o, 4);
             self.op("add", &o, ab)
         };
+        // Precomputed swizzled fragment origins in stage 0 (loop-invariant: zero
+        // XORs inside the inner `K`-loop!).
+        let a_swz_orgs: Vec<String> = if swz_a {
+            let r = self.op("mul", &qr, 8);
+            let r = self.op("add", &r, &i8l);
+            let r = self.op("add", &r, &wrow);
+            let row_b = self.op("mul", &r, lda * 2);
+            (0..bk / mk)
+                .map(|kk| {
+                    let c = self.op("add", &qk, 2 * kk);
+                    let sw = swizzle_chunk(self, &i8l, &c, bk);
+                    let cb = self.op("mul", &sw, 16);
+                    self.op("add", &row_b, &cb)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let b_swz_orgs: Vec<String> = if swz_b && g.bt {
+            let n = self.op("mul", &qk, MMA_N);
+            let n = self.op("add", &n, &i8l);
+            let n = self.op("add", &n, &wcol);
+            let row_b = self.op("mul", &n, ldb * 2);
+            let row_b = self.op("add", &row_b, ab);
+            (0..bk / mk)
+                .map(|kk| {
+                    let c = self.op("add", &qr, 2 * kk);
+                    let sw = swizzle_chunk(self, &i8l, &c, bk);
+                    let cb = self.op("mul", &sw, 16);
+                    self.op("add", &row_b, &cb)
+                })
+                .collect()
+        } else if swz_b && !g.bt {
+            let kr = self.op("mul", &qr, 8);
+            let kr = self.op("add", &kr, &i8l);
+            let row_b = self.op("mul", &kr, ldb * 2);
+            let row_b = self.op("add", &row_b, ab);
+            let wc_ch = self.op("udiv", &wcol, 8);
+            let mut out = Vec::new();
+            let mut ni = 0u64;
+            while ni < nt as u64 {
+                let pair = ni + 1 < nt as u64;
+                let c0 = self.op("add", &wc_ch, ni);
+                let c = if pair { self.op("add", &c0, &qk) } else { c0 };
+                let sw = swizzle_chunk(self, &i8l, &c, bn);
+                let cb = self.op("mul", &sw, 16);
+                out.push(self.op("add", &row_b, &cb));
+                ni += if pair { 2 } else { 1 };
+            }
+            out
+        } else {
+            Vec::new()
+        };
         self.line("br label %kt");
 
         self.out.push_str("kt:\n");
         let (it, itn) = (self.tmp(), self.tmp());
         self.line(format!("{it} = phi i64 [{p0}, %{pre}], [{itn}, %issued]"));
+        let ring_phis = if use_ring {
+            let (cst, cstn) = (self.tmp(), self.tmp());
+            let (nst, nstn) = (self.tmp(), self.tmp());
+            self.line(format!(
+                "{cst} = phi i64 [{c0_st}, %{pre}], [{cstn}, %issued]"
+            ));
+            self.line(format!(
+                "{nst} = phi i64 [{n0_st}, %{pre}], [{nstn}, %issued]"
+            ));
+            Some((cst, cstn, nst, nstn))
+        } else {
+            None
+        };
         self.line(format!(
             "call void @llvm.nvvm.cp.async.wait.group(i32 {})",
             g.stages - 2
@@ -277,15 +394,30 @@ impl Kernel<'_> {
         self.line(format!("{more} = icmp ult i64 {nxt}, {p1}"));
         self.line(format!("br i1 {more}, label %issue, label %issued"));
         self.out.push_str("issue:\n");
-        let nst = self.op("urem", &nxt, g.stages);
-        issue(self, &nxt, &nst);
+        let nst_val = match &ring_phis {
+            Some((_, _, nst, _)) => nst.clone(),
+            None => self.op("urem", &nxt, g.stages),
+        };
+        issue(self, &nxt, &nst_val);
         self.line("br label %issued");
         self.out.push_str("issued:\n");
         self.line("call void @llvm.nvvm.cp.async.commit.group()");
-        let cst = self.op("urem", &it, g.stages);
-        let cbase = self.op("mul", &cst, stage_bytes);
+        let cst_val = match &ring_phis {
+            Some((cst, _, _, _)) => cst.clone(),
+            None => self.op("urem", &it, g.stages),
+        };
+        let cbase = self.op("mul", &cst_val, stage_bytes);
         let a_base = self.op("add", &cbase, &a_org);
         let b_base = self.op("add", &cbase, &b_org);
+        // Hoist `cbase + swz_org` out of the inner `mi` / `kk` loops.
+        let a_swz_bases: Vec<String> = a_swz_orgs
+            .iter()
+            .map(|o| self.op("add", &cbase, o))
+            .collect();
+        let b_swz_bases: Vec<String> = b_swz_orgs
+            .iter()
+            .map(|o| self.op("add", &cbase, o))
+            .collect();
         // `ldmatrix` of `n` b16 matrices at shared byte `base + off`.
         let ldsm = |k: &mut Self, base: &str, off: u64, n: usize, trans: bool| -> Vec<String> {
             let i = k.op("add", base, off);
@@ -350,7 +482,17 @@ impl Kernel<'_> {
             let mut af: Vec<Vec<[String; 4]>> = Vec::new();
             for mi in 0..mt as u64 {
                 if ea == 2 {
-                    let f = ldsm(self, &a_base, (mi * MMA_M * lda + k16) * 2, 4, false);
+                    let f = if swz_a {
+                        ldsm(
+                            self,
+                            &a_swz_bases[kk as usize],
+                            mi * MMA_M * lda * 2,
+                            4,
+                            false,
+                        )
+                    } else {
+                        ldsm(self, &a_base, (mi * MMA_M * lda + k16) * 2, 4, false)
+                    };
                     af.push(vec![[
                         f[0].clone(),
                         f[1].clone(),
@@ -418,7 +560,16 @@ impl Kernel<'_> {
                 }
                 if eb == 2 {
                     let pair = ni + 1 < nt as u64;
-                    let f = ldsm(self, &b_base, off * 2, if pair { 4 } else { 2 }, !g.bt);
+                    let f = if swz_b {
+                        let (base, byte_off) = if g.bt {
+                            (&b_swz_bases[kk as usize], ni * MMA_N * ldb * 2)
+                        } else {
+                            (&b_swz_bases[(ni / 2) as usize], k16 * ldb * 2)
+                        };
+                        ldsm(self, base, byte_off, if pair { 4 } else { 2 }, !g.bt)
+                    } else {
+                        ldsm(self, &b_base, off * 2, if pair { 4 } else { 2 }, !g.bt)
+                    };
                     bf.push(vec![[f[0].clone(), f[1].clone()]]);
                     if pair {
                         bf.push(vec![[f[2].clone(), f[3].clone()]]);
@@ -496,6 +647,16 @@ impl Kernel<'_> {
             self.or_guards(flag, &infs);
         }
         self.line(format!("{itn} = add i64 {it}, 1"));
+        if let Some((cst, cstn, nst, nstn)) = &ring_phis {
+            let ring_step = |k: &mut Self, cur: &str, out: &str| {
+                let plus = k.op("add", cur, 1);
+                let wrap = k.tmp();
+                k.line(format!("{wrap} = icmp eq i64 {plus}, {}", g.stages));
+                k.line(format!("{out} = select i1 {wrap}, i64 0, i64 {plus}"));
+            };
+            ring_step(self, cst, cstn);
+            ring_step(self, nst, nstn);
+        }
         let fin = self.tmp();
         self.line(format!("{fin} = icmp eq i64 {itn}, {p1}"));
         self.line(format!("br i1 {fin}, label %done, label %kt"));

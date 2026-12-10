@@ -136,6 +136,7 @@ pub(crate) struct DeltaUp {
 pub(crate) enum DevSite {
     Tile(TileSite),
     RowFold(super::rowfold::RowFold),
+    ArgFold(mapal_ir::ArgFoldSite),
 }
 
 impl DevSite {
@@ -148,6 +149,7 @@ impl DevSite {
                 r
             }
             DevSite::RowFold(r) => vec![r.site.a.slot],
+            DevSite::ArgFold(af) => vec![af.a.slot],
         }
     }
 }
@@ -304,6 +306,10 @@ pub(crate) struct Cell {
     /// (`CellSite::traps`): its device variant records the trap, and the
     /// launch arms the next checkpoint's read of it.
     pub trap: bool,
+    /// Vectorized 1D elementwise cells per thread (`1` or `4`): when `4`, each
+    /// thread evaluates 4 contiguous cells (`LDG.128`/`STG.128` or `STG.64` for
+    /// 16-bit narrow outputs) while still filling all SMs (`n >= 4 * sms * 256`).
+    pub vec: u64,
 }
 
 /// caching-memory `retain-cell`: a loop's cell whose output differs from its
@@ -398,6 +404,8 @@ pub(crate) struct ResidentPlan {
     pub delta: SecondaryMap<ObjectId, DeltaUp>,
     /// Row folds run on the device (S54 `rowfold`).
     pub rowfold: SecondaryMap<MorphismId, super::rowfold::RowFold>,
+    /// Keyed-extremum (`argmax` / `argmin`) whole folds run on the device.
+    pub argfold: SecondaryMap<MorphismId, mapal_ir::ArgFoldSite>,
     /// Per-cell maps run as their own device kernels (`devmap`).
     pub cells: SecondaryMap<MorphismId, Cell>,
     /// S54 `streams` (R7): each straight-line device site's chain (its stream,

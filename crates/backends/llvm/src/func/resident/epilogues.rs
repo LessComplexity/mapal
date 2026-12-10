@@ -116,7 +116,10 @@ impl<'a> FnEmit<'a> {
                         || !self.one_epoch(&[s, mc])
                         || region.get(mc) != Some(&rs)
                         || cell.extent != n
-                        || !is_float(array_elem(&self.obj_ty(morph.target)))
+                        || !matches!(
+                            array_elem(&self.obj_ty(morph.target)),
+                            Ty::Float { .. } | Ty::Narrow(_)
+                        )
                         || !self.device_leaf(body)
                     {
                         return None;

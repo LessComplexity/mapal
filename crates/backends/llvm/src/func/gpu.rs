@@ -433,10 +433,10 @@ use self::combine_plan::{
 pub(crate) use self::device_text::device_module;
 use self::device_text::{Arith, kernel, kernel_text, reduce_kernel_text};
 pub(crate) use self::epi_rowfold::{
-    EpiArg, EpiCall, EpiKernel, EpiSite, GenKernel, cell_id, gen_id, kernel_name, rowfold_grid,
-    rowfold_id, rowfold_lanes, warp_lanes,
+    EpiArg, EpiCall, EpiKernel, EpiSite, GenKernel, argfold_grid, argfold_id, cell_id, gen_id,
+    kernel_name, rowfold_grid, rowfold_id, rowfold_lanes, warp_lanes,
 };
-use self::epi_rowfold::{gen_kernel_text, rowfold_entry};
+use self::epi_rowfold::{argfold_entry, gen_kernel_text, rowfold_entry};
 use self::k_streamk::Segment;
 use self::kernel_geom::{
     Frag, Kernel, LaneMap, affine_delta, frag_layout, kmajor_pad, lane_maps, panel_sa,

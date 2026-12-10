@@ -59,12 +59,14 @@ pub(crate) fn emit_loop(fe: &mut FnEmit, merge: ObjectId) {
 
     // Advance cone: the next-state (unreachable on the exit step — guard-first).
     fe.label_line(&advance);
+    let graph_id = fe.resident_graph_begin(&plan);
     for &mo in &plan.advance_order {
         if fe.gated.contains_key(mo) {
             continue;
         }
         fe.emit_morphism(mo);
     }
+    fe.resident_graph_end(graph_id);
     fe.copy_component(plan.back_route, 0, plan.merge);
     fe.resident_loop_back(plan.merge);
     fe.line(format!("br label %{header}"));

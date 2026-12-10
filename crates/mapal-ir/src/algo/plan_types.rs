@@ -44,6 +44,30 @@ pub enum RowFoldOp {
     },
 }
 
+/// **A keyed-extremum whole fold (`argmax` / `argmin`):** a `Fold` over `k`
+/// carrying a `(val, idx)` 2-tuple that scans `a[base + ck·t]` and replaces the
+/// tuple whenever `a[base + ck·t] cmp best.val`, with tie-breaking preserved by
+/// the associative semigroup `(v2 cmp v1) || (v2 == v1 && tie(i2, i1))`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArgFoldSite {
+    pub k: u64,
+    pub a: TileRead,
+    pub val_ty: Ty,
+    pub idx_ty: Ty,
+    /// Tuple slot holding the value (`0` or `1`); the index sits in `1 - val_slot`.
+    pub val_slot: u32,
+    /// Normalized comparison `candidate cmp acc_val` (`Gt`, `Ge`, `Lt`, or `Le`).
+    pub cmp: Operation,
+    /// True when the seed value is `a[base]` with `seed_idx == 0` (the kernel
+    /// initializes from `a[base]` directly with no host read).
+    pub seed_first: bool,
+    /// Constant seed value when `!seed_first`.
+    pub seed_val: Option<Value>,
+    pub seed_idx: i64,
+    /// The `Index(a, base)` morphism feeding the seed when `seed_first`.
+    pub seed_idx0: Option<MorphismId>,
+}
+
 /// **The trip split of a counted loop** (recurrence-precision item 1,
 /// [`CategoryIr::trip_split`]): the counter `t` (a state slot, `t + 1 → t`,
 /// a constant first trip, continued while `t < hi`), the trip intervals the

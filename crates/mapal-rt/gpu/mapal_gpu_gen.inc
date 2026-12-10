@@ -14,6 +14,9 @@ void mapal_gpu_gen(uint64_t id, uint64_t out, uint64_t n) {
   uint64_t count = n;
   void *args[] = {&dout, &count};
   unsigned grid = (unsigned)((n + MAPAL_GEN_THREADS - 1) / MAPAL_GEN_THREADS);
+  uint64_t gvals[2] = {out, n};
+  if (graph_kernel(fn, grid, 1, MAPAL_GEN_THREADS, 0, 2, gvals))
+    return;
   double t0 = now_ms();
   CK(cuLaunchKernel(fn, grid, 1, 1, MAPAL_GEN_THREADS, 1, 1, 0, 0, args, 0));
   legacy_ops++;
@@ -117,6 +120,7 @@ static long long trap_word(void) {
   return v;
 }
 void mapal_gpu_sync(void) {
+  graph_flush();
   if (init_state == 1)
     load_module();
   if (init_state == 2) {

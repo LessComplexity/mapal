@@ -49,10 +49,10 @@ mod validate;
 
 pub use access::{AccessPlan, Hazard};
 pub use algo::{
-    ATTEMPT_WORK, Affine, ArmLines, AxisDigit, BoundsProof, BoxClass, CallKeep, CarryThrough,
-    CellRead, CellSite, Checkpoint, Delta, DepLaw, Digit, DistinctElems, EMBED_BYTES, EVAL_WORK,
-    Edge, ElemPlan, ElemSrc, EmissionClass, EmissionPlan, FaceValues, FinitePlan, FmaPair,
-    FoldCombine, FoldCombinePlan, Footprint, FootprintPlan, GuardArm, GuardBox, GuardEnv,
+    ATTEMPT_WORK, Affine, ArgFoldSite, ArmLines, AxisDigit, BoundsProof, BoxClass, CallKeep,
+    CarryThrough, CellRead, CellSite, Checkpoint, Delta, DepLaw, Digit, DistinctElems, EMBED_BYTES,
+    EVAL_WORK, Edge, ElemPlan, ElemSrc, EmissionClass, EmissionPlan, FaceValues, FinitePlan,
+    FmaPair, FoldCombine, FoldCombinePlan, Footprint, FootprintPlan, GuardArm, GuardBox, GuardEnv,
     GuardSide, GuardSite, LastUsePlan, LinearSite, LoopPlan, LoopScc, MovePlan, MoveSite,
     NarrowStore, NoValues, Outside, PathPlan, PathRepair, PrecisionPlan, RadixAddr, RadixForm,
     RadixTile, Reach, ReadCoord, Realize, Regroup, RescaleArg, RowDep, RowFoldOp, RowFoldSite,

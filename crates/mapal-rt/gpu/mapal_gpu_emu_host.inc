@@ -52,6 +52,8 @@ static long long trap_word(void) {
 }
 void mapal_gpu_init(uint32_t f) { (void)f; atexit(total); }
 void mapal_gpu_sync(void) {}
+void mapal_gpu_graph_begin(uint64_t id) { (void)id; }
+void mapal_gpu_graph_end(uint64_t id) { (void)id; }
 uint64_t mapal_gpu_alloc(uint64_t *slot, uint64_t bytes) {
   if (!*slot) {
     /* garbage, not zeros: a read of a never-written cell must show */

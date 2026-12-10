@@ -224,6 +224,15 @@ static void launch_on(unsigned k, uint64_t id, void **args, uint32_t nptr,
     tmap_args(tm, args, nptr, targs);
     args = targs;
     tot.tmap += now_ms() - tq;
+    graph_disable_and_flush();
+  } else if (!k && nptr <= 32) {
+    uint64_t vals[32];
+    for (uint32_t i = 0; i < nptr; i++)
+      vals[i] = *(const uint64_t *)args[i];
+    if (graph_kernel(fn, gx, gy, block, smem, nptr, vals))
+      return;
+  } else {
+    graph_disable_and_flush();
   }
   if (k && joined[k] != legacy_ops) {
     event(0, k, 1);
@@ -302,6 +311,7 @@ static int coop_per(CUfunction fn, uint32_t block, uint32_t smem) {
 static void launch_coop_on(unsigned k, uint64_t id, void **args, uint32_t gx,
                            uint32_t block, uint32_t smem) {
   load_module();
+  graph_disable_and_flush();
   char name[40];
   CUfunction fn = kernel("mapal_tile", id, smem, name, sizeof name);
   if (k && joined[k] != legacy_ops) {
@@ -379,6 +389,7 @@ void mapal_gpu_launchv(uint64_t id, uint32_t stream, uint32_t nptr,
  * kernels, and waited for, so the host sees the values on return. */
 void mapal_gpu_d2h_on(uint32_t stream, void *h, uint64_t d, uint64_t off,
                       uint64_t bytes) {
+  graph_flush();
   unsigned k = slot_of(stream);
   double t0 = now_ms();
   CK(cuMemcpyDtoHAsync(h, (CUdeviceptr)(d + off), bytes, streams[k]));

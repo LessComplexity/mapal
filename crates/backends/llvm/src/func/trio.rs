@@ -103,6 +103,67 @@ impl<'a> FnEmit<'a> {
         self.line(format!("br label %{blk_i_head}"));
         self.label_line(&blk_i_done);
 
+        // Full-window vectorized tail rows (`[i_ctr, i_fw_hi)`) on wide
+        // 64-byte vectors (AVX-512): when `tile_i` is non-power-of-two (6),
+        // even remainders (`2` or `4` rows) execute a register-resident 2-row
+        // vector tile instead of falling back to the clipped-row memory loop.
+        if self.profile.vec_bytes >= 64 && ctx.tile_i > 2 {
+            for tail_rows in [2_u64, 1_u64] {
+                let (ft_head, ft_body, ft_done) = (self.label(), self.label(), self.label());
+                self.line(format!("br label %{ft_head}"));
+                self.label_line(&ft_head);
+                let i_ft = self.tmp();
+                self.line(format!("{i_ft} = load i64, ptr {i_ctr}"));
+                let i_ft_end = self.tmp();
+                self.line(format!("{i_ft_end} = add i64 {i_ft}, {tail_rows}"));
+                let ft_fits = self.tmp();
+                self.line(format!("{ft_fits} = icmp ule i64 {i_ft_end}, {i_fw_hi}"));
+                self.line(format!(
+                    "br i1 {ft_fits}, label %{ft_body}, label %{ft_done}"
+                ));
+                self.label_line(&ft_body);
+                let row0 = self.tmp();
+                self.line(format!("{row0} = mul i64 {i_ft}, {}", site.c));
+                let mut a_rows = Vec::with_capacity(tail_rows as usize);
+                for r in 0..tail_rows {
+                    let base_r = site.a.base + site.a.ci * r;
+                    a_rows.push(self.emit_tile_index(
+                        (base_r != 0).then(|| base_r.to_string()),
+                        &[(site.a.ci, i_ft.as_str())],
+                    ));
+                }
+                let b_row = (site.b.base != 0).then(|| site.b.base.to_string());
+                if let Some((j0, bound, main, panel_base)) = j_tile {
+                    self.emit_tile_trio(
+                        site,
+                        ctx,
+                        j0,
+                        &row0,
+                        &a_rows,
+                        &b_row,
+                        bound,
+                        main,
+                        Some(panel_base),
+                        None,
+                    );
+                } else {
+                    self.emit_tile_j_split(
+                        site,
+                        ctx,
+                        j_ctr,
+                        "0",
+                        &site.c.to_string(),
+                        &row0,
+                        &a_rows,
+                        &b_row,
+                    );
+                }
+                self.line(format!("store i64 {i_ft_end}, ptr {i_ctr}"));
+                self.line(format!("br label %{ft_head}"));
+                self.label_line(&ft_done);
+            }
+        }
+
         // Tail rows (rows % TILE_I) plus a task range's clipped last row, TI=1.
         let (tail_i_head, tail_i_body, tail_i_done) = (self.label(), self.label(), self.label());
         self.line(format!("br label %{tail_i_head}"));
@@ -319,7 +380,7 @@ impl<'a> FnEmit<'a> {
         // remainder tile, boundary row, TI=1 rung and runtime-`tj` tile keeps
         // the memory form byte for byte, which is the negative control.
         if main
-            && rows == ctx.tile_i
+            && (rows == ctx.tile_i || (self.profile.vec_bytes >= 64 && rows <= 2))
             && bound.parse::<u64>().ok() == Some(ctx.tile_j)
             && panel_lane0.is_none()
             && (ctx.packed.is_none() || panel_base.is_some())

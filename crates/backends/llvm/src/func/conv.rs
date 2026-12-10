@@ -270,7 +270,14 @@ impl<'a> FnEmit<'a> {
         // ragged tail (see `func/sme.rs::emit_tiled_map_sme`).
         let rows_per_block = match self.sme_panel_rows(site) {
             Some(rows) if self.sme_tile_site(site) => rows,
-            _ => self.profile.tile_i(),
+            _ => {
+                let ti = self.profile.tile_i();
+                if self.profile.vec_bytes >= 64 && !site.rows.is_multiple_of(ti) {
+                    2
+                } else {
+                    ti
+                }
+            }
         };
         let floor = rows_per_block.saturating_mul(site.c);
         // OVER-DECOMPOSITION IS NOT SHIPPED YET, and the reason is recorded

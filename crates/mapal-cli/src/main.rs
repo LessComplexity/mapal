@@ -518,7 +518,11 @@ fn build(a: &Args, ir: &CategoryIr, exe: &Path) -> Res<(&'static str, Option<Pat
 }
 
 /// The parts of `mapal_gpu.c` (`#include "<name>"`), written beside it.
-const GPU_PARTS: [(&str, &str); 8] = [
+const GPU_PARTS: [(&str, &str); 9] = [
+    (
+        "mapal_gpu_graph.inc",
+        include_str!("../../mapal-rt/gpu/mapal_gpu_graph.inc"),
+    ),
     (
         "mapal_gpu_fills.inc",
         include_str!("../../mapal-rt/gpu/mapal_gpu_fills.inc"),
