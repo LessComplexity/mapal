@@ -18,7 +18,7 @@ pub const PLACE_NULL: f64 = 0.02;
 pub const PLACE_BAND_PM: [(&str, u64); 5] = [
     ("all", 161),
     ("compute", 126),
-    ("dram", 217),
+    ("dram", 192),
     ("cache", 202),
     ("latency", 161),
 ];
@@ -291,6 +291,25 @@ pub(super) fn search_site(
     LSU.with(|c| c.borrow_mut().clear());
     PICKS.with(|c| c.borrow_mut().insert(k, placed.clone()));
     placed
+}
+
+/// **Search a CPU tile site** (ADR-0055 D5.3 / Tier 3 Item 13): runs
+/// `mapal_place::search` over `cpu_machine(p)` and [`lowering_cpu::CpuEmitter`]
+/// to pick a cache-blocked micro-kernel schedule (`mr × nr × kc`, `mc × nc`).
+pub fn search_cpu(
+    site: &TileSite,
+    p: &TargetProfile,
+    contract: bool,
+) -> Option<mapal_place::Ranked> {
+    if p.gpu().is_some() {
+        return None;
+    }
+    let m = machine(p)?;
+    let s = site_of(site, contract, crate::Order::Free);
+    let emitter = lowering_cpu::CpuEmitter { site, profile: p };
+    let lows: [&dyn Lowering; 1] = [&emitter];
+    let mut gate = |_: &Schedule, _: &Declared| Ok(());
+    mapal_place::search(&m, &s, &lows, &place_opts(), None, &mut gate)
 }
 
 pub(super) fn search_uncached(

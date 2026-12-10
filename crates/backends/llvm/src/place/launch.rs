@@ -246,6 +246,9 @@ pub fn schedule_of(
         );
         x.producers = u64::from(w.ws);
         x.regs = w.realloc.map_or([0, 0], |(p, c)| [p, c]);
+        let cx = w.cluster_x.max(1);
+        x.cluster = [cx, 1];
+        x.multicast = [cx > 1, false];
         x
     } else if let Some(m) = l.mma {
         let op = op_index(gpu, m.fmt, MHome::Regs, false).unwrap_or(usize::MAX);
@@ -329,6 +332,21 @@ pub fn schedule_of(
                 ("win_regs", w.regs),
                 ("win_blocks", w.blocks_per_sm),
             ]);
+            if let Some(h) = w.halo {
+                params.extend([
+                    ("win_halo", 1),
+                    ("win_halo_a", u64::from(h.win_a)),
+                    ("win_halo_2d", u64::from(h.is_2d)),
+                    ("win_halo_bx", h.bx),
+                    ("win_halo_by", h.by),
+                    ("win_halo_sh", h.sh),
+                    ("win_halo_sw", h.sw),
+                    ("win_halo_flt", h.flt_off),
+                    ("win_halo_smem", h.smem),
+                    ("win_halo_gvec", h.gvec),
+                    ("win_halo_loop", u64::from(h.looped)),
+                ]);
+            }
         }
         // fill-along-k `k-groups`: the in-block groups ride as a parameter
         // (open: a group count as the block level's `k` cut in the space).
@@ -438,6 +456,18 @@ pub fn launch_of(
                 loads: param(x, "win_loads"),
                 regs: param(x, "win_regs"),
                 blocks_per_sm: param(x, "win_blocks"),
+                halo: (param(x, "win_halo") > 0).then(|| crate::func::gpu::WinHalo {
+                    win_a: param(x, "win_halo_a") > 0,
+                    is_2d: param(x, "win_halo_2d") > 0,
+                    bx: param(x, "win_halo_bx"),
+                    by: param(x, "win_halo_by"),
+                    sh: param(x, "win_halo_sh"),
+                    sw: param(x, "win_halo_sw"),
+                    flt_off: param(x, "win_halo_flt"),
+                    smem: param(x, "win_halo_smem"),
+                    gvec: param(x, "win_halo_gvec"),
+                    looped: param(x, "win_halo_loop") > 0,
+                }),
             });
             kg = param(x, "kg").max(1);
             warp = (param(x, "warp_r") > 0).then(|| crate::func::gpu::WarpGemv {
@@ -449,16 +479,16 @@ pub fn launch_of(
                 Some(_) => param(x, "warp_blk").max(gpu.warp),
                 None => NAIVE_THREADS,
             };
-            gx = match (warp, win) {
-                (Some(w), _) => (site.c / w.rows).div_ceil(block / gpu.warp.max(1)),
-                (None, Some(w)) => w.blocks(site),
-                (None, None) if kg > 1 => site.rows * site.c / (NAIVE_THREADS / kg),
-                (None, None) => cell_blocks(site, cells),
+            (gx, gy) = match (warp, win) {
+                (Some(w), _) => ((site.c / w.rows).div_ceil(block / gpu.warp.max(1)), 1),
+                (None, Some(w)) => w.grid(site),
+                (None, None) if kg > 1 => (site.rows * site.c / (NAIVE_THREADS / kg), 1),
+                (None, None) => (cell_blocks(site, cells), 1),
             };
-            gy = 1;
-            smem = match kg {
-                1 => 0,
-                _ => NAIVE_THREADS * e,
+            smem = match (win, kg > 1) {
+                (Some(w), _) if w.smem() > 0 => w.smem(),
+                (_, true) => NAIVE_THREADS * e,
+                _ => 0,
             };
         }
         FMA => {
@@ -540,6 +570,7 @@ pub fn launch_of(
                     _ => o.a,
                 },
                 b_kmajor: param(x, "b_kmajor") == 1,
+                cluster_x: x.cluster[0].max(1),
             };
             cells = 1;
             (gx, gy) = match ctas {

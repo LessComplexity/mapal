@@ -26,6 +26,7 @@ mod facts;
 pub mod flow;
 mod launch;
 mod lowering;
+pub(crate) mod lowering_cpu;
 mod machine;
 mod machine_cpu;
 pub(crate) mod residence;

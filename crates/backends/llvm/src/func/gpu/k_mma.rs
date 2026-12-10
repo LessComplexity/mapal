@@ -35,7 +35,21 @@ impl Kernel<'_> {
         let smem = "@mapal_smem";
 
         let tid = self.sreg("tid.x");
-        let (bx, by) = self.block_ids();
+        let accs = mt * nt * 4;
+        // `mma-walk` on TF32: a stream-K kernel's accumulators live in the
+        // entry block (so LLVM promotes them to registers) across its pieces;
+        // each piece re-seeds them and runs the pipeline over `[p0, p1)`.
+        let walk_acc = self.streamk.map(|_| {
+            assert!(g.split.is_none(), "a split form's tile is not walked");
+            let a = self.tmp();
+            self.line(format!("{a} = alloca [{accs} x float], align 16"));
+            a
+        });
+        let seg = self.streamk.map(|iters| self.segment(iters, s.k / bk, bk));
+        let (bx, by) = match &seg {
+            Some(sg) => (sg.bx.clone(), sg.by.clone()),
+            None => self.block_ids(),
+        };
         let warp_id = self.op("udiv", &tid, warp);
         let lane = self.op("urem", &tid, warp);
         let wr = self.op("udiv", &warp_id, g.warps_x);
@@ -45,9 +59,14 @@ impl Kernel<'_> {
         let row0 = self.op("mul", &by, bm);
         let col0 = self.op("mul", &bx, bn);
 
-        let accs = mt * nt * 4;
-        let acc = self.tmp();
-        self.line(format!("{acc} = alloca [{accs} x float], align 16"));
+        let acc = match walk_acc {
+            Some(a) => a,
+            None => {
+                let a = self.tmp();
+                self.line(format!("{a} = alloca [{accs} x float], align 16"));
+                a
+            }
+        };
         let acc_slot = |k: &mut Self, idx: usize| {
             let p = k.tmp();
             k.line(format!(
@@ -96,13 +115,36 @@ impl Kernel<'_> {
             }
         }
         if let Some(m) = rb {
+            // When `bn` is a multiple of `threads` (`per = bn / threads`),
+            // `li = tid + p*threads` decomposes without division into constant
+            // `kr = p / per` and `nc = (p % per) * threads + tid`, so `radix_at`
+            // is evaluated only `per` times per thread instead of `bk * bn / threads`,
+            // and `digits(&m.k, k0 + kr)` is shared across all `per` columns!
+            let exact_per = (bn >= threads && bn.is_multiple_of(threads)).then_some(bn / threads);
+            let mut col_cache: std::collections::HashMap<u64, String> =
+                std::collections::HashMap::new();
             for p in 0..bk * bn / threads {
-                let li = self.op("add", &tid, p * threads);
-                let kr = self.op("udiv", &li, bn);
-                let nc = self.op("urem", &li, bn);
-                let gc = self.op("add", &col0, &nc);
-                // `head-group`: `b`'s row digits are the block's batch.
-                let g = self.radix_at(m, &row0, &gc);
+                let (kr, nc, g) = if let Some(per) = exact_per {
+                    let kr_c = p / per;
+                    let slot = p % per;
+                    let nc = self.op("add", &tid, slot * threads);
+                    let g = col_cache
+                        .entry(slot)
+                        .or_insert_with(|| {
+                            let gc = self.op("add", &col0, &nc);
+                            self.radix_at(m, &row0, &gc)
+                        })
+                        .clone();
+                    (kr_c.to_string(), nc, g)
+                } else {
+                    let li = self.op("add", &tid, p * threads);
+                    let kr = self.op("udiv", &li, bn);
+                    let nc = self.op("urem", &li, bn);
+                    let gc = self.op("add", &col0, &nc);
+                    // `head-group`: `b`'s row digits are the block's batch.
+                    let g = self.radix_at(m, &row0, &gc);
+                    (kr, nc, g)
+                };
                 let sk = self.op("mul", &kr, ldb);
                 let sn = self.op("add", &sk, &nc);
                 radix.push((false, g, self.op("add", &sn, bm * lda), kr));
@@ -177,10 +219,17 @@ impl Kernel<'_> {
             }
             let k0 = k.op("mul", tile, bk);
             let so = k.op("mul", stage, stage_words);
+            let mut kd_cache: std::collections::HashMap<(bool, String), String> =
+                std::collections::HashMap::new();
             for (is_a, g, sdst, kc) in &radix {
                 let (arr, m) = if *is_a { ("%a", ra) } else { ("%b", rb) };
-                let kv = k.op("add", &k0, kc);
-                let kd = k.digits(&m.expect("a radix operand").k, &kv);
+                let kd = kd_cache
+                    .entry((*is_a, kc.clone()))
+                    .or_insert_with(|| {
+                        let kv = k.op("add", &k0, kc);
+                        k.digits_bounded(&m.expect("a radix operand").k, &kv, s.k)
+                    })
+                    .clone();
                 let gi = k.op("add", g, &kd);
                 let gp = k.gep(1, arr, &gi);
                 let si = k.op("add", sdst, &so);
@@ -190,17 +239,55 @@ impl Kernel<'_> {
                 ));
             }
         };
-        for st in 0..(g.stages - 1).min(nk) {
-            issue(self, &st.to_string(), &st.to_string());
-            if !bulk {
-                self.line("call void @llvm.nvvm.cp.async.commit.group()");
+        let use_ring = !g.stages.is_power_of_two();
+        let (pre, p0, p1, c0_st, n0_st) = match &seg {
+            Some(sg) => {
+                self.line("call void @llvm.nvvm.barrier0()");
+                let mut pre = "seg".to_string();
+                for st in 0..g.stages - 1 {
+                    let pan = self.op("add", &sg.p0, st);
+                    let has = self.tmp();
+                    self.line(format!("{has} = icmp ult i64 {pan}, {}", sg.p1));
+                    self.line(format!("br i1 {has}, label %pro{st}, label %pro{st}j"));
+                    self.out.push_str(&format!("pro{st}:\n"));
+                    let stage = self.op("urem", &pan, g.stages);
+                    issue(self, &pan, &stage);
+                    self.line(format!("br label %pro{st}j"));
+                    self.out.push_str(&format!("pro{st}j:\n"));
+                    self.line("call void @llvm.nvvm.cp.async.commit.group()");
+                    pre = format!("pro{st}j");
+                }
+                let (cs0, ns0) = if use_ring {
+                    let c = self.op("urem", &sg.p0, g.stages);
+                    let pn0 = self.op("add", &sg.p0, g.stages - 1);
+                    let n = self.op("urem", &pn0, g.stages);
+                    (c, n)
+                } else {
+                    (String::new(), String::new())
+                };
+                (pre, sg.p0.clone(), sg.p1.clone(), cs0, ns0)
             }
-        }
-        for _ in nk..g.stages - 1 {
-            if !bulk {
-                self.line("call void @llvm.nvvm.cp.async.commit.group()");
+            None => {
+                for st in 0..(g.stages - 1).min(nk) {
+                    issue(self, &st.to_string(), &st.to_string());
+                    if !bulk {
+                        self.line("call void @llvm.nvvm.cp.async.commit.group()");
+                    }
+                }
+                for _ in nk..g.stages - 1 {
+                    if !bulk {
+                        self.line("call void @llvm.nvvm.cp.async.commit.group()");
+                    }
+                }
+                (
+                    "entry".to_string(),
+                    "0".to_string(),
+                    nk.to_string(),
+                    "0".to_string(),
+                    (g.stages - 1).to_string(),
+                )
             }
-        }
+        };
         // Per-thread fragment origins inside a stage.
         let a_r = self.op("mul", &wr, g.wm());
         let a_r = self.op("add", &a_r, &grp);
@@ -215,11 +302,23 @@ impl Kernel<'_> {
 
         self.out.push_str("kt:\n");
         let (it, itn) = (self.tmp(), self.tmp());
-        self.line(format!("{it} = phi i64 [0, %entry], [{itn}, %issued]"));
+        self.line(format!("{it} = phi i64 [{p0}, %{pre}], [{itn}, %issued]"));
+        let (cst_phi, cst_next, nst_phi, nst_next) = if use_ring {
+            let (c, cn, n, nn) = (self.tmp(), self.tmp(), self.tmp(), self.tmp());
+            self.line(format!("{c} = phi i64 [{c0_st}, %{pre}], [{cn}, %issued]"));
+            self.line(format!("{n} = phi i64 [{n0_st}, %{pre}], [{nn}, %issued]"));
+            (c, cn, n, nn)
+        } else {
+            (String::new(), String::new(), String::new(), String::new())
+        };
         match &bars {
             // Panel `it`'s stage: its barrier's phase `it / stages` (parity).
             Some(b) => {
-                let st = self.op("urem", &it, g.stages);
+                let st = if use_ring {
+                    cst_phi.clone()
+                } else {
+                    self.op("urem", &it, g.stages)
+                };
                 let off = self.op("mul", &st, BULK_BAR_BYTES);
                 let bar = self.bar_at(b, &off);
                 let ph = self.op("udiv", &it, g.stages);
@@ -245,17 +344,25 @@ impl Kernel<'_> {
         self.line("call void @llvm.nvvm.barrier0()");
         let nxt = self.op("add", &it, g.stages - 1);
         let more = self.tmp();
-        self.line(format!("{more} = icmp ult i64 {nxt}, {nk}"));
+        self.line(format!("{more} = icmp ult i64 {nxt}, {p1}"));
         self.line(format!("br i1 {more}, label %issue, label %issued"));
         self.out.push_str("issue:\n");
-        let nst = self.op("urem", &nxt, g.stages);
+        let nst = if use_ring {
+            nst_phi.clone()
+        } else {
+            self.op("urem", &nxt, g.stages)
+        };
         issue(self, &nxt, &nst);
         self.line("br label %issued");
         self.out.push_str("issued:\n");
         if !bulk {
             self.line("call void @llvm.nvvm.cp.async.commit.group()");
         }
-        let cst = self.op("urem", &it, g.stages);
+        let cst = if use_ring {
+            cst_phi.clone()
+        } else {
+            self.op("urem", &it, g.stages)
+        };
         let cbase = self.op("mul", &cst, stage_words);
         let a_base = self.op("add", &cbase, &a_org);
         let b_base = self.op("add", &cbase, &b_org);
@@ -472,18 +579,38 @@ impl Kernel<'_> {
                 }
             }
         }
+        if use_ring {
+            let c1 = self.op("add", &cst_phi, 1);
+            let cw = self.tmp();
+            self.line(format!("{cw} = icmp eq i64 {c1}, {}", g.stages));
+            self.line(format!("{cst_next} = select i1 {cw}, i64 0, i64 {c1}"));
+            let n1 = self.op("add", &nst_phi, 1);
+            let nw = self.tmp();
+            self.line(format!("{nw} = icmp eq i64 {n1}, {}", g.stages));
+            self.line(format!("{nst_next} = select i1 {nw}, i64 0, i64 {n1}"));
+        }
         self.line(format!("{itn} = add i64 {it}, 1"));
         let fin = self.tmp();
-        self.line(format!("{fin} = icmp eq i64 {itn}, {nk}"));
+        self.line(format!("{fin} = icmp eq i64 {itn}, {p1}"));
         self.line(format!("br i1 {fin}, label %done, label %kt"));
 
         // C fragments: (g, 2t..2t+1) and (g+8, 2t..2t+1) of every m16n8 tile.
         self.out.push_str("done:\n");
-        let orow = self.op("mul", &wr, g.wm());
-        let orow = self.op("add", &orow, &row0);
+        let wrow = self.op("mul", &wr, g.wm());
+        let wcol = self.op("mul", &wc, g.wn());
+        if let Some(sg) = &seg {
+            self.mma_walk_store(
+                sg,
+                &g,
+                (&row0, &col0, &tid),
+                (&wrow, &wcol, &grp, &t4),
+                &acc_slot,
+            );
+            return;
+        }
+        let orow = self.op("add", &wrow, &row0);
         let orow = self.op("add", &orow, &grp);
-        let ocol = self.op("mul", &wc, g.wn());
-        let ocol = self.op("add", &ocol, &col0);
+        let ocol = self.op("add", &wcol, &col0);
         let t2 = self.op("mul", &t4, 2);
         let ocol = self.op("add", &ocol, &t2);
         if let Some(flag) = &inf_slot {

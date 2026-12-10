@@ -76,11 +76,13 @@ impl Lowering for Emitter<'_> {
                 vec![(op, false)]
             }
             _ => {
-                let shaped = site.a.clane == 0 && site.b.ci == 0 && site.radix.is_none();
+                let group = matches!(self.id, WGMMA | WGMMA_WS);
+                let radix_tf32 = !group && site.radix.is_some() && site.tf32 && rungs.tf32_radix;
+                let shaped =
+                    (site.a.clane == 0 && site.b.ci == 0 && site.radix.is_none()) || radix_tf32;
                 if !shaped || site.elem != Ty::f32() || !g.caps.cp_async {
                     return Vec::new();
                 }
-                let group = matches!(self.id, WGMMA | WGMMA_WS);
                 let on = match self.id {
                     MMA => rungs.mma,
                     WGMMA => rungs.mma && rungs.wgmma,
@@ -215,14 +217,19 @@ impl Lowering for Emitter<'_> {
         // block-indexed kernels (the one-thread-per-cell kernel numbers its
         // cells).
         let walked = matches!(x.trav, Traversal::Walk { .. } | Traversal::Hybrid { .. });
+        if site.radix.is_some()
+            && !matches!(x.trav, Traversal::Ordered { .. } | Traversal::Walk { .. })
+        {
+            return Err(Refusal::new("radix site supports ordered or walk only"));
+        }
         if walked {
             let ok = match (l.tiled, l.mma) {
-                (Some(t), _) => t.stages < 2,
-                (None, Some(m)) => m.fmt != MmaFmt::Tf32 && m.split.is_none(),
+                (Some(t), _) => t.stages < 2 && site.radix.is_none(),
+                (None, Some(m)) => m.split.is_none(),
                 _ => false,
             };
             if !ok {
-                return Err(Refusal::new("the walk runs the staged FMA or 16-bit tile"));
+                return Err(Refusal::new("the walk runs the staged FMA or MMA tile"));
             }
         }
         if self.id == NAIVE && x.trav.raster() > 1 {

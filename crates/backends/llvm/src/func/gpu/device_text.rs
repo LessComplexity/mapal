@@ -666,6 +666,7 @@ pub(super) fn kernel<'s>(
         p0: None,
         head: "entry",
         tmap: Vec::new(),
+        cluster_x: l.wgmma.map_or(1, |w| w.cluster_x.max(1)),
         streamed: [false; 2],
     }
 }

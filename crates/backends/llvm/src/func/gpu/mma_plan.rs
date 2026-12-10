@@ -284,12 +284,18 @@ pub(crate) fn mma_walk(
     let gpu = profile.gpu()?;
     let r = l.rungs;
     let window = site.a.ksplit.is_some() || site.b.ksplit.is_some();
+    let radix_tf32 = site.radix.is_some()
+        && m.fmt == MmaFmt::Tf32
+        && row_group(site) == site.rows
+        && site
+            .radix
+            .as_deref()
+            .is_some_and(|x| x.ua.is_empty() && x.ub.is_empty());
     if !r.mma_walk
         || !r.mma_combine
         || order != Order::Free
-        || m.fmt == MmaFmt::Tf32
         || m.split.is_some()
-        || site.radix.is_some()
+        || (site.radix.is_some() && !radix_tf32)
         || window
         || l.wgmma.is_some()
         || site.elem != Ty::f32()
@@ -302,22 +308,39 @@ pub(crate) fn mma_walk(
     }
     let e = elem_bytes_of(&site.elem);
     let rows = row_group(site);
-    let w = profile.gpu_mma16_walk_tile(
-        rows,
-        site.c,
-        site.k,
-        r.wide,
-        (m.fmt, m.ea, m.eb, m.bt),
-        Depth::of(&r, e),
-    )?;
+    let w = if radix_tf32 {
+        m
+    } else {
+        profile.gpu_mma16_walk_tile(
+            rows,
+            site.c,
+            site.k,
+            r.wide,
+            (m.fmt, m.ea, m.eb, m.bt),
+            Depth::of(&r, e),
+        )?
+    };
     let (bm, bn) = (w.bm(), w.bn());
     if !site.rows.is_multiple_of(bm) || !site.c.is_multiple_of(bn) || !site.k.is_multiple_of(w.bk) {
+        return None;
+    }
+    let distinct_operands = site.distinct_whole(mapal_ir::TileOperand::A).elems * m.ea
+        + site.distinct_whole(mapal_ir::TileOperand::B).elems * m.eb;
+    if m.fmt == MmaFmt::Tf32
+        && ((site.rows > bm && distinct_operands > gpu.l2_keep_bytes())
+            || mma_pieces(l, &m, site, gpu) > 1)
+    {
         return None;
     }
     let rate = gpu
         .caps
         .matrix_op(m.fmt, Home::Regs)
         .map_or(0, |op| gpu.matrix_flops_per_ns(&op));
+    // A mixed-radix TF32 operand copies element-by-element (`cp.async.ca.4` +
+    // digit address arithmetic) rather than 16-byte `cp.async.cg.16`, reducing
+    // effective panel rate below raw matrix pipe peak (~0.65×) so wave
+    // quantization costs more relative to fixed atomic/zero overhead.
+    let rate = if radix_tf32 { rate * 650 / 1000 } else { rate };
     let tiles = (site.rows / bm) * (site.c / bn);
     let panels = site.k / w.bk;
     let slots = gpu.sms * w.blocks_per_sm.max(1);
@@ -349,7 +372,7 @@ pub(crate) fn mma_walk(
         iters,
         tile_cells: bm * bn,
         cells: site.rows * site.c,
-        bytes: site.rows * site.k * m.ea + site.k * site.c * m.eb + site.rows * site.c * 4,
+        bytes: distinct_operands + site.rows * site.c * 4,
         grid_x: site.c / bn,
         slices: (bm * w.bk * w.ea, bn * w.bk * w.eb),
     };

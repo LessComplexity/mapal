@@ -634,6 +634,9 @@ pub(super) struct Kernel<'s> {
     /// its pointers ([`ws_tensors`]'s recipes), carried to the runtime as
     /// the global `<kernel>_tmap`.
     pub(super) tmap: Vec<[u64; 20]>,
+    /// Hopper CTA cluster width along `x` (`1`: unclustered; `2`: emits
+    /// `"nvvm.cluster_dim"="2,1,1"`).
+    pub(super) cluster_x: u64,
     /// gapfix `stream-ld`: the operands (`a`, `b`) this kernel loads with
     /// the streaming policy — the plan line's `evict=` (intent.py).
     pub(super) streamed: [bool; 2],

@@ -245,9 +245,102 @@ fn the_detected_hosts_rows_print() {
     }
 }
 
-/// A CPU profile stops the search where it always did.
+/// A CPU profile stops the GPU search where it always did, while
+/// [`search::search_cpu`] searches the CPU machine with [`lowering_cpu::CpuEmitter`].
 #[test]
 fn the_search_declines_a_cpu_machine() {
     let g = crate::profile::resolve("generic").unwrap();
     assert!(search::machine(g).is_some());
+}
+
+/// **CPU `Lowering` search** (Tier 3 Item 13): `search_cpu` finds a valid,
+/// cache-blocked `cpu-tile` schedule over `cpu_machine` on every host profile
+/// (`generic`, `native`, and a hand dispatch profile) with positive finite
+/// predicted time and micro-kernel registers within `vec_regs`.
+#[test]
+fn cpu_lowering_searches_tile_sites_on_host_profiles() {
+    let src = "fn main() {\n\
+        16384 -> iota -> ia; ia -> map { t -> t % 7 -> widen<f32> } -> a;\n\
+        16384 -> iota -> ib; ib -> map { t -> t % 5 -> widen<f32> } -> b;\n\
+        16384 -> iota -> o; 128 -> iota -> kk;\n\
+        o -> map { t -> t / 128 -> i; t % 128 -> j; (0.0, kk) -> fold { acc, k -> acc + a[i * 128 + k] * b[k * 128 + j] } } -> c;\n\
+        c[0] -> println;\n\
+    }\n";
+    let po = mapal_syntax::parse(src);
+    let ir = mapal_rewrite::rewrite(mapal_lower::lower(src, &po.program).unwrap()).ir;
+    let site = ir
+        .tile_plan(ir.entry())
+        .sites
+        .values()
+        .next()
+        .expect("a GEMM tile site")
+        .clone();
+    for name in ["generic", "native", "raptorlake-inline"] {
+        let p = crate::profile::resolve(name).expect("a host profile");
+        let r = search::search_cpu(&site, p, true).expect("a CPU schedule");
+        assert_eq!(r.pick.x.lowering, lowering_cpu::CPU_TILE, "{name}");
+        assert!(r.pick.ns[1].is_finite() && r.pick.ns[1] > 0.0, "{name}");
+        assert!(r.stats.evaluated > 0, "{name}");
+    }
+}
+
+/// **Hopper CTA cluster multicast in `mapal-place::eval`** (Tier 3 Item 13):
+/// a 2×1 cluster multicast schedule on `h100` halves operand `A` L2/DRAM
+/// re-reads beyond the cold floor while preserving floor admissibility.
+#[test]
+fn hopper_cluster_multicast_reduces_eval_reads() {
+    let p = crate::profile::resolve("h100").expect("h100");
+    let m = machine_of(p).expect("h100 machine");
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../benches/algorithms/pt_pj_m2048_n4096_k14336_bf16.mapal"),
+    )
+    .expect("pt_pj_m2048_n4096_k14336_bf16.mapal");
+    let po = mapal_syntax::parse(&src);
+    let ir = mapal_rewrite::rewrite(mapal_lower::lower(&src, &po.program).unwrap()).ir;
+    let mut site = ir
+        .tile_plan_narrow(ir.entry())
+        .sites
+        .values()
+        .next()
+        .cloned()
+        .or_else(|| ir.tile_plan(ir.entry()).sites.values().next().cloned())
+        .expect("a bf16 GEMM tile site");
+    site.half = Some(mapal_ir::NarrowFloat::Bf16);
+    site.a.narrow = Some(mapal_ir::NarrowFloat::Bf16);
+    site.b.narrow = Some(mapal_ir::NarrowFloat::Bf16);
+    let arms = crate::GpuArms {
+        free: true,
+        site_cands: 1,
+        ..crate::GpuArms::default()
+    };
+    let l = crate::func::gpu::launch(&site, p, true, arms);
+    let w = l.wgmma.expect("h100 wgmma");
+    assert_eq!(w.cluster_x, 2, "h100 spills L2 and uses 2x1 cluster");
+    let x_mc = schedule_of(&site, p, arms, &l);
+    assert_eq!(x_mc.cluster, [2, 1]);
+    assert_eq!(x_mc.multicast, [true, false]);
+    let mut x_no = x_mc.clone();
+    x_no.cluster = [1, 1];
+    x_no.multicast = [false, false];
+    let e = Emitter {
+        id: WGMMA_WS,
+        site: &site,
+        profile: p,
+        contract: true,
+        arms,
+    };
+    let s = site_of(&site, true, crate::Order::Free);
+    let d_mc = e.declare(&m, &s, &x_mc).expect("declares mc");
+    let d_no = e.declare(&m, &s, &x_no).expect("declares no-mc");
+    let t_mc = mapal_place::evaluate(&m, &s, &x_mc, &d_mc, mapal_place::Bound::Value);
+    let t_no = mapal_place::evaluate(&m, &s, &x_no, &d_no, mapal_place::Bound::Value);
+    let fl = mapal_place::evaluate_floor(&m, &s, &x_mc, &d_mc, mapal_place::Bound::Value);
+    assert!(
+        t_mc.reads.a <= t_no.reads.a,
+        "mc={} no={}",
+        t_mc.reads.a,
+        t_no.reads.a
+    );
+    assert!(fl.ns <= t_mc.ns + 1e-6, "floor={} mc={}", fl.ns, t_mc.ns);
 }

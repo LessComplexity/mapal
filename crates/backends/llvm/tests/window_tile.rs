@@ -292,3 +292,101 @@ fn window_tile_on_generated_programs() {
     ];
     assert!(all.iter().all(|&x| x > 0), "{c:?}");
 }
+
+/// **SMEM-halo window kernel** (Tier 3 Item 12B): 1-D FIR (unrolled `k = 32`
+/// and looped `k = 160` plus non-multiple-of-4 `k = 37`) and 2-D stencil
+/// (unrolled `5 × 5` forced via `--geom=win_halo=1`, unaligned stride `7 × 7`,
+/// and looped `17 × 17`) match the interpreter byte-for-byte on the GPU
+/// emulator across all three thread/grid orders, with `@mapal_smem` staging,
+/// `barrier0()`, and zero integer divides.
+#[test]
+fn window_halo_matches_oracle_1d_and_2d() {
+    let Some(clang) = emu::clang() else {
+        return;
+    };
+    let fir = |n: u64, k: u64, off: u64| {
+        format!(
+            "fn main() {{\n\
+             \t{k} -> iota -> ic;\n\
+             \tic -> map {{ t -> (t * 5 + 3) % 5 - 2 -> widen<f32> }} -> c;\n\
+             \t{} -> iota -> is;\n\
+             \tis -> map {{ t -> (t * 7 + 1) % 5 - 2 -> widen<f32> }} -> s;\n\
+             \t{n} -> iota -> oy;\n\
+             \t{k} -> iota -> ky;\n\
+             \toy -> map {{ t -> (0.0, ky) -> fold {{ acc, k -> acc + c[k] * s[t + k + {off}] }} }} -> y;\n\
+             \ty[0] -> println; y[{}] -> println; y[{}] -> println;\n\
+             }}\n",
+            n + k + off,
+            n / 2,
+            n - 1
+        )
+    };
+    let conv2d = |h: u64, w: u64, kw: u64| {
+        let sh = h + kw - 1;
+        let sw = w + kw - 1;
+        format!(
+            "fn main() {{\n\
+             \t{} -> iota -> iw;\n\
+             \tiw -> map {{ t -> (t * 3 + 1) % 5 - 2 -> widen<f32> }} -> wf;\n\
+             \t{} -> iota -> ii;\n\
+             \tii -> map {{ t -> (t * 7 + 2) % 5 - 2 -> widen<f32> }} -> img;\n\
+             \t{} -> iota -> oy;\n\
+             \t{} -> iota -> ky;\n\
+             \toy -> map {{ t -> t / {w} -> i; t % {w} -> j; (0.0, ky) -> fold {{ acc, k -> acc + wf[k] * img[(i + k / {kw}) * {sw} + j + k % {kw}] }} }} -> y;\n\
+             \ty[0] -> println; y[{}] -> println; y[{}] -> println;\n\
+             }}\n",
+            kw * kw,
+            sh * sw,
+            h * w,
+            kw * kw,
+            (h / 2) * w + w / 2,
+            h * w - 1
+        )
+    };
+    let cases = [
+        ("fir_k32_unrolled", fir(2048, 32, 0), None, "win_halo=1d"),
+        ("fir_k37_tail_off", fir(2048, 37, 2), None, "win_halo=1d"),
+        ("fir_k160_looped", fir(2048, 160, 0), None, "win_halo=1d"),
+        (
+            "conv_5x5_2d",
+            conv2d(32, 128, 5),
+            Some("--geom=win_halo=1"),
+            "win_halo=2d",
+        ),
+        (
+            "conv_7x7_unaligned",
+            conv2d(32, 128, 7),
+            Some("--geom=win_halo=1"),
+            "win_halo=2d",
+        ),
+        (
+            "conv_17x17_looped",
+            conv2d(32, 128, 17),
+            None,
+            "win_halo=2d",
+        ),
+    ];
+    for (label, src, flag, tag) in cases {
+        let ir = lower(&src);
+        let rr = run(&ir, 2_000_000_000);
+        assert!(matches!(rr.outcome, Outcome::Done(_)), "{label}");
+        let mut opts = EmitOpts::exact();
+        if let Some(f) = flag {
+            mapal_backend_llvm::flags::apply(&mut opts, f).expect("flag");
+        }
+        let e = emission(&ir, opts, &[]);
+        let dev = e.device.as_deref().unwrap_or("");
+        let ws = windows(dev);
+        assert!(
+            ws.iter().any(|(l, body)| l.contains(tag)
+                && body.contains("@mapal_smem")
+                && body.contains("@llvm.nvvm.barrier0()")),
+            "{label}: expected {tag} kernel with SMEM staging\n{ws:?}"
+        );
+        let built = emu::build_emulated(&clang, &e.text, dev);
+        for mode in MODES {
+            let (got, _) = built.run(&mode);
+            assert_eq!(got, rr.output, "{label} {mode:?}");
+        }
+    }
+}

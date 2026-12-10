@@ -200,6 +200,9 @@ pub struct GpuWgmmaTile {
     /// K-major layout), else lanes-major (`k` rows of 128-byte lane slabs:
     /// MN-major, the transpose bit set).
     pub b_kmajor: bool,
+    /// Hopper CTA cluster width along `x` (`1`: no cluster; `2`: 2×1 cluster
+    /// sharing `a` via `cp.async.bulk.tensor...multicast::cluster`).
+    pub cluster_x: u64,
 }
 
 impl GpuWgmmaTile {
@@ -221,6 +224,7 @@ impl GpuWgmmaTile {
         eb: 4,
         a_home: Home::Regs,
         b_kmajor: false,
+        cluster_x: 1,
     };
     pub fn bm(&self) -> u64 {
         match self.direct {

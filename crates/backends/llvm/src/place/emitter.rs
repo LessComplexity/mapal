@@ -66,8 +66,19 @@ impl Emitter<'_> {
                 "split", "ea", "eb",
             ],
             _ => &[
-                "op", "n", "groups", "bk", "stages", "b_kmajor", "pad_b", "swap", "ea", "eb",
-                "regs_p", "regs_c",
+                "op",
+                "n",
+                "groups",
+                "bk",
+                "stages",
+                "b_kmajor",
+                "pad_b",
+                "swap",
+                "ea",
+                "eb",
+                "regs_p",
+                "regs_c",
+                "cluster_x",
             ],
         }
     }
@@ -163,6 +174,14 @@ impl Emitter<'_> {
                 }
                 v
             }
+            (_, "cluster_x") => {
+                if self.id == WGMMA_WS && g.caps.bulk.is_some_and(|b| b.multicast && b.cluster >= 2)
+                {
+                    vec![1, 2]
+                } else {
+                    vec![1]
+                }
+            }
             _ => vec![],
         }
     }
@@ -216,6 +235,7 @@ impl Emitter<'_> {
                 param(x, "eb"),
                 x.regs[0],
                 x.regs[1],
+                x.cluster[0].max(1),
             ],
         }
     }
@@ -409,6 +429,18 @@ impl Emitter<'_> {
                 });
             }
             (WGMMA | WGMMA_WS, "regs_p") | (WGMMA | WGMMA_WS, "regs_c") => dom = vec![0],
+            (WGMMA_WS, "cluster_x") => {
+                let direct = pre[7] == 0;
+                let a_smem = g
+                    .caps
+                    .matrix
+                    .get((pre[0] as usize).wrapping_sub(2))
+                    .is_some_and(|o| o.a == MHome::Smem);
+                let gx = site.c / pre[1].max(1);
+                if !(direct && a_smem && gx >= 2 && gx.is_multiple_of(2)) {
+                    dom = vec![1];
+                }
+            }
             _ => {}
         }
         // The largest tiles and panels first: the threshold the bound cuts
@@ -687,6 +719,9 @@ impl Emitter<'_> {
                 x.swap = swap;
                 x.producers = u64::from(self.id == WGMMA_WS);
                 x.regs = [c[10], c[11]];
+                let cx = c.get(12).copied().unwrap_or(1).max(1);
+                x.cluster = [cx, 1];
+                x.multicast = [cx > 1, false];
                 x.params = vec![
                     ("ea", c[8]),
                     ("eb", c[9]),

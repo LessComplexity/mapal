@@ -112,8 +112,9 @@ impl Kernel<'_> {
         // for a row of `cols >= 32` (power of 2) 2-byte elements (`chunks = cols / 8`),
         // chunk `c` on row `r` maps to `c ^ ((r >> 1) & 3)` when `cols == 32`
         // (64 B/row) or `c ^ (r & 7)` when `cols >= 64` (>= 128 B/row).
-        let swz_a = ea == 2 && g.pad_a == 0;
-        let swz_b = eb == 2 && g.pad_b == 0;
+        let b_row_elems = if g.bt { bk } else { bn };
+        let swz_a = ea == 2 && g.pad_a == 0 && bk >= 32 && bk.is_power_of_two();
+        let swz_b = eb == 2 && g.pad_b == 0 && b_row_elems >= 32 && b_row_elems.is_power_of_two();
         let swizzle_chunk = |k: &mut Self, r: &str, c: &str, row_elems: u64| -> String {
             let mask = if row_elems == 32 {
                 let rs = k.tmp();
@@ -767,6 +768,7 @@ impl Kernel<'_> {
                 None
             }
         };
+        let ro = s.radix.as_deref().and_then(|x| x.out.as_ref());
         for part in [false, true] {
             self.out
                 .push_str(if part { "st_part:\n" } else { "st_whole:\n" });
@@ -775,7 +777,11 @@ impl Kernel<'_> {
                 for half in 0..2u64 {
                     let lr = self.op("add", &lrow, mi as u64 * MMA_M + half * 8);
                     let r = self.op("add", row0, &lr);
-                    let rr = self.op("mul", &r, s.c);
+                    let rr = if ro.is_some() {
+                        String::new()
+                    } else {
+                        self.op("mul", &r, s.c)
+                    };
                     for ni in 0..nt {
                         let base = (mi * nt + ni) * 4 + half as usize * 2;
                         let mut xs = Vec::new();
@@ -803,6 +809,24 @@ impl Kernel<'_> {
                                 self.line(format!(
                                     "call void asm sideeffect \"red.relaxed.gpu.global.add.f32 [$0], $1;\", \"l,f,~{{memory}}\"(ptr addrspace(1) {p}, float {x})"
                                 ));
+                            }
+                            continue;
+                        }
+                        if let Some(o) = ro {
+                            for (j, x) in xs.iter().enumerate() {
+                                let c = self.op("add", col0, &lc);
+                                let cc = self.plus(c, j as u64);
+                                let oi = self.radix_at(o, &r, &cc);
+                                if part {
+                                    self.store_o(std::slice::from_ref(x), &oi);
+                                } else if self.epi.is_some() {
+                                    self.store_cells(std::slice::from_ref(x), &oi);
+                                } else {
+                                    let op = self.gep(1, "%o", &oi);
+                                    self.line(format!(
+                                        "store float {x}, ptr addrspace(1) {op}, align 4"
+                                    ));
+                                }
                             }
                             continue;
                         }

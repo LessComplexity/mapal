@@ -142,6 +142,7 @@ fn actual_arithmetic_scalar_modes_preserve_order_and_geometry() {
                         p0: None,
                         head: "entry",
                         tmap: Vec::new(),
+                        cluster_x: 1,
                         streamed: [false; 2],
                     };
                     let result = k.step("%acc", "%a", "%b");

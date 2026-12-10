@@ -85,8 +85,11 @@ fn mma_pieces_on_the_measured_cells() {
         };
         let on = at(crate::GpuArms::default());
         assert_eq!(on.splits(), best, "{m}x{n}x{k}: {on:?}");
-        assert!(matches!(on, Combine::Atomic { .. } | Combine::None));
-        let off = at(off(&["mma-combine"]));
+        assert!(matches!(
+            on,
+            Combine::Atomic { .. } | Combine::StreamK { .. } | Combine::None
+        ));
+        let off = at(off(&["mma-combine", "mma-walk"]));
         assert_eq!(off, Combine::None, "{m}x{n}x{k}");
     }
 }

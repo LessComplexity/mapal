@@ -30,6 +30,38 @@ pub(crate) const WIN_STEPS: u64 = 2048;
 /// control (`tid`, the block's origin, one base per operand).
 const WIN_ADDR_REGS: u64 = 12;
 
+/// Shared-memory halo staging geometry for `k_window::window_halo`: a CTA
+/// cooperatively stages the overlapping operand's input tile (plus halo) and
+/// the broadcast filter into `@mapal_smem`, synchronizes once, and evaluates
+/// every output cell in exact `k = 0 .. site.k` order with bank-conflict-free
+/// 16-byte shared-memory loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WinHalo {
+    /// `true`: operand A is the overlapping window and B is the broadcast filter;
+    /// `false`: operand B is the overlapping window and A is the broadcast filter.
+    pub win_a: bool,
+    /// `true`: 2-D stencil (`ksplit.is_some()`); `false`: 1-D sliding window.
+    pub is_2d: bool,
+    /// Block thread dimensions (`bx * by == NAIVE_THREADS`, `bx` power of 2).
+    pub bx: u64,
+    pub by: u64,
+    /// Shared-memory tile height (rows, 1 for 1-D) and 16-byte-aligned row
+    /// stride in elements.
+    pub sh: u64,
+    pub sw: u64,
+    /// Element offset in `@mapal_smem` where the broadcast filter begins
+    /// (aligned to 16 bytes).
+    pub flt_off: u64,
+    /// Dynamic shared-memory bytes requested at launch.
+    pub smem: u64,
+    /// Vector width (elements) for cooperative global -> SMEM bulk loads
+    /// (`1`, `2`, or `4`, proven aligned from `rd.base`, `rd.ci`, and `bn`).
+    pub gvec: u64,
+    /// `true`: emit a `k` loop (for large tap counts past [`WIN_STEPS`]);
+    /// `false`: fully unroll `k` straight-line.
+    pub looped: bool,
+}
+
 /// The register-blocked window kernel's geometry (`func::gpu::k_window`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WinTile {
@@ -45,6 +77,9 @@ pub(crate) struct WinTile {
     pub regs: u64,
     /// Blocks one SM holds at `regs` (the header's `.minnctapersm`).
     pub blocks_per_sm: u64,
+    /// Shared-memory halo staging plan when the CTA stages the input halo
+    /// cooperatively (`None`: register-only `window_cells`).
+    pub halo: Option<WinHalo>,
 }
 
 impl WinTile {
@@ -56,6 +91,19 @@ impl WinTile {
     /// The launch's blocks of [`NAIVE_THREADS`].
     pub(crate) fn blocks(&self, site: &TileSite) -> u64 {
         self.threads(site).div_ceil(NAIVE_THREADS)
+    }
+
+    /// The launch's `(gx, gy)` grid dimensions.
+    pub(crate) fn grid(&self, site: &TileSite) -> (u64, u64) {
+        match self.halo {
+            Some(h) => (site.c / (h.bx * self.v), site.rows / (h.by * self.r)),
+            None => (self.blocks(site), 1),
+        }
+    }
+
+    /// Dynamic shared memory bytes required by the launch.
+    pub(crate) fn smem(&self) -> u64 {
+        self.halo.map_or(0, |h| h.smem)
     }
 }
 
@@ -328,6 +376,197 @@ fn rank(c: &crate::profile::PlanCost) -> (f64, f64) {
 /// [`TargetProfile::site_ns`] with its loads and stores a trip — against the
 /// one-cell kernel's two loads a step. A part without plan rates takes the
 /// candidate with the fewest loads a cell, where below the one-cell kernel's.
+/// Best cooperative SMEM-halo candidate for `site`, if its reads match a
+/// unit-stride 1-D sliding window (`clane == 1, ck == 1`) or 2-D stencil
+/// (`ksplit` with `clane == 1, ck == 0, cq == ci, cr == 1`) against a
+/// broadcast filter (`ci == 0, clane == 0, ksplit == None`), and its SMEM
+/// tile fits on the device.
+fn window_halo_fit(
+    site: &TileSite,
+    profile: &TargetProfile,
+    gpu: &Gpu,
+) -> Option<((f64, f64), WinTile)> {
+    use mapal_ir::TileOperand::{A, B};
+    let e = elem_bytes_of(&site.elem);
+    if !matches!(e, 4 | 8) || site.k < 4 {
+        return None;
+    }
+    let v_w = GPU_VEC_BYTES / e;
+    let (win_a, rd, frd) = match (site.overlaps(A), site.overlaps(B)) {
+        (true, false) => (true, &site.a, &site.b),
+        (false, true) => (false, &site.b, &site.a),
+        _ => return None,
+    };
+    if frd.ci != 0 || frd.clane != 0 || frd.ksplit.is_some() {
+        return None;
+    }
+    let priced = profile.priced();
+    let (fr, fv) = (gpu.geom.win_r, gpu.geom.win_v);
+    let mut best: Option<((f64, f64), WinTile)> = None;
+
+    let mut consider = |r: u64,
+                        v: u64,
+                        bx: u64,
+                        by: u64,
+                        is_2d: bool,
+                        sh: u64,
+                        sw: u64,
+                        gvec: u64,
+                        lds_wfs: u64,
+                        gld: u64,
+                        regs: u64,
+                        looped: bool| {
+        let flt_off = (sh * sw).next_multiple_of(v_w);
+        let smem = (flt_off + site.k.next_multiple_of(v_w)) * e;
+        if smem == 0 || smem > gpu.smem_per_block || regs > gpu.regs_per_thread {
+            return;
+        }
+        let smem_blocks = gpu.smem_per_sm / (smem + gpu.smem_reserved_per_block).max(1);
+        let per_sm = (gpu.regs_per_sm / (regs * NAIVE_THREADS))
+            .min(smem_blocks)
+            .min(gpu.max_threads_per_sm / NAIVE_THREADS)
+            .min(gpu.max_blocks_per_sm);
+        if per_sm == 0 {
+            return;
+        }
+        let halo = WinHalo {
+            win_a,
+            is_2d,
+            bx,
+            by,
+            sh,
+            sw,
+            flt_off,
+            smem,
+            gvec,
+            looped,
+        };
+        let w = WinTile {
+            r,
+            v,
+            loads: gld.max(1),
+            regs,
+            blocks_per_sm: per_sm,
+            halo: Some(halo),
+        };
+        // Price with the cooperative global loads + SMEM wavefronts + stores +
+        // 1 block barrier; the block's distinct elements in L2 match `(bm, bn)`.
+        let stores = win_stores(site, r, v);
+        let per_store = (v * e).div_ceil((stores / r.max(1)).max(1)).max(e);
+        let st_wfs = stores * warp_lines(v * e, per_store, gpu.warp);
+        let lsu = gld * (gvec * e * gpu.warp).div_ceil(GPU_WAVEFRONT_BYTES) + lds_wfs + st_wfs;
+        let mut sh_shape = win_shape(site, r, v, lsu, per_sm, site.k);
+        sh_shape.bm = by * r;
+        sh_shape.bn = bx * v;
+        sh_shape.blocks = (site.c / sh_shape.bn) * (site.rows / sh_shape.bm);
+        sh_shape.tiles = sh_shape.blocks;
+        sh_shape.sm = smem;
+        let blk = [sh_shape.bm, sh_shape.bn, site.k];
+        sh_shape.l2 =
+            site.distinct(A, blk).elems * sh_shape.ea + site.distinct(B, blk).elems * sh_shape.eb;
+        let key = match priced.site_ns(&sh_shape) {
+            Some(c) => rank(&c),
+            None => (gld as f64 / (r * v) as f64, 0.0),
+        };
+        if best.is_none_or(|(b, _)| key < b) {
+            best = Some((key, w));
+        }
+    };
+
+    if let Some(ks) = rd.ksplit {
+        // 2-D sliding window: `img[(i + ky) * stride + (j + kx)]`.
+        let kw = ks.div;
+        if kw < 2
+            || !site.k.is_multiple_of(kw)
+            || rd.clane != 1
+            || rd.ck != 0
+            || ks.cq != rd.ci
+            || ks.cr != 1
+            || kw - 1 > NAIVE_THREADS
+        {
+            return None;
+        }
+        let kh = site.k / kw;
+        if kh < 2 {
+            return None;
+        }
+        let cands = [
+            (32u64, 8u64, 4u64, v_w),
+            (32, 8, 2, v_w),
+            (16, 16, 2, v_w),
+            (16, 16, 4, v_w),
+        ];
+        for (bx, by, r, v) in cands {
+            if (fr > 0 && r != fr) || (fv > 0 && v != fv) {
+                continue;
+            }
+            let (bm, bn) = (by * r, bx * v);
+            if !site.rows.is_multiple_of(bm) || !site.c.is_multiple_of(bn) {
+                continue;
+            }
+            let mut gvec = v_w;
+            while gvec > 1
+                && !((rd.base * e).is_multiple_of(gvec * e)
+                    && (rd.ci * e).is_multiple_of(gvec * e)
+                    && v.is_multiple_of(gvec))
+            {
+                gvec /= 2;
+            }
+            let sh = bm + kh - 1;
+            let n_rvec = (v + kw - 1).div_ceil(v_w);
+            let sw = (bn - v + n_rvec * v_w).next_multiple_of(v_w);
+            let bulk_gld = sh.div_ceil(by) * (v / gvec);
+            let h_stride = (kw - 1).next_power_of_two();
+            let halo_gld = sh.div_ceil(NAIVE_THREADS / h_stride);
+            let flt_gld = site.k.div_ceil(NAIVE_THREADS);
+            let gld = bulk_gld + halo_gld + flt_gld;
+            // Bank-conflict-free 128-bit LDS (4 wavefronts per LDS.128) + broadcast filter.
+            let lds_wfs = (r + kh - 1) * n_rvec * 4 + site.k;
+            let regs = (r * v + r * n_rvec * v_w + 20).next_multiple_of(8);
+            let looped = r * v * site.k > WIN_STEPS;
+            consider(r, v, bx, by, true, sh, sw, gvec, lds_wfs, gld, regs, looped);
+        }
+    } else if rd.clane == 1 && rd.ck == 1 {
+        // 1-D sliding window (FIR): `s[base + ci*i + l + k]`.
+        if fr > 1 {
+            return None;
+        }
+        let vs: Vec<u64> = match fv {
+            0 => vec![2 * v_w, v_w],
+            v if v.is_multiple_of(v_w) => vec![v],
+            _ => return None,
+        };
+        let (bx, by, r) = (NAIVE_THREADS, 1, 1);
+        for v in vs {
+            let bn = bx * v;
+            if !site.c.is_multiple_of(bn) {
+                continue;
+            }
+            let mut gvec = v_w;
+            while gvec > 1
+                && !((rd.base * e).is_multiple_of(gvec * e)
+                    && (rd.ci * e).is_multiple_of(gvec * e)
+                    && v.is_multiple_of(gvec))
+            {
+                gvec /= 2;
+            }
+            let sw = (bn + site.k).next_multiple_of(v_w);
+            let bulk_gld = v / gvec;
+            let halo_gld = (site.k - 1).div_ceil(NAIVE_THREADS);
+            let flt_gld = site.k.div_ceil(NAIVE_THREADS);
+            let gld = bulk_gld + halo_gld + flt_gld;
+            let n_win = v / v_w;
+            let chunks = site.k / v_w;
+            // Sliding 128-bit LDS window: `n_win + chunks` signal LDS.128 + `chunks` broadcast LDS.128.
+            let lds_wfs = (n_win + chunks) * 4 + chunks + (site.k % v_w) * (v + 1);
+            let regs = (2 * v + 2 * v_w + 16).next_multiple_of(8);
+            let looped = v * site.k > WIN_STEPS || site.k > 128;
+            consider(r, v, bx, by, false, 1, sw, gvec, lds_wfs, gld, regs, looped);
+        }
+    }
+    best
+}
+
 pub(crate) fn window_fit(
     site: &TileSite,
     profile: &TargetProfile,
@@ -358,9 +597,14 @@ pub(crate) fn window_fit(
         ))
         .map(|c| rank(&c));
     let mut best: Option<((f64, f64), WinTile)> = None;
-    // A forced geometry (`--geom=win_r=`, `win_v=`) is the only candidate,
-    // taken unpriced where it divides the site.
-    let (fr, fv) = (gpu.geom.win_r, gpu.geom.win_v);
+    // A forced geometry (`--geom=win_r=`, `win_v=`, `win_halo=`) is the only
+    // candidate, taken unpriced where it divides the site.
+    let (fr, fv, fhalo) = (gpu.geom.win_r, gpu.geom.win_v, gpu.geom.win_halo);
+    if fhalo == 1
+        && let Some((_, hw)) = window_halo_fit(site, profile, gpu)
+    {
+        return Some(hw);
+    }
     let forced = fr > 0 || fv > 0;
     let rs: Vec<u64> = match fr {
         0 => vec![1, 2, 4, 8],
@@ -389,6 +633,7 @@ pub(crate) fn window_fit(
                 loads: s.loads.len() as u64,
                 regs,
                 blocks_per_sm: per_sm,
+                halo: None,
             };
             let lsu = win_wavefronts(site, &s, r, v, gpu.warp);
             let key = match priced.site_ns(&win_shape(site, r, v, lsu, per_sm, site.k)) {
@@ -400,8 +645,39 @@ pub(crate) fn window_fit(
             }
         }
     }
+    // Cooperative SMEM-halo candidate: when `win_halo != 2` (and no forced
+    // register geometry), take SMEM-halo where CTA staging physically pays
+    // for its barrier + SMEM write overhead:
+    //  1. register-only refused (large `k` past `WIN_STEPS`), or
+    //  2. 1-D sliding window with high per-thread halo load amplification
+    //     (`rw.loads >= 16`, i.e., `k >= 32`), or
+    //  3. 2-D stencil whose register-only tile lost vertical reuse (`rw.r < 2`
+    //     at large tap grids like 17×17 / 21×21), or
+    //  4. DRAM-cold window (`distinct operand bytes > l2_keep_bytes()`), where
+    //     2-D CTA blocking and 1-D halo sharing cut L2/DRAM amplification.
+    if fhalo != 2
+        && !forced
+        && let Some((hkey, hw)) = window_halo_fit(site, profile, gpu)
+    {
+        let h = hw.halo.expect("halo candidate has WinHalo");
+        let op_bytes = site.distinct_whole(A).elems * site.a.elem_bytes(&site.elem)
+            + site.distinct_whole(B).elems * site.b.elem_bytes(&site.elem);
+        let cold = op_bytes > gpu.l2_keep_bytes();
+        let v_w = GPU_VEC_BYTES / elem_bytes_of(&site.elem).max(1);
+        let take_halo = match best {
+            None => true,
+            Some((_, rw)) => {
+                cold || (!h.is_2d && site.k >= 32 && rw.loads >= 16)
+                    || (h.is_2d && site.k >= 64 && (rw.r < 2 || rw.v < v_w))
+            }
+        };
+        if take_halo {
+            best = Some((hkey, hw));
+        }
+    }
     let (key, w) = best?;
     let pays = forced
+        || w.halo.is_some()
         || match naive {
             Some(n) => key < n,
             None => key.0 < 2.0 * site.k as f64,

@@ -292,8 +292,17 @@ impl TargetProfile {
         };
         let mut warps_y = (0..=warps.ilog2())
             .map(|p| 1u64 << p)
+            .filter(|&wy| {
+                let wx = warps / wy;
+                rows.is_multiple_of(wy * wm) && c.is_multiple_of(wx * wn)
+            })
             .min_by_key(|&wy| aspect(wy))
-            .unwrap_or(1);
+            .unwrap_or_else(|| {
+                (0..=warps.ilog2())
+                    .map(|p| 1u64 << p)
+                    .min_by_key(|&wy| aspect(wy))
+                    .unwrap_or(1)
+            });
         let mut warps_x = warps / warps_y;
         let mut halve_x = true;
         while !walk

@@ -32,7 +32,7 @@ struct Entry<'a> {
 /// `local-rtx-5080/hardware-properties.md`. The replay must find exactly
 /// these: a rule change that fixes one moves it out, one that breaks a
 /// measurement fails here.
-const OPEN: [(&str, &str, &str, &str); 23] = [
+const OPEN: [(&str, &str, &str, &str); 24] = [
     // The launch does not read whether its operands are in L2 (flushed
     // L2 wins, warm L2 and the composed MLP lose): `residence_plan`.
     ("asyncstage", "h100-pcie", "on", "l2-flushed"),
@@ -56,6 +56,10 @@ const OPEN: [(&str, &str, &str, &str); 23] = [
     ("streamk", "rtx-3090", "on", "-"),
     ("streamk", "rtx-4090", "off", "-"),
     ("streamk", "rtx-5090", "on", "-"),
+    // Tier 3 Item 12A: `tf32-radix` now caches radix digits, uses 32-bit div,
+    // fits 1x4 warp tiles, and walks stream-K (RTX 5080 convmc ladder 1.32-1.86x);
+    // the pre-Item-12A RTX 5090 row awaits re-measurement on the new kernel.
+    ("tf32-radix", "rtx-5090", "off", "-"),
     // The filled tile lowers the split count on the free order: the
     // order axis is not a rule input.
     ("warp-fill", "rtx-3090", "off", "free-order"),
@@ -460,7 +464,7 @@ fn rung_rules_replay() {
     }
     assert_eq!(open, OPEN.to_vec(), "measurements the rules do not pick");
     // The counts the evidence file reports.
-    assert_eq!((picked, null, mixed, open.len()), (198, 86, 18, 23));
+    assert_eq!((picked, null, mixed, open.len()), (197, 86, 18, 24));
 }
 
 /// precision `split-rate`: the split is weighed against the FFMA tile's

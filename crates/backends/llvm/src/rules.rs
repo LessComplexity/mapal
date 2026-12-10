@@ -476,7 +476,7 @@ pub fn rungs(g: &Gpu, wps: u64, face: Face) -> GpuRungs {
         retain_delta: false,
         rowfold_layout: false,
         streams: false,
-        tf32_radix: false,
+        tf32_radix: true,
         // f32-tensor-cores `mma-depth`: the TF32 tile's deepest-in-flight
         // panel at its register-first residency lost every measured site
         // on the rtx-5080 (128 × 4096 × 4096 `bk` 16 × 5 stages 0.143 against

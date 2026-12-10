@@ -128,6 +128,7 @@ impl Kernel<'_> {
             }
         }
         // Barriers: full (kind 0), ready (1), empty (2), `stages` each.
+        let mcast = direct && g.a_home == Home::Smem && !persist && g.cluster_x == 2;
         let bars = self.tmp();
         self.line(format!(
             "{bars} = getelementptr inbounds i8, ptr addrspace(3) @mapal_smem, i64 {}",
@@ -135,7 +136,8 @@ impl Kernel<'_> {
         ));
         let t32 = self.i32_of(&tid);
         for kind in 0..3u64 {
-            let count = [1, wgt, g.groups * WARPGROUP_WARPS][kind as usize];
+            let empty_count = g.groups * WARPGROUP_WARPS * if mcast { g.cluster_x } else { 1 };
+            let count = [1, wgt, empty_count][kind as usize];
             for x in 0..st {
                 let a = self.bar_at(&bars, &((kind * st + x) * BULK_BAR_BYTES).to_string());
                 self.asm_args(
@@ -147,6 +149,11 @@ impl Kernel<'_> {
         }
         self.asm("fence.mbarrier_init.release.cluster;");
         self.line("call void @llvm.nvvm.barrier0()");
+        if mcast {
+            self.asm(
+                "barrier.cluster.arrive.relaxed.aligned; barrier.cluster.wait.acquire.aligned;",
+            );
+        }
         let bar = |k: &mut Self, kind: u64, stage: &str| {
             let o = k.op("mul", stage, BULK_BAR_BYTES);
             let o = k.op("add", &o, kind * st * BULK_BAR_BYTES);
@@ -285,7 +292,50 @@ impl Kernel<'_> {
         let base = self.op("mul", &x, sb);
         let ad = self.smem_at(&base);
         let copy = "cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [$0], [$1, {$2, $3}], [$4];";
-        if g.ws_a_cols() > 1 {
+        if mcast {
+            // 2x1 CTA cluster: CTA 0 multicasts `a` (identical row0, k0) into
+            // both CTAs' SMEM and `full[s]` mbarriers (mask 0b11 = 3).
+            let crank = self.tmp();
+            self.line(format!(
+                "{crank} = call i32 asm \"mov.u32 $0, %cluster_ctarank;\", \"=r\"()"
+            ));
+            let is0 = self.tmp();
+            self.line(format!("{is0} = icmp eq i32 {crank}, 0"));
+            self.line(format!("br i1 {is0}, label %pma, label %pmb"));
+            self.out.push_str("pma:\n");
+            if g.ws_a_cols() > 1 {
+                let kq = self.op("udiv", &k0, ra);
+                let kq = self.i32_of(&kq);
+                self.asm_args(
+                    "cp.async.bulk.tensor.3d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [$0], [$1, {$2, $3, $4}], [$5], $6;",
+                    "r,l,r,r,r,r,h",
+                    &[
+                        format!("i32 {ad}"),
+                        format!("i64 {}", tms[0]),
+                        "i32 0".into(),
+                        format!("i32 {r32}"),
+                        format!("i32 {kq}"),
+                        format!("i32 {fb}"),
+                        "i16 3".into(),
+                    ],
+                );
+            } else {
+                self.asm_args(
+                    "cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [$0], [$1, {$2, $3}], [$4], $5;",
+                    "r,l,r,r,r,h",
+                    &[
+                        format!("i32 {ad}"),
+                        format!("i64 {}", tms[0]),
+                        format!("i32 {k32}"),
+                        format!("i32 {r32}"),
+                        format!("i32 {fb}"),
+                        "i16 3".into(),
+                    ],
+                );
+            }
+            self.line("br label %pmb");
+            self.out.push_str("pmb:\n");
+        } else if g.ws_a_cols() > 1 {
             // The k digits: coordinates (0, row0, k0 / ra).
             let kq = self.op("udiv", &k0, ra);
             let kq = self.i32_of(&kq);
@@ -400,7 +450,13 @@ impl Kernel<'_> {
         };
         self.line(format!("{fin} = icmp eq i64 {jn}, {last}"));
         self.line(format!("br i1 {fin}, label %pend, label %pl"));
-        self.out.push_str("pend:\n  ret void\n");
+        self.out.push_str("pend:\n");
+        if mcast {
+            self.asm(
+                "barrier.cluster.arrive.relaxed.aligned; barrier.cluster.wait.acquire.aligned;",
+            );
+        }
+        self.out.push_str("  ret void\n");
 
         // ---- consumer warpgroups ----
         self.out.push_str("cons:\n");
@@ -762,11 +818,25 @@ impl Kernel<'_> {
             let prev = self.op("sub", &gs, 1);
             let px = self.op("urem", &prev, st);
             let eb = bar(self, 2, &px);
-            self.asm_args(
-                "mbarrier.arrive.shared::cta.b64 _, [$0];",
-                "r",
-                &[format!("i32 {eb}")],
-            );
+            if mcast {
+                for dst in 0..g.cluster_x {
+                    let rm = self.tmp();
+                    self.line(format!(
+                        "{rm} = call i32 asm \"mapa.shared::cluster.u32 $0, $1, {dst};\", \"=r,r\"(i32 {eb})"
+                    ));
+                    self.asm_args(
+                        "mbarrier.arrive.shared::cluster.b64 _, [$0];",
+                        "r",
+                        &[format!("i32 {rm}")],
+                    );
+                }
+            } else {
+                self.asm_args(
+                    "mbarrier.arrive.shared::cta.b64 _, [$0];",
+                    "r",
+                    &[format!("i32 {eb}")],
+                );
+            }
             self.line("br label %clt");
             self.out.push_str("clt:\n");
         }
@@ -867,6 +937,11 @@ impl Kernel<'_> {
             self.line(format!("{more} = icmp ult i64 {tn}, {n_t}"));
             self.line(format!("br i1 {more}, label %ctl, label %cend"));
             self.out.push_str("cend:\n");
+        }
+        if mcast {
+            self.asm(
+                "barrier.cluster.arrive.relaxed.aligned; barrier.cluster.wait.acquire.aligned;",
+            );
         }
         self.out.push_str("  ret void\n}\n");
         // The tensor maps' recipe (`mapal_gpu.c` `tmap_of`).

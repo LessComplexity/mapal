@@ -411,12 +411,32 @@ pub(super) fn cpu_machine(p: &TargetProfile) -> Machine {
         grid_sync_ns: None,
         rr_jitter: None,
     };
+    let vlanes = (p.vec_bytes / 4).max(1);
+    let smt_slots = p.smt.max(1);
+    let res = vec![
+        Resource {
+            what: Res::Slots,
+            cap: geo(smt_slots),
+            granule: 1,
+            reserve: 0,
+            per_slot: 1,
+            per_lane: 0,
+        },
+        Resource {
+            what: Res::Regs,
+            cap: geo(p.vec_regs.max(8) * vlanes * smt_slots),
+            granule: vlanes,
+            reserve: 0,
+            per_slot: 0,
+            per_lane: p.vec_regs.max(8),
+        },
+    ];
     Machine {
         label: p.name.to_string(),
         exec,
         places,
         groups: Vec::new(),
-        res: Vec::new(),
+        res,
         pipes: Vec::new(),
         ops,
         movers,

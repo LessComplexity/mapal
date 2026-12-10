@@ -187,6 +187,7 @@ impl TargetProfile {
                         eb: form.eb,
                         a_home,
                         b_kmajor: form.b_kmajor,
+                        cluster_x: 1,
                     };
                     let per = geom.ws_stage_bytes() + 24;
                     let stages = (g.smem_per_block / per).min(k / bk);

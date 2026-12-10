@@ -11,12 +11,15 @@ pub(super) fn combine(
     arms: crate::GpuArms,
 ) -> Combine {
     // A window's taps (`window`) are walked in order: its `k` is not cut.
-    let window = site.a.ksplit.is_some() || site.b.ksplit.is_some() || radix_whole(site);
-    if order == Order::Sequential || l.wgmma.is_some() || window {
+    let ksplit = site.a.ksplit.is_some() || site.b.ksplit.is_some();
+    if order == Order::Sequential || l.wgmma.is_some() || ksplit {
         return Combine::None;
     }
     if let Some(m) = l.mma {
         return mma_combine(l, &m, site, profile, order, arms);
+    }
+    if radix_whole(site) {
+        return Combine::None;
     }
     let gpu = profile.gpu().expect("a GPU site has a GPU profile");
     // Warp-cooperative k-major GEMV: avoid atomic/zero-pass split overhead

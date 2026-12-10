@@ -343,7 +343,7 @@ pub(super) fn launch_split_rules(
             let tiles = (site.rows / w.bm()) * (site.c / w.bn());
             let ctas = gpu.sms * w.blocks_per_sm.max(1);
             let tile_bytes = w.bm() * w.bn() * 4;
-            let w = match rungs.ws_persist
+            let w = match (rungs.ws_persist || w.groups == 1)
                 && crate::rules::ws_persist_pays(gpu, tiles, ctas, w.stages, tile_bytes)
             {
                 true => GpuWgmmaTile { ctas, ..w },
@@ -353,6 +353,30 @@ pub(super) fn launch_split_rules(
                 0 => (site.c / w.bn(), site.rows / w.bm()),
                 c => (c, 1),
             };
+            let r_h = raster(
+                rungs,
+                w.bm(),
+                w.bn(),
+                w.blocks_per_sm,
+                w.eb,
+                gpu.matrix_flops_per_ns(&op),
+            );
+            let op_bytes = site.rows * site.k * w.ea + site.k * site.c * w.eb;
+            let cluster_x = if gpu.caps.bulk.is_some_and(|b| b.multicast)
+                && w.ws
+                && w.direct
+                && w.ctas == 0
+                && w.a_home == Home::Smem
+                && r_h == 1
+                && gx >= 2
+                && gx.is_multiple_of(2)
+                && op_bytes > gpu.l2_keep_bytes()
+            {
+                2
+            } else {
+                1
+            };
+            let w = GpuWgmmaTile { cluster_x, ..w };
             return Launch {
                 arithmetic: Arithmetic::HalfWgmma,
                 tiled: None,
@@ -362,14 +386,7 @@ pub(super) fn launch_split_rules(
                 gy,
                 block: w.threads(gpu.warp),
                 smem: w.smem_bytes(),
-                raster: raster(
-                    rungs,
-                    w.bm(),
-                    w.bn(),
-                    w.blocks_per_sm,
-                    w.eb,
-                    gpu.matrix_flops_per_ns(&op),
-                ),
+                raster: r_h,
                 rungs,
                 combine: Combine::None,
                 cells: 1,
@@ -479,7 +496,7 @@ pub(super) fn launch_split_rules(
                 let ctas = gpu.sms * w.blocks_per_sm.max(1);
                 let tile_bytes = w.bm() * w.bn() * 4;
                 let w = match w.ws
-                    && rungs.ws_persist
+                    && (rungs.ws_persist || w.groups == 1)
                     && crate::rules::ws_persist_pays(gpu, tiles, ctas, w.stages, tile_bytes)
                 {
                     true => GpuWgmmaTile { ctas, ..w },
@@ -519,7 +536,7 @@ pub(super) fn launch_split_rules(
                 site.c,
                 site.k,
                 rungs.wide,
-                rungs.fill,
+                rungs.fill || rx.is_some(),
                 Depth::of(&rungs, e),
             );
             if let Some(m) = mma {
@@ -865,15 +882,16 @@ pub(super) fn launch_split_rules(
                 .then(|| window_fit(site, profile, &rungs))
                 .flatten()
             {
+                let (gx, gy) = w.grid(site);
                 return Launch {
                     arithmetic,
                     tiled: None,
                     mma: None,
                     wgmma: None,
-                    gx: w.blocks(site),
-                    gy: 1,
+                    gx,
+                    gy,
                     block: NAIVE_THREADS,
-                    smem: 0,
+                    smem: w.smem(),
                     raster: 1,
                     rungs,
                     combine: Combine::None,

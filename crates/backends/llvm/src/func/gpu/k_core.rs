@@ -347,14 +347,34 @@ impl Kernel<'_> {
     /// `Σ coef·((x ÷ stride) % radix)` — one axis of a mixed-radix address
     /// ([`mapal_ir::RadixAddr`]); constant divisors, which LLVM strength-reduces.
     pub(super) fn digits(&mut self, ds: &[mapal_ir::AxisDigit], x: &str) -> String {
+        self.digits_bounded(ds, x, u64::MAX)
+    }
+
+    /// [`Self::digits`] using 32-bit division/remainder when `extent < 2^31`
+    /// even inside `i64`-indexed tensor-core kernels (`op32` avoids 64-bit
+    /// magic-multiply `IMAD.HI` sequences on non-power-of-two radix axes such
+    /// as `3×3` convolution `k / 9`, `k % 3`).
+    pub(super) fn digits_bounded(
+        &mut self,
+        ds: &[mapal_ir::AxisDigit],
+        x: &str,
+        extent: u64,
+    ) -> String {
+        let fast32 = self.idx == "i64" && extent < (1 << 31);
         let mut acc = "0".to_string();
         for d in ds {
             let q = if d.stride == 1 {
                 x.to_string()
+            } else if fast32 {
+                self.op32("udiv", x, d.stride)
             } else {
                 self.op("udiv", x, d.stride)
             };
-            let r = self.op("urem", &q, d.radix);
+            let r = if fast32 {
+                self.op32("urem", &q, d.radix)
+            } else {
+                self.op("urem", &q, d.radix)
+            };
             let v = self.op("mul", &r, d.coef);
             acc = self.op("add", &acc, &v);
         }
@@ -363,8 +383,8 @@ impl Kernel<'_> {
 
     /// A mixed-radix address at `(i, lane)` without its `k` digits.
     pub(super) fn radix_at(&mut self, r: &mapal_ir::RadixAddr, i: &str, lane: &str) -> String {
-        let x = self.digits(&r.i, i);
-        let y = self.digits(&r.lane, lane);
+        let x = self.digits_bounded(&r.i, i, self.site.rows);
+        let y = self.digits_bounded(&r.lane, lane, self.site.c);
         let z = self.op("add", &x, &y);
         self.plus(z, r.base)
     }

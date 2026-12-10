@@ -62,11 +62,16 @@ impl Kernel<'_> {
         for m in 0..self.tmap.len() {
             more += &format!(", ptr byval([128 x i8]) align 64 \"nvvm.grid_constant\" %tm{m}");
         }
+        let cluster = if self.cluster_x > 1 {
+            format!(" \"nvvm.cluster_dim\"=\"{},1,1\"", self.cluster_x)
+        } else {
+            String::new()
+        };
         self.out.push_str(&format!(
             "define ptx_kernel void @{name}(\
              ptr addrspace(1) {ro} align {aa} {a0}, \
              ptr addrspace(1) {ro} align {ab_} {b0}, \
-             ptr addrspace(1) noalias align {align} %o{}{more}) \"nvvm.maxntid\"=\"{threads}\"{min_blocks} {{\n\
+             ptr addrspace(1) noalias align {align} %o{}{more}) \"nvvm.maxntid\"=\"{threads}\"{min_blocks}{cluster} {{\n\
              entry:\n",
             self.epi_params(align)
         ));

@@ -301,6 +301,31 @@ fn evaluate_at(m: &Machine, s: &Site, x: &Schedule, d: &Declared, c: Corner, flo
             r.b = r.b.saturating_sub(f.a.min(f.b));
         }
     }
+    // Cluster TMA multicast (`x.multicast`, `x.cluster`): each cluster of `c`
+    // slots fetches a multicasted operand once from L2/memory instead of `c`
+    // times, dividing re-reads beyond the cold-miss floor `once_a` / `once_b`
+    // (preserving `evaluate_floor <= evaluate`) and dividing per-panel L2 feed.
+    let mc_a = if x.multicast[0] {
+        x.cluster[0].max(1)
+    } else {
+        1
+    };
+    let mc_b = if x.multicast[1] {
+        x.cluster[1].max(1)
+    } else {
+        1
+    };
+    if !floor && (mc_a > 1 || mc_b > 1) && phase_reads.len() == 1 {
+        let r = &mut phase_reads[0];
+        if mc_a > 1 {
+            let base_a = if warm[0] { 0 } else { once_a };
+            r.a = base_a + r.a.saturating_sub(base_a) / mc_a;
+        }
+        if mc_b > 1 {
+            let base_b = if warm[1] { 0 } else { once_b };
+            r.b = base_b + r.b.saturating_sub(base_b) / mc_b;
+        }
+    }
     let reads = phase_reads.iter().fold(Reads::default(), |a, r| Reads {
         a: a.a + r.a,
         b: a.b + r.b,
@@ -474,6 +499,7 @@ fn evaluate_at(m: &Machine, s: &Site, x: &Schedule, d: &Declared, c: Corner, flo
         pieces: f64,
     }
     let pb = (sa + sb) as f64;
+    let pb_l2 = (sa as f64 / mc_a as f64) + (sb as f64 / mc_b as f64);
     let phase = |t: &mut Terms,
                  blocks: u64,
                  trips: u64,
@@ -517,7 +543,7 @@ fn evaluate_at(m: &Machine, s: &Site, x: &Schedule, d: &Declared, c: Corner, flo
                 fly: (rw * d.in_flight).max(1) as f64,
             };
             // The device cache's feed.
-            let l2 = Flow::rate_only(swf * pb, feed_rate);
+            let l2 = Flow::rate_only(swf * pb_l2, feed_rate);
             // The scratchpad's fragment loads.
             let sh = Flow {
                 work: rwf * d.scratch as f64,

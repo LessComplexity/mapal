@@ -473,7 +473,7 @@ use self::split_plan::{
 };
 #[cfg(test)]
 pub(crate) use self::walk_arms::WALK_ARMS;
-pub(crate) use self::window_plan::{WinTile, win_sched, window_fit};
+pub(crate) use self::window_plan::{WinHalo, WinTile, win_sched, window_fit};
 
 #[cfg(test)]
 use self::combine_plan::streamk_priced;

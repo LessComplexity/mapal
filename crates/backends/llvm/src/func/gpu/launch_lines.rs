@@ -139,6 +139,9 @@ pub(super) fn plan_line(
             w.blocks_per_sm,
             (w.r * w.v * site.k) as f64 / w.loads.max(1) as f64
         );
+        if let Some(h) = w.halo {
+            f += &format!(" win_halo={}", if h.is_2d { "2d" } else { "1d" });
+        }
     }
     // fill-along-k (intent.py `k-groups`): the groups a block cuts each
     // cell's fold into.
@@ -223,6 +226,9 @@ pub(super) fn plan_line(
             if w.ctas > 0 {
                 let tiles = (site.rows / w.bm()) * (site.c / w.bn());
                 f += &format!(" persist={} tiles={tiles}", w.ctas);
+            }
+            if w.cluster_x > 1 {
+                f += &format!(" cluster={}x1", w.cluster_x);
             }
         }
     }

@@ -138,6 +138,9 @@ pub struct Geom {
     /// divides the site, priced or not.
     pub win_r: u64,
     pub win_v: u64,
+    /// Shared-memory halo staging for `k_window`: 0 = derived by price,
+    /// 1 = force SMEM-halo when admissible, 2 = disable SMEM-halo.
+    pub win_halo: u64,
     /// fill-along-k `k-groups`: the groups a block of the one-cell kernel
     /// cuts `k` into; 0 = derived ([`crate::func::gpu::kgroup_fit`]'s price).
     /// A measurement knob: a forced count is taken wherever it divides the
@@ -159,6 +162,7 @@ pub const GEOM: Geom = Geom {
     kfill: 0,
     win_r: 0,
     win_v: 0,
+    win_halo: 0,
     kg: 0,
 };
 
@@ -167,7 +171,7 @@ pub const GEOM: Geom = Geom {
 pub type GeomOver = [Option<u64>; Geom::NAMES.len()];
 
 impl Geom {
-    pub const NAMES: [&'static str; 13] = [
+    pub const NAMES: [&'static str; 14] = [
         "resident",
         "split",
         "tm",
@@ -180,6 +184,7 @@ impl Geom {
         "kfill",
         "win_r",
         "win_v",
+        "win_halo",
         "kg",
     ];
 
@@ -198,6 +203,7 @@ impl Geom {
             "kfill" => &mut self.kfill,
             "win_r" => &mut self.win_r,
             "win_v" => &mut self.win_v,
+            "win_halo" => &mut self.win_halo,
             "kg" => &mut self.kg,
             _ => return None,
         })

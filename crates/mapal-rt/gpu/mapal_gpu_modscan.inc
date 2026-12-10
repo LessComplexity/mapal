@@ -23,6 +23,7 @@ static int n_tmap_names;
  * is read from the device at its first launch, as before. */
 static uint64_t tmap_rec[TMAP_NAMES][TMAP_REC_WORDS];
 static int tmap_ok[TMAP_NAMES];
+static uint32_t tmap_cluster[TMAP_NAMES];
 static int ident_char(char c) {
   return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
          (c >= 'A' && c <= 'Z');
@@ -94,6 +95,22 @@ static void tmap_scan(const char *ptx) {
         line--;
       tmap_ok[seen] = tmap_parse(line, p + 5, tmap_rec[seen]);
       tot.n_recipe += (unsigned long long)tmap_ok[seen];
+    }
+  }
+  /* Scan `.reqnctapercluster cx, cy, cz` for any kernel with a tensor-map recipe. */
+  for (int i = 0; i < n_tmap_names; i++) {
+    tmap_cluster[i] = 1;
+    char pat[64];
+    snprintf(pat, sizeof pat, ".entry %s(", tmap_names[i]);
+    const char *e = strstr(ptx, pat);
+    if (!e)
+      continue;
+    const char *brace = strchr(e, '{');
+    const char *cl = strstr(e, ".reqnctapercluster");
+    if (cl && (!brace || cl < brace)) {
+      unsigned long cx = strtoul(cl + 18, NULL, 10);
+      if (cx > 1 && cx <= 16)
+        tmap_cluster[i] = (uint32_t)cx;
     }
   }
 }

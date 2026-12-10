@@ -23,6 +23,7 @@
 struct tmap_e {
   CUfunction fn;
   uint32_t n;
+  uint32_t cluster_x;
   uint64_t rec[TMAP_MAX][TMAP_WORDS];
   CUdeviceptr ptr[TMAP_MAX][TMAP_SLOTS];
   CUtensorMap map[TMAP_MAX][TMAP_SLOTS];
@@ -63,6 +64,7 @@ static struct tmap_e *tmap_of(CUfunction fn, const char *name) {
   struct tmap_e *e = &tmaps[n_tmaps++];
   memset(e, 0, sizeof *e);
   e->fn = fn;
+  e->cluster_x = (ix >= 0 && tmap_cluster[ix] > 1) ? tmap_cluster[ix] : 1;
   uint64_t buf[TMAP_REC_WORDS] = {0};
   char g[64];
   snprintf(g, sizeof g, "%s_tmap", name);
@@ -239,11 +241,23 @@ static void launch_on(unsigned k, uint64_t id, void **args, uint32_t nptr,
     joined[k] = legacy_ops;
   }
   int pdl = (flags & PDL) && last_kernel[k];
+  uint32_t cx = (tm && tm->cluster_x > 1) ? tm->cluster_x : 1;
   double t0 = now_ms();
-  if (pdl) {
-    CUlaunchAttribute at[1];
-    at[0].id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
-    at[0].value.programmaticStreamSerializationAllowed = 1;
+  if (pdl || cx > 1) {
+    CUlaunchAttribute at[2];
+    int na = 0;
+    if (pdl) {
+      at[na].id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
+      at[na].value.programmaticStreamSerializationAllowed = 1;
+      na++;
+    }
+    if (cx > 1) {
+      at[na].id = CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION;
+      at[na].value.clusterDim.x = cx;
+      at[na].value.clusterDim.y = 1;
+      at[na].value.clusterDim.z = 1;
+      na++;
+    }
     CUlaunchConfig cfg = {0};
     cfg.gridDimX = gx;
     cfg.gridDimY = gy;
@@ -254,9 +268,10 @@ static void launch_on(unsigned k, uint64_t id, void **args, uint32_t nptr,
     cfg.sharedMemBytes = smem;
     cfg.hStream = streams[k];
     cfg.attrs = at;
-    cfg.numAttrs = 1;
+    cfg.numAttrs = (unsigned int)na;
     CK(cuLaunchKernelEx(&cfg, fn, args, 0));
-    tot.n_pdl++;
+    if (pdl)
+      tot.n_pdl++;
   } else {
     CK(cuLaunchKernel(fn, gx, gy, 1, block, 1, 1, smem, streams[k], args, 0));
   }

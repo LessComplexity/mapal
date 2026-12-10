@@ -10,7 +10,7 @@ use super::*;
 use mapal_ir::{CategoryIr, FlowKind, FlowPlan, FuncId, ObjectId};
 use mapal_place::FlowOpId;
 use mapal_place::map::{Flow, FlowOp, Value};
-use mapal_place::{Bound, Ends, FactClock, Machine, Map, PlaceAt, UnitClock, place};
+use mapal_place::{Bound, Ends, Machine, Map, PlaceAt, UnitClock, place, place_best};
 
 /// The tables back to the IR: object `values[v]` is the flow's value `v`;
 /// `ops[o]` is the plan's step `o` (a morphism, or a collapsed loop).
@@ -176,11 +176,8 @@ pub fn map_on(
     flow.check().map_err(|e| Why::BadFlow(format!("{e:?}")))?;
     let mut ends = Ends::at(&flow, inputs);
     ends.results = vec![results; ends.results.len()];
-    let clock = FactClock {
-        bound: Bound::Value,
-    };
-    match place(&flow, m, &ends, &clock, 0) {
-        Some(map) => Ok(Mapped {
+    match place_best(&flow, m, &ends, Bound::Value) {
+        Some((map, _)) => Ok(Mapped {
             flow,
             index,
             machine: m.clone(),
@@ -211,11 +208,10 @@ pub fn map_in(
     map_on(&ir.flow_plan(f), p, &m, inputs, results)
 }
 
-/// **The bridge**: a map of function `f` on the profile's machine graph,
-/// inputs and results at its [`home_of`]. `None`: [`place`] found none
-/// ([`map_in`] says why) — which is not proof that none exists: `place`
-/// never frees a stay (its room is a budget over every value ever put
-/// there), so a map that frees one may still exist.
+/// **The bridge**: a cost-guided, tightened map of function `f` on the
+/// profile's machine graph ([`place_best`], with time-aware stay freeing),
+/// inputs and results at its [`home_of`]. `None`: [`place_best`] found none
+/// ([`map_in`] says why).
 pub fn map_of(ir: &CategoryIr, f: FuncId, p: &TargetProfile) -> Option<Mapped> {
     let m = machine_of(p)?;
     let home = home_of(p, &m);

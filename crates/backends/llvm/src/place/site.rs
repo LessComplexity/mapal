@@ -20,6 +20,9 @@ pub fn site_of(site: &TileSite, contract: bool, order: crate::Order) -> Site {
         _ => {}
     }
     let window = site.a.ksplit.is_some() || site.b.ksplit.is_some();
+    let radix_kcut = site.radix.as_deref().is_some_and(|x| {
+        site.tf32 && gpu::row_group(site) == site.rows && x.ua.is_empty() && x.ub.is_empty()
+    });
     let _ = contract;
     let warm = warm_of(site);
     Site {
@@ -36,7 +39,7 @@ pub fn site_of(site: &TileSite, contract: bool, order: crate::Order) -> Site {
             crate::Order::Fixed => Fold::Fixed,
             crate::Order::Sequential => Fold::Sequential,
         },
-        kcut: site.radix.is_none() && !window,
+        kcut: (site.radix.is_none() || radix_kcut) && !window,
         fmts,
         warm,
         alias_ab: site.a.slot == site.b.slot,
