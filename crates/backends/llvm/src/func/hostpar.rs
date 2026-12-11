@@ -123,6 +123,16 @@ impl<'a> FnEmit<'a> {
             return false;
         }
         let width = self.task_width(&task).filter(|&w| w > 1).unwrap_or(0);
+        // cpu-track `move-nest`: a move panel's slices start on whole panels.
+        // mapal-rt slices a split task at `quantum` (when > 0) or legacy
+        // `GRAIN` (4096): an extent that fits in one slice cannot use a second
+        // lane, so dispatching it onto the pool only pays pool-init and sync
+        // overhead.
+        let quantum = self.move_quantum(m, n).unwrap_or(0);
+        let min_slice = if quantum > 0 { quantum } else { 4096 };
+        if n <= min_slice {
+            return false;
+        }
 
         // The slice, every slot an environment entry.
         let mut slice = self.fork_slice();
@@ -166,8 +176,6 @@ impl<'a> FnEmit<'a> {
         }
         let h = self.tmp();
         self.line(format!("{h} = call ptr @mapal_par_begin(i32 1)"));
-        // cpu-track `move-nest`: a move panel's slices start on whole panels.
-        let quantum = self.move_quantum(m, n).unwrap_or(0);
         self.line(format!(
             "call void @mapal_par_task(ptr {h}, i32 0, i32 1, ptr @{fname}, i64 {n}, i32 0, i64 {quantum}, i32 {}, i32 {width})",
             if quantum > 0 { 4 } else { 0 }

@@ -235,7 +235,14 @@ pub(crate) fn read_cpus() -> Option<Vec<Cpu>> {
             }
         }
     }
-    let mut cpus = Vec::new();
+    let mut cpus: Vec<Cpu> = Vec::new();
+    // On server platforms whose ACPI CPPC `highest_perf` goes through a PCC
+    // firmware mailbox (1–6 ms per CPU across 64–384 CPUs), polling every CPU
+    // stalls pool startup by 100–800 ms. Try RAM-backed `amd_pstate_highest_perf`
+    // first, and stop polling `acpi_cppc/highest_perf` if a single read takes
+    // longer than 250 µs (clearing any partial CPPC ranks so ordering stays
+    // uniform).
+    let mut probe_acpi_cppc = true;
     for id in 0..sys::WORDS * 64 {
         if mask[id / 64] & (1u64 << (id % 64)) == 0 {
             continue;
@@ -255,7 +262,23 @@ pub(crate) fn read_cpus() -> Option<Vec<Cpu>> {
         // ranking within a capacity (x86 reports `cpu_capacity` 1024 on every
         // core of a uniform part; the ranking is `highest_perf`).
         let cap = num("cpu_capacity").unwrap_or(0).min(0xffff) as u32;
-        let perf = num("acpi_cppc/highest_perf").unwrap_or(0).min(0xffff) as u32;
+        let perf = if let Some(v) = num("cpufreq/amd_pstate_highest_perf") {
+            v.min(0xffff) as u32
+        } else if probe_acpi_cppc {
+            let t0 = std::time::Instant::now();
+            let v = num("acpi_cppc/highest_perf");
+            if t0.elapsed() > std::time::Duration::from_micros(250) {
+                probe_acpi_cppc = false;
+                for prev in &mut cpus {
+                    prev.rank &= 0xffff_0000;
+                }
+                0
+            } else {
+                v.unwrap_or(0).min(0xffff) as u32
+            }
+        } else {
+            0
+        };
         let rank = (cap << 16) | perf;
         let l3 = read("cache/index3/size")
             .as_deref()
@@ -433,6 +456,13 @@ pub(crate) fn order_of(cpus: &[Cpu]) -> Order {
     }
 }
 
+/// Cached `read_cpus()` so `machine_order()` and `place_order()` share one
+/// sysfs scan instead of scanning every CPU twice during pool initialization.
+fn cached_cpus() -> Option<&'static [Cpu]> {
+    static CPUS: OnceLock<Option<Vec<Cpu>>> = OnceLock::new();
+    CPUS.get_or_init(read_cpus).as_deref()
+}
+
 /// The lane order of this machine, read once; empty = do not pin (unreadable
 /// topology, a single CPU, or the `MAPAL_PIN=0` arm).
 pub(crate) fn machine_order() -> &'static Order {
@@ -441,8 +471,8 @@ pub(crate) fn machine_order() -> &'static Order {
         if pin_mode() == PinMode::Off {
             return Order::default();
         }
-        match read_cpus() {
-            Some(cpus) if cpus.len() > 1 => order_of(&cpus),
+        match cached_cpus() {
+            Some(cpus) if cpus.len() > 1 => order_of(cpus),
             _ => Order::default(),
         }
     })
@@ -458,9 +488,9 @@ pub(crate) fn place_order() -> &'static Order {
         }
         // `MAPAL_PLACE_ANCHOR=first` (an arm): unranked, CPU 0's domain first.
         let unranked = std::env::var("MAPAL_PLACE_ANCHOR").is_ok_and(|v| v == "first");
-        match read_cpus() {
-            Some(cpus) if cpus.len() > 1 && unranked => order_of(&cpus),
-            Some(cpus) if cpus.len() > 1 => order_of(&ranked(&cpus)),
+        match cached_cpus() {
+            Some(cpus) if cpus.len() > 1 && unranked => order_of(cpus),
+            Some(cpus) if cpus.len() > 1 => order_of(&ranked(cpus)),
             _ => Order::default(),
         }
     })

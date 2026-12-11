@@ -73,33 +73,28 @@ A whole language model, Llama-3.2-1B, is one readable file:
 
 ## Results
 
-The Llama-3.2-1B model above, against the fastest of gpt-fast, vLLM, SGLang, TensorRT-LLM, llama.cpp and Hugging
-Face on five NVIDIA GPUs. A bar below 1.0 means Mapal is faster.
+The Llama-3.2-1B model above in **bf16 (like for like)**, against the fastest of gpt-fast, vLLM, SGLang, TensorRT-LLM,
+llama.cpp and Hugging Face on five NVIDIA GPUs (same box per GPU, all five measured live on `2026-12-11`). A bar below
+1.0 means Mapal is faster.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benches/results/charts/llm-bf16-dark.svg">
   <img alt="Llama-3.2-1B in bf16, like for like: Mapal's time over the fastest engine's, on five GPUs" src="benches/results/charts/llm-bf16-light.svg">
 </picture>
 
-- **Like for like (bf16):** on the RTX 5080 (updated post-Tier 3), Mapal is level with the fastest engine on
-  decode across all prompt lengths (1.01–1.02×, #2 of 8 at 3.02–3.23 ms/token) and faster to the first token at 128
-  tokens (0.92×, 4.55 vs 4.94 ms for gpt-fast), while 1.04–1.12× at 512–2048. Across the four rented GPUs (last live
-  round, `b8429388`), Mapal is 1.18–1.57× slower per generated token and 1.16–2.37× slower to the first token (H100
-  `wgmma` rerun: 0.75–1.58× TTFT vs gpt-fast). Closing the rented-GPU gap is the current work.
-- **Memory:** 2.7–3.5 GB of GPU memory, level with the leanest engines and far below the serving engines.
+- **Like for like (bf16):** Mapal is fastest to the first token at 128 tokens on **H100** (0.89×, 2.68 vs 3.00 ms for
+  gpt-fast), **RTX 5080** (0.93×, 4.58 vs 4.94 ms) and **RTX 3090** (0.97× at 128, 0.96× at 512), and **level with the
+  fastest engine on decode** on **RTX 3090** (0.99–1.04×, #1 of 8 at 128), **RTX 5080** (1.01–1.02×, #2 of 6 at
+  3.02–3.23 ms/token) and **H100** (1.02–1.09×, 1.38–1.51 ms/token / 661–723 tok/s, beating vLLM, TensorRT-LLM and
+  llama.cpp on 512-prompt E2E). Remaining bf16 gaps: **RTX 4090** (1.06–1.11× TTFT, 1.10–1.14× decode), **A100**
+  (1.23–1.28× decode, 1.63–2.10× TTFT), and long-prompt `n = 2048` prefill attention across GPUs (1.11–2.04×).
+- **Memory:** 2.8–3.4 GB of GPU memory, level with or below the leanest engines and 3–15× below the serving engines
+  (vLLM, SGLang, TensorRT-LLM).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benches/results/charts/llm-f32-dark.svg">
-  <img alt="Llama-3.2-1B, f32 math but not like for like: Mapal on the bf16 weights against engines on f32 weights" src="benches/results/charts/llm-f32-light.svg">
-</picture>
-
-- **f32 math, not like for like:** by default Mapal computes in f32 on the model's bf16 weights, as the model ships.
-  The f32 engines convert the weights to f32 and read twice the bytes for every token. Against them Mapal is faster
-  on every GPU, but mostly because it reads half the bytes, so this is not a same-precision result.
-
-Across 119 kernels and model layers (matrix products, attention, convolution, reductions and more), each bar below
-is one program against the best library or compiler. Mapal is faster on 30 to 57 of them per GPU, level on 8 to 46,
-and slower on 27 to 81 (RTX 5080: 46 faster, 46 level, 27 slower); the chart names the largest wins and losses.
+Across 119 kernels and model layers (matrix products, attention, convolution, reductions and more), each bar below is
+one program against the best same-precision library or compiler on the same box. Mapal is faster on 34 to 58 of them
+per GPU, level on 10 to 46, and slower on 27 to 71 (RTX 5080: 46 faster, 46 level, 27 slower; RTX 4090: 50 / 29 / 40;
+A100: 58 / 10 / 51; RTX 3090: 34 / 34 / 51; H100: 34 / 14 / 71); the chart names the largest wins and losses.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benches/results/charts/suite-gpus-dark.svg">

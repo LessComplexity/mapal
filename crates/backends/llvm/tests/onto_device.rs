@@ -662,6 +662,46 @@ fn host_par_on_generated_programs() {
     assert!(c.get("split-maps").copied().unwrap_or(0) > 0, "{c:?}");
 }
 
+/// A GPU build's host map whose extent fits in a single `mapal-rt` split grain
+/// (`n <= 4096`) cannot run on more than one lane, so `host-par` must keep it
+/// inline instead of emitting `@mapal_par_begin` (which would lazily initialize
+/// the thread pool and scan sysfs topology for a single-slice loop).
+#[test]
+fn host_par_skips_single_slice_extent() {
+    let src = "fn main() {
+    262144 -> iota -> r;
+    32768 -> iota -> rq;
+    64 -> iota -> kd;
+    rq -> map { e -> (e * 5 + 3) % 31 - 15 -> widen<f32> -> v; v / 16.0 } -> q;
+    rq -> map { e -> (e * 7 + 13) % 101 - 50 -> widen<f32> -> v; v / 64.0 } -> w;
+    r -> map { e -> e / 512 -> i; e % 512 -> j; (0.0, kd) -> fold { acc, d -> acc + q[i * 64 + d] * w[d * 512 + j] } } -> x;
+    128 -> iota -> small;
+    small -> map { i -> (i * 7 + 3) % 262144 } -> perm;
+    small -> map { i -> x[perm[i]] } -> g;
+    small -> map { i -> g[i] * 2.0 + g[(i + 1) % 128] } -> h;
+    h[0] -> println;
+    h[127] -> println;
+}
+";
+    let ir = lower(src);
+    let opts = EmitOpts {
+        host: "x86-64-v3",
+        target: "rtx-5080",
+        ..EmitOpts::exact()
+    };
+    let out = emit_detailed(&ir, &opts).expect("emits");
+    assert!(
+        !out.text.contains("@mapal_main_hpar"),
+        "single-slice host map should stay inline:\n{}",
+        out.text
+    );
+    assert!(
+        !out.text.contains("@mapal_par_begin"),
+        "single-slice host map should not emit mapal_par_begin:\n{}",
+        out.text
+    );
+}
+
 /// A loop whose carried array's next value reads neither the state nor the
 /// counter (`x <- b0 / 2 + a0` every trip): the rewrite hoists the map out of
 /// the loop, so the next state is made once, before the first trip.

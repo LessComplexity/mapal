@@ -2,7 +2,7 @@
   "meta": {
     "model": "Llama-3.2-1B-Instruct",
     "program": "examples/llama.mapal",
-    "round": "RTX 5080 updated post-Tier 3 + early Read upload (2026-12-11); rented GPUs at b8429388 / 9be9886d (2026-11-26) plus H100 wgmma16 rerun",
+    "round": "All five GPUs live post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
     "prompt_lengths": [
       128,
       512,
@@ -20,10 +20,10 @@
     "rule": "type to type: the f32 class only against f32-compute engines, the bf16 class only against bf16 engines; no gain is claimed across classes. llama.cpp f16 (another 16-bit format) is kept under other_types, never in a class.",
     "fields": "parts[].classes.<id>.engines: the first engine with mapal = true is Mapal's row; every other engine of the class is a competitor of that class. other_types: recorded, not compared.",
     "sources": {
-      "rtx-5080": "live RTX 5080 post-Tier 3 + early Read upload (2026-12-11, warmup 2 + 5 reps, run_mapal.py); competitor engines from benches/results/evidence/local-rtx-5080/full-model.md (same box)",
-      "rented": "benches/results/evidence/cross-arch/README.md, section b8429388 / 9be9886d (phase C, final runtime); times at the box's median precision (the report's tables round them)"
+      "rtx-5080": "live RTX 5080 post-Tier 3 + hostpar/topo fix (2026-12-11, warmup 2 + 5 reps, run_mapal.py); competitor engines from benches/results/evidence/local-rtx-5080/full-model.md (same box)",
+      "rented": "live Vast.ai post-Tier 3 + hostpar/topo fix (2026-12-11, full nominal power: 350W RTX 3090, 400W A100 SXM4, 450W RTX 4090, 700W H100 SXM; same-box competitors + Mapal model_fix, warmup 2 + 5 reps)"
     },
-    "chart_footer": "RTX 5080 post-Tier 3 (2026-12-11); rented GPUs b8429388 / 9be9886d."
+    "chart_footer": "All 5 GPUs live post-Tier 3 + hostpar/topo fix (2026-12-11)."
   },
   "classes": [
     {
@@ -59,7 +59,7 @@
     {
       "part": "rtx-5080",
       "gpu": "RTX 5080",
-      "build": "post-Tier 3 + early Read upload (0e4cb6d5+, 2026-12-11)",
+      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/local-rtx-5080/full-model.md",
       "box": "local: Threadripper 9970X, driver 620.73.04",
@@ -71,20 +71,20 @@
               "mapal": true,
               "detail": "as written: f32 activations on the bf16 weights; projections on the bf16x2n split tile",
               "ttft_ms": [
-                8.56,
-                25.03,
-                93.19
+                8.5557,
+                25.035,
+                93.2064
               ],
               "decode_ms": [
-                3.024,
-                3.068,
-                3.283
+                3.0253,
+                3.0799,
+                3.285
               ],
-              "e2e_ms": 414.98,
+              "e2e_ms": 416.71,
               "peak_mb": [
-                2722,
-                2730,
-                3018
+                2850,
+                2858,
+                3146
               ]
             },
             {
@@ -201,20 +201,20 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                4.55,
-                14.02,
-                50.74
+                4.5797,
+                14.0104,
+                50.7312
               ],
               "decode_ms": [
-                3.023,
-                3.036,
+                3.0227,
+                3.0368,
                 3.229
               ],
-              "e2e_ms": 399.92,
+              "e2e_ms": 400.06,
               "peak_mb": [
-                2654,
+                2782,
                 3042,
-                3238
+                3366
               ]
             },
             {
@@ -395,10 +395,10 @@
     {
       "part": "rtx-3090",
       "gpu": "RTX 3090",
-      "build": "b8429388's emission on 9be9886d's runtime (final pass)",
-      "date": "2026-11-26",
-      "report": "benches/results/evidence/cross-arch/README.md (b8429388 / 9be9886d)",
-      "box": "vast.ai: Ryzen 9 3900X, 390 W",
+      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "date": "2026-12-11",
+      "report": "benches/results/evidence/cross-arch/README.md",
+      "box": "vast.ai: AMD EPYC 7452 32-Core Processor, 350.00 W, driver 580.173.02",
       "classes": {
         "f32": {
           "engines": [
@@ -407,32 +407,36 @@
               "mapal": true,
               "detail": "as written: f32 activations on the bf16 weights; projections on the bf16x2n split tile",
               "ttft_ms": [
-                19.3664,
-                55.9808,
-                225.7029
+                14.7522,
+                44.0911,
+                171.2945
               ],
               "decode_ms": [
-                3.9745,
-                4.0384,
-                4.2223
+                3.4062,
+                3.4778,
+                3.6728
               ],
-              "e2e_ms": 565.34,
-              "peak_mb": null
+              "e2e_ms": 486.03,
+              "peak_mb": [
+                null,
+                null,
+                null
+              ]
             },
             {
               "name": "gpt-fast f32",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                19.17,
-                73.42,
-                327.01
+                21.55,
+                78.3,
+                351.28
               ],
               "decode_ms": [
-                6.072,
-                6.152,
-                6.295
+                6.101,
+                6.234,
+                6.38
               ],
-              "e2e_ms": 855.5,
+              "e2e_ms": 871.2,
               "peak_mb": [
                 6188,
                 6484,
@@ -444,16 +448,16 @@
               "name": "vLLM f32",
               "version": "0.33.0",
               "ttft_ms": [
-                20.0,
-                59.5,
-                280.43
+                24.14,
+                65.79,
+                304.67
               ],
               "decode_ms": [
-                6.142,
-                6.269,
-                6.615
+                6.18,
+                6.317,
+                6.68
               ],
-              "e2e_ms": 855.7,
+              "e2e_ms": 868.0,
               "peak_mb": [
                 12498,
                 12542,
@@ -465,16 +469,16 @@
               "name": "llama.cpp f32",
               "detail": "f32 GGUF",
               "ttft_ms": [
-                18.67,
-                58.77,
-                274.66
+                20.98,
+                65.23,
+                302.72
               ],
               "decode_ms": [
-                6.372,
-                6.611,
-                7.248
+                6.538,
+                6.803,
+                7.435
               ],
-              "e2e_ms": 900.5,
+              "e2e_ms": 930.5,
               "peak_mb": [
                 5068,
                 5120,
@@ -485,16 +489,16 @@
             {
               "name": "HF eager f32",
               "ttft_ms": [
-                19.62,
-                64.58,
-                340.45
+                21.75,
+                69.54,
+                365.33
               ],
               "decode_ms": [
-                10.948,
-                11.124,
-                10.765
+                13.436,
+                13.687,
+                13.524
               ],
-              "e2e_ms": 1477.2,
+              "e2e_ms": 1808.9,
               "peak_mb": [
                 5084,
                 5184,
@@ -506,16 +510,16 @@
               "name": "HF static + compile f32",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                23.17,
-                67.57,
-                342.94
+                26.21,
+                73.01,
+                362.57
               ],
               "decode_ms": [
-                7.428,
-                8.693,
-                13.734
+                7.609,
+                8.887,
+                13.907
               ],
-              "e2e_ms": 1172.5,
+              "e2e_ms": 1205.0,
               "peak_mb": [
                 5134,
                 5264,
@@ -537,32 +541,36 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                10.6155,
-                23.8438,
-                91.6455
+                7.6313,
+                22.3205,
+                89.2267
               ],
               "decode_ms": [
-                3.9596,
-                4.0145,
-                4.1036
+                3.3974,
+                3.4516,
+                3.5705
               ],
-              "e2e_ms": 529.53,
-              "peak_mb": null
+              "e2e_ms": 461.2,
+              "peak_mb": [
+                null,
+                null,
+                null
+              ]
             },
             {
               "name": "gpt-fast",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                6.86,
-                23.02,
-                85.05
+                7.87,
+                26.29,
+                94.32
               ],
               "decode_ms": [
-                3.228,
-                3.274,
-                3.295
+                3.429,
+                3.361,
+                3.426
               ],
-              "e2e_ms": 439.3,
+              "e2e_ms": 453.5,
               "peak_mb": [
                 3306,
                 3428,
@@ -574,16 +582,16 @@
               "name": "vLLM",
               "version": "0.33.0",
               "ttft_ms": [
-                14.02,
-                21.48,
-                72.31
+                18.31,
+                25.2,
+                78.1
               ],
               "decode_ms": [
-                3.655,
-                3.668,
-                3.717
+                3.768,
+                3.777,
+                3.823
               ],
-              "e2e_ms": 487.1,
+              "e2e_ms": 505.0,
               "peak_mb": [
                 13048,
                 13060,
@@ -595,16 +603,16 @@
               "name": "SGLang",
               "version": "0.5.23",
               "ttft_ms": [
-                8.48,
-                20.38,
-                71.53
+                10.17,
+                23.33,
+                77.45
               ],
               "decode_ms": [
-                3.516,
-                3.546,
-                3.612
+                3.614,
+                3.643,
+                3.702
               ],
-              "e2e_ms": 470.6,
+              "e2e_ms": 485.4,
               "peak_mb": [
                 14711,
                 180,
@@ -616,18 +624,18 @@
               "name": "TensorRT-LLM",
               "version": "1.3.0",
               "ttft_ms": [
-                10.86,
-                20.5,
-                70.25
+                15.68,
+                23.64,
+                76.89
               ],
               "decode_ms": [
-                3.537,
-                3.594,
-                3.681
+                3.628,
+                3.689,
+                3.744
               ],
-              "e2e_ms": 477.0,
+              "e2e_ms": 492.8,
               "peak_mb": [
-                13694,
+                null,
                 13285,
                 13748
               ],
@@ -637,18 +645,18 @@
               "name": "llama.cpp bf16",
               "detail": "bf16 GGUF",
               "ttft_ms": [
-                8.57,
-                24.29,
-                91.72
+                10.1,
+                27.18,
+                98.54
               ],
               "decode_ms": [
-                3.51,
-                3.539,
-                3.613
+                3.676,
+                3.723,
+                3.8
               ],
-              "e2e_ms": 474.0,
+              "e2e_ms": 500.5,
               "peak_mb": [
-                2724,
+                2300,
                 2766,
                 2816
               ],
@@ -657,16 +665,16 @@
             {
               "name": "HF eager",
               "ttft_ms": [
-                12.22,
-                22.93,
-                81.44
+                14.27,
+                23.33,
+                83.41
               ],
               "decode_ms": [
-                10.611,
-                10.12,
-                9.655
+                12.164,
+                12.369,
+                12.29
               ],
-              "e2e_ms": 1308.0,
+              "e2e_ms": 1594.1,
               "peak_mb": [
                 2712,
                 2766,
@@ -678,16 +686,16 @@
               "name": "HF static + compile",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                12.45,
-                24.52,
-                83.18
+                16.58,
+                27.12,
+                86.39
               ],
               "decode_ms": [
-                4.215,
-                4.641,
-                6.42
+                4.413,
+                4.85,
+                6.627
               ],
-              "e2e_ms": 613.9,
+              "e2e_ms": 643.6,
               "peak_mb": [
                 2762,
                 2810,
@@ -698,8 +706,8 @@
           ],
           "tokens_vs_hf": [
             49,
-            128,
-            66
+            67,
+            87
           ]
         }
       },
@@ -709,16 +717,16 @@
           "detail": "f16 GGUF: another 16-bit format, not compared",
           "precision": "f16",
           "ttft_ms": [
-            7.9,
-            18.31,
-            69.26
+            9.2,
+            20.65,
+            75.68
           ],
           "decode_ms": [
-            3.511,
-            3.52,
-            3.604
+            3.656,
+            3.69,
+            3.776
           ],
-          "e2e_ms": 465.9,
+          "e2e_ms": 490.0,
           "peak_mb": [
             2724,
             2768,
@@ -731,10 +739,10 @@
     {
       "part": "a100",
       "gpu": "A100-SXM4-40GB",
-      "build": "b8429388's emission on 9be9886d's runtime (final pass)",
-      "date": "2026-11-26",
-      "report": "benches/results/evidence/cross-arch/README.md (b8429388 / 9be9886d)",
-      "box": "vast.ai: EPYC 7713, 400 W",
+      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "date": "2026-12-11",
+      "report": "benches/results/evidence/cross-arch/README.md",
+      "box": "vast.ai: AMD EPYC 7K62 48-Core Processor, 400.00 W, driver 595.91.07",
       "classes": {
         "f32": {
           "engines": [
@@ -743,60 +751,60 @@
               "mapal": true,
               "detail": "as written: f32 activations on the bf16 weights; projections on the bf16x2n split tile",
               "ttft_ms": [
-                16.1921,
-                40.0013,
-                137.0372
+                16.1615,
+                37.2997,
+                129.6666
               ],
               "decode_ms": [
-                3.5593,
-                3.8187,
-                3.889
+                3.0958,
+                3.1908,
+                3.2693
               ],
-              "e2e_ms": 513.47,
+              "e2e_ms": 443.02,
               "peak_mb": [
-                2814,
-                2892,
-                3174
+                null,
+                null,
+                null
               ]
             },
             {
               "name": "gpt-fast f32",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                27.13,
-                88.73,
-                349.11
+                21.96,
+                82.03,
+                333.97
               ],
               "decode_ms": [
-                4.137,
-                4.212,
-                4.374
+                4.172,
+                4.198,
+                4.347
               ],
-              "e2e_ms": 625.4,
+              "e2e_ms": 616.4,
               "peak_mb": [
-                6392,
-                6692,
-                7754
+                6398,
+                6700,
+                7760
               ]
             },
             {
               "name": "vLLM f32",
               "version": "0.33.0",
               "ttft_ms": [
-                29.24,
-                76.77,
-                315.65
+                24.82,
+                74.96,
+                306.96
               ],
               "decode_ms": [
-                4.549,
-                4.439,
-                5.049
+                4.305,
+                4.394,
+                4.894
               ],
-              "e2e_ms": 643.0,
+              "e2e_ms": 632.9,
               "peak_mb": [
-                21656,
-                21700,
-                21896
+                21662,
+                21706,
+                21902
               ],
               "peak_note": "the engine's reserved pool"
             },
@@ -804,59 +812,59 @@
               "name": "llama.cpp f32",
               "detail": "f32 GGUF",
               "ttft_ms": [
-                22.14,
-                87.91,
-                322.13
+                23.73,
+                70.91,
+                303.16
               ],
               "decode_ms": [
-                4.652,
-                5.099,
-                5.669
+                4.571,
+                4.853,
+                5.525
               ],
-              "e2e_ms": 738.3,
+              "e2e_ms": 688.5,
               "peak_mb": [
-                5220,
-                5272,
-                5468
+                5226,
+                5281,
+                5477
               ]
             },
             {
               "name": "HF eager f32",
               "ttft_ms": [
-                26.24,
-                84.94,
-                352.05
+                24.36,
+                74.01,
+                336.57
               ],
               "decode_ms": [
-                12.658,
-                14.907,
-                13.354
+                13.854,
+                13.668,
+                13.684
               ],
-              "e2e_ms": 1982.0,
+              "e2e_ms": 1810.1,
               "peak_mb": [
-                5268,
-                5368,
-                6658
+                5274,
+                5374,
+                6664
               ]
             },
             {
               "name": "HF static + compile f32",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                28.53,
-                79.83,
-                352.06
+                30.47,
+                79.14,
+                340.52
               ],
               "decode_ms": [
-                5.748,
-                7.012,
-                10.741
+                5.763,
+                6.756,
+                10.669
               ],
-              "e2e_ms": 988.4,
+              "e2e_ms": 955.0,
               "peak_mb": [
-                5362,
-                5468,
-                6942
+                5372,
+                5474,
+                6948
               ]
             }
           ],
@@ -873,60 +881,60 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                8.5681,
-                16.0965,
-                59.8425
+                8.4803,
+                19.3181,
+                53.9717
               ],
               "decode_ms": [
-                3.6632,
-                3.6886,
-                3.7681
+                3.1251,
+                3.1897,
+                3.2688
               ],
-              "e2e_ms": 480.9,
+              "e2e_ms": 424.86,
               "peak_mb": [
-                2806,
-                3070,
-                3264
+                null,
+                null,
+                null
               ]
             },
             {
               "name": "gpt-fast",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                4.58,
-                11.55,
-                31.02
+                5.2,
+                9.2,
+                27.92
               ],
               "decode_ms": [
-                2.352,
-                2.384,
-                2.394
+                2.497,
+                2.492,
+                2.659
               ],
-              "e2e_ms": 314.8,
+              "e2e_ms": 327.0,
               "peak_mb": [
-                3512,
-                3634,
-                4174
+                3518,
+                3640,
+                4180
               ]
             },
             {
               "name": "vLLM",
               "version": "0.33.0",
               "ttft_ms": [
-                19.64,
-                19.7,
-                29.76
+                15.12,
+                16.65,
+                28.78
               ],
               "decode_ms": [
-                3.081,
-                2.888,
-                2.966
+                2.857,
+                2.865,
+                2.931
               ],
-              "e2e_ms": 386.2,
+              "e2e_ms": 379.9,
               "peak_mb": [
-                22208,
-                22220,
-                22340
+                22214,
+                22226,
+                22346
               ],
               "peak_note": "the engine's reserved pool"
             },
@@ -934,20 +942,20 @@
               "name": "SGLang",
               "version": "0.5.23",
               "ttft_ms": [
-                9.2,
-                11.14,
-                29.98
+                8.56,
+                10.6,
+                26.41
               ],
               "decode_ms": [
-                3.535,
-                3.182,
-                3.224
+                2.776,
+                2.783,
+                2.837
               ],
-              "e2e_ms": 414.5,
+              "e2e_ms": 364.0,
               "peak_mb": [
-                23774,
-                23790,
-                23806
+                23780,
+                220,
+                220
               ],
               "peak_note": "the engine's reserved pool"
             },
@@ -955,20 +963,20 @@
               "name": "TensorRT-LLM",
               "version": "1.3.0",
               "ttft_ms": [
-                15.62,
-                16.54,
-                28.17
+                15.37,
+                16.85,
+                30.5
               ],
               "decode_ms": [
-                2.75,
-                2.867,
-                2.938
+                2.741,
+                2.849,
+                2.908
               ],
-              "e2e_ms": 380.3,
+              "e2e_ms": 378.9,
               "peak_mb": [
-                22034,
-                22014,
-                22088
+                null,
+                22025,
+                21484
               ],
               "peak_note": "the engine's reserved pool"
             },
@@ -976,68 +984,68 @@
               "name": "llama.cpp bf16",
               "detail": "bf16 GGUF",
               "ttft_ms": [
-                51.75,
-                43.42,
-                130.56
+                9.44,
+                18.56,
+                111.93
               ],
               "decode_ms": [
-                2.724,
-                2.794,
-                2.856
+                2.831,
+                2.829,
+                2.886
               ],
-              "e2e_ms": 398.9,
+              "e2e_ms": 378.0,
               "peak_mb": [
-                2898,
-                2940,
-                2990
+                2904,
+                2946,
+                2996
               ]
             },
             {
               "name": "HF eager",
               "ttft_ms": [
-                12.17,
-                14.31,
-                43.89
+                14.55,
+                14.49,
+                32.69
               ],
               "decode_ms": [
-                10.477,
-                11.772,
-                11.382
+                12.246,
+                12.487,
+                13.073
               ],
-              "e2e_ms": 1510.4,
+              "e2e_ms": 1601.0,
               "peak_mb": [
-                2898,
-                2952,
-                3134
+                2904,
+                2958,
+                3140
               ]
             },
             {
               "name": "HF static + compile",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                16.57,
-                17.72,
-                42.55
+                17.87,
+                16.42,
+                34.84
               ],
               "decode_ms": [
-                3.762,
-                4.128,
-                6.066
+                3.697,
+                4.077,
+                5.946
               ],
-              "e2e_ms": 541.1,
+              "e2e_ms": 534.2,
               "peak_mb": [
-                2996,
-                3040,
-                3282
+                3002,
+                3046,
+                3288
               ]
             }
           ],
           "tokens_vs_hf": [
             49,
-            32,
+            128,
             57
           ],
-          "tokens_note": "first repetition; 3-5 distinct sequences in 5 repetitions at 512 and 2048 (arrival-order walk)"
+          "tokens_note": "tokens_distinct across 5 reps: 1 / 4 / 5 (stream-K arrival order)"
         }
       },
       "other_types": [
@@ -1046,20 +1054,20 @@
           "detail": "f16 GGUF: another 16-bit format, not compared",
           "precision": "f16",
           "ttft_ms": [
-            49.14,
-            14.76,
-            56.38
+            9.12,
+            15.7,
+            112.27
           ],
           "decode_ms": [
-            2.746,
-            2.746,
-            2.847
+            2.864,
+            2.836,
+            2.898
           ],
-          "e2e_ms": 364.2,
+          "e2e_ms": 376.3,
           "peak_mb": [
-            2896,
-            2940,
-            2990
+            2902,
+            2946,
+            2996
           ]
         }
       ]
@@ -1067,10 +1075,10 @@
     {
       "part": "rtx-4090",
       "gpu": "RTX 4090",
-      "build": "b8429388's emission on 9be9886d's runtime (final pass)",
-      "date": "2026-11-26",
-      "report": "benches/results/evidence/cross-arch/README.md (b8429388 / 9be9886d)",
-      "box": "vast.ai: Ryzen 9 9950X, 600 W",
+      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "date": "2026-12-11",
+      "report": "benches/results/evidence/cross-arch/README.md",
+      "box": "vast.ai: AMD EPYC 7B13 64-Core Processor, 450.00 W, driver 595.112.13",
       "classes": {
         "f32": {
           "engines": [
@@ -1079,18 +1087,18 @@
               "mapal": true,
               "detail": "as written: f32 activations on the bf16 weights; projections on the bf16x2n split tile",
               "ttft_ms": [
-                7.4239,
-                20.0996,
-                75.6524
+                7.1878,
+                18.9013,
+                70.7836
               ],
               "decode_ms": [
-                3.416,
-                3.4699,
-                3.6106
+                3.1724,
+                3.2019,
+                3.4373
               ],
-              "e2e_ms": 457.33,
+              "e2e_ms": 425.31,
               "peak_mb": [
-                2798,
+                2800,
                 2854,
                 3136
               ]
@@ -1099,16 +1107,16 @@
               "name": "gpt-fast f32",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                10.31,
-                37.34,
-                159.68
+                10.41,
+                38.31,
+                157.85
               ],
               "decode_ms": [
-                5.533,
-                5.543,
-                5.713
+                5.486,
+                5.498,
+                5.67
               ],
-              "e2e_ms": 742.0,
+              "e2e_ms": 737.1,
               "peak_mb": [
                 6416,
                 6722,
@@ -1119,16 +1127,16 @@
               "name": "vLLM f32",
               "version": "0.33.0",
               "ttft_ms": [
-                10.57,
-                31.57,
-                142.54
+                22.51,
+                36.96,
+                144.72
               ],
               "decode_ms": [
-                5.632,
-                5.697,
-                5.886
+                5.583,
+                5.647,
+                5.817
               ],
-              "e2e_ms": 755.1,
+              "e2e_ms": 754.0,
               "peak_mb": [
                 12618,
                 12662,
@@ -1140,16 +1148,16 @@
               "name": "llama.cpp f32",
               "detail": "f32 GGUF",
               "ttft_ms": [
-                11.96,
-                33.74,
-                144.84
+                13.01,
+                37.03,
+                149.88
               ],
               "decode_ms": [
-                5.801,
-                5.987,
-                6.497
+                5.845,
+                6.02,
+                6.463
               ],
-              "e2e_ms": 794.6,
+              "e2e_ms": 801.8,
               "peak_mb": [
                 5190,
                 5242,
@@ -1159,16 +1167,16 @@
             {
               "name": "HF eager f32",
               "ttft_ms": [
-                11.99,
-                35.3,
-                201.4
+                15.18,
+                36.39,
+                201.19
               ],
               "decode_ms": [
-                7.288,
-                7.693,
-                8.555
+                12.216,
+                12.024,
+                12.338
               ],
-              "e2e_ms": 1012.2,
+              "e2e_ms": 1563.4,
               "peak_mb": [
                 5226,
                 5326,
@@ -1179,18 +1187,18 @@
               "name": "HF static + compile f32",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                13.66,
-                36.49,
-                203.09
+                18.35,
+                39.45,
+                203.87
               ],
               "decode_ms": [
-                6.65,
-                7.69,
-                11.823
+                6.852,
+                7.741,
+                11.397
               ],
-              "e2e_ms": 1013.6,
+              "e2e_ms": 1022.8,
               "peak_mb": [
-                5348,
+                5356,
                 5454,
                 6968
               ]
@@ -1209,39 +1217,39 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                6.5543,
-                11.9406,
-                41.6493
+                4.5393,
+                10.0295,
+                34.985
               ],
               "decode_ms": [
-                3.431,
-                3.4677,
-                3.5571
+                3.1806,
+                3.1941,
+                3.3902
               ],
-              "e2e_ms": 448.88,
+              "e2e_ms": 415.9,
               "peak_mb": [
-                2778,
-                2828,
-                3018
+                2780,
+                2832,
+                3028
               ]
             },
             {
               "name": "gpt-fast",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                4.54,
-                10.27,
-                39.44
+                4.3,
+                9.04,
+                35.06
               ],
               "decode_ms": [
-                2.919,
-                2.926,
-                2.99
+                2.891,
+                2.886,
+                2.961
               ],
-              "e2e_ms": 382.3,
+              "e2e_ms": 376.0,
               "peak_mb": [
                 3500,
-                3634,
+                3632,
                 4162
               ]
             },
@@ -1249,16 +1257,16 @@
               "name": "vLLM",
               "version": "0.33.0",
               "ttft_ms": [
-                6.08,
-                10.74,
-                34.7
+                9.09,
+                10.31,
+                32.42
               ],
               "decode_ms": [
-                3.112,
-                3.118,
-                3.173
+                3.048,
+                3.056,
+                3.105
               ],
-              "e2e_ms": 406.8,
+              "e2e_ms": 398.6,
               "peak_mb": [
                 13168,
                 13180,
@@ -1270,16 +1278,16 @@
               "name": "SGLang",
               "version": "0.5.23",
               "ttft_ms": [
-                5.62,
-                10.97,
-                34.14
+                7.7,
+                10.99,
+                32.09
               ],
               "decode_ms": [
-                3.003,
-                3.007,
-                3.054
+                2.95,
+                2.952,
+                3.002
               ],
-              "e2e_ms": 393.0,
+              "e2e_ms": 385.9,
               "peak_mb": [
                 14758,
                 14758,
@@ -1291,16 +1299,16 @@
               "name": "TensorRT-LLM",
               "version": "1.3.0",
               "ttft_ms": [
-                6.37,
-                10.53,
-                33.72
+                13.72,
+                13.72,
+                31.56
               ],
               "decode_ms": [
-                3.006,
-                3.044,
-                3.106
+                2.952,
+                2.986,
+                3.051
               ],
-              "e2e_ms": 397.2,
+              "e2e_ms": 392.9,
               "peak_mb": [
                 13800,
                 13796,
@@ -1312,16 +1320,16 @@
               "name": "llama.cpp bf16",
               "detail": "bf16 GGUF",
               "ttft_ms": [
-                6.19,
-                11.75,
-                41.92
+                7.73,
+                13.23,
+                41.51
               ],
               "decode_ms": [
-                3.112,
-                3.147,
-                3.206
+                3.16,
+                3.186,
+                3.259
               ],
-              "e2e_ms": 411.9,
+              "e2e_ms": 418.4,
               "peak_mb": [
                 2860,
                 2900,
@@ -1331,16 +1339,16 @@
             {
               "name": "HF eager",
               "ttft_ms": [
-                6.42,
-                11.11,
-                37.37
+                13.0,
+                13.12,
+                34.1
               ],
               "decode_ms": [
-                4.465,
-                4.459,
-                4.586
+                10.808,
+                10.933,
+                11.094
               ],
-              "e2e_ms": 577.5,
+              "e2e_ms": 1401.9,
               "peak_mb": [
                 2854,
                 2908,
@@ -1351,16 +1359,16 @@
               "name": "HF static + compile",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                7.55,
-                11.95,
-                38.31
+                14.55,
+                14.51,
+                36.41
               ],
               "decode_ms": [
-                3.531,
-                3.798,
-                5.041
+                3.774,
+                4.0,
+                5.141
               ],
-              "e2e_ms": 494.5,
+              "e2e_ms": 522.6,
               "peak_mb": [
                 2976,
                 3024,
@@ -1381,16 +1389,16 @@
           "detail": "f16 GGUF: another 16-bit format, not compared",
           "precision": "f16",
           "ttft_ms": [
-            6.3,
-            10.49,
-            36.81
+            7.61,
+            12.35,
+            37.73
           ],
           "decode_ms": [
-            3.117,
-            3.138,
-            3.208
+            3.151,
+            3.185,
+            3.256
           ],
-          "e2e_ms": 409.4,
+          "e2e_ms": 417.4,
           "peak_mb": [
             2860,
             2902,
@@ -1402,60 +1410,10 @@
     {
       "part": "h100",
       "gpu": "H100 80GB HBM3 SXM",
-      "build": "b8429388's emission on 9be9886d's runtime (final pass)",
-      "date": "2026-11-26",
-      "report": "benches/results/evidence/cross-arch/README.md (b8429388 / 9be9886d)",
-      "box": "vast.ai: Xeon Platinum 8568Y+, 700 W",
-      "reruns": [
-        {
-          "what": "wgmma16: the 16-bit tiles on the warpgroup matrix instruction (779f4a15); bf16 class only",
-          "label": "`wgmma` (another box)",
-          "note": "The H100 `wgmma` row is the round's code plus the 16-bit warpgroup tiles, measured on another H100 SXM against gpt-fast on that box (the H100's fastest bf16 engine in the round); the other engines were not rerun there.",
-          "box": "another vast.ai H100 SXM; gpt-fast (the H100's best bf16 engine in the round above) run on the same box",
-          "report": "benches/results/evidence/hopper/wgmma-16bit.md",
-          "date": "2026-11-26",
-          "class": "bf16",
-          "mapal_before": {
-            "detail": "--gpu-off=wgmma16 (mma.sync)",
-            "ttft_ms": [
-              3.92,
-              7.44,
-              24.81
-            ],
-            "decode_ms": [
-              1.98,
-              2.01,
-              2.06
-            ]
-          },
-          "mapal_after": {
-            "detail": "wgmma16",
-            "ttft_ms": [
-              2.7,
-              5.6,
-              18.11
-            ],
-            "decode_ms": [
-              1.98,
-              2.0,
-              2.06
-            ]
-          },
-          "gpt-fast": {
-            "detail": "max-autotune, CUDA graphs",
-            "ttft_ms": [
-              3.58,
-              4.47,
-              11.45
-            ],
-            "decode_ms": [
-              1.33,
-              1.34,
-              1.42
-            ]
-          }
-        }
-      ],
+      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "date": "2026-12-11",
+      "report": "benches/results/evidence/cross-arch/README.md",
+      "box": "vast.ai: AMD EPYC 9684X 96-Core Processor, 700.00 W, driver 615.71.09",
       "classes": {
         "f32": {
           "engines": [
@@ -1464,36 +1422,36 @@
               "mapal": true,
               "detail": "as written: f32 activations on the bf16 weights; projections on the bf16x2n split tile",
               "ttft_ms": [
-                10.7558,
-                21.7897,
-                60.8914
+                10.3151,
+                21.2787,
+                57.6584
               ],
               "decode_ms": [
-                2.0549,
-                2.0571,
-                2.1391
+                1.477,
+                1.5707,
+                1.8747
               ],
-              "e2e_ms": 281.1,
+              "e2e_ms": 220.91,
               "peak_mb": [
                 3432,
-                3518,
-                3296
+                3498,
+                3242
               ]
             },
             {
               "name": "gpt-fast f32",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                10.37,
-                33.18,
-                148.86
+                10.7,
+                33.61,
+                156.41
               ],
               "decode_ms": [
-                2.22,
-                2.159,
-                2.256
+                2.046,
+                2.176,
+                2.218
               ],
-              "e2e_ms": 308.0,
+              "e2e_ms": 310.9,
               "peak_mb": [
                 6664,
                 6994,
@@ -1504,16 +1462,16 @@
               "name": "vLLM f32",
               "version": "0.33.0",
               "ttft_ms": [
-                14.9,
-                32.67,
-                140.88
+                10.54,
+                31.23,
+                138.75
               ],
               "decode_ms": [
-                2.23,
-                2.3,
-                2.516
+                2.218,
+                2.29,
+                2.504
               ],
-              "e2e_ms": 328.4,
+              "e2e_ms": 321.7,
               "peak_mb": [
                 45236,
                 45236,
@@ -1525,16 +1483,16 @@
               "name": "llama.cpp f32",
               "detail": "f32 GGUF",
               "ttft_ms": [
-                29.22,
-                32.27,
-                121.75
+                11.53,
+                29.02,
+                117.16
               ],
               "decode_ms": [
-                2.867,
-                3.157,
-                4.144
+                2.47,
+                2.781,
+                3.812
               ],
-              "e2e_ms": 435.1,
+              "e2e_ms": 382.7,
               "peak_mb": [
                 5408,
                 5460,
@@ -1544,16 +1502,16 @@
             {
               "name": "HF eager f32",
               "ttft_ms": [
-                11.91,
-                29.62,
-                131.89
+                12.2,
+                29.4,
+                130.65
               ],
               "decode_ms": [
-                5.676,
-                5.861,
-                9.083
+                7.859,
+                7.863,
+                7.889
               ],
-              "e2e_ms": 774.7,
+              "e2e_ms": 1028.5,
               "peak_mb": [
                 5462,
                 5582,
@@ -1564,20 +1522,20 @@
               "name": "HF static + compile f32",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                17.28,
-                33.43,
-                128.14
+                15.63,
+                32.37,
+                129.82
               ],
               "decode_ms": [
-                3.562,
-                4.36,
-                7.216
+                3.389,
+                4.195,
+                7.309
               ],
-              "e2e_ms": 585.9,
+              "e2e_ms": 570.3,
               "peak_mb": [
                 5672,
                 5766,
-                7176
+                7242
               ]
             }
           ],
@@ -1594,36 +1552,36 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                4.1333,
-                7.6019,
-                25.2607
+                2.6758,
+                5.3808,
+                17.3
               ],
               "decode_ms": [
-                2.0392,
-                2.0609,
-                2.1695
+                1.384,
+                1.4458,
+                1.5117
               ],
-              "e2e_ms": 267.31,
+              "e2e_ms": 189.09,
               "peak_mb": [
                 2908,
-                2958,
-                3156
+                2960,
+                3166
               ]
             },
             {
               "name": "gpt-fast",
               "detail": "max-autotune, CUDA graphs",
               "ttft_ms": [
-                3.18,
-                4.04,
-                10.65
+                3.0,
+                4.06,
+                10.66
               ],
               "decode_ms": [
-                1.369,
-                1.324,
-                1.435
+                1.38,
+                1.332,
+                1.455
               ],
-              "e2e_ms": 172.9,
+              "e2e_ms": 173.9,
               "peak_mb": [
                 3756,
                 3878,
@@ -1634,16 +1592,16 @@
               "name": "vLLM",
               "version": "0.33.0",
               "ttft_ms": [
-                12.21,
-                12.38,
-                13.39
+                8.94,
+                8.91,
+                11.27
               ],
               "decode_ms": [
-                1.641,
-                1.725,
-                1.611
+                1.452,
+                1.463,
+                1.508
               ],
-              "e2e_ms": 232.0,
+              "e2e_ms": 194.3,
               "peak_mb": [
                 45384,
                 45384,
@@ -1655,16 +1613,16 @@
               "name": "SGLang",
               "version": "0.5.23",
               "ttft_ms": [
-                9.81,
-                9.3,
-                12.21
+                6.97,
+                6.88,
+                10.44
               ],
               "decode_ms": [
-                1.566,
-                1.558,
-                1.569
+                1.39,
+                1.424,
+                1.43
               ],
-              "e2e_ms": 207.5,
+              "e2e_ms": 187.3,
               "peak_mb": [
                 46632,
                 46632,
@@ -1676,16 +1634,16 @@
               "name": "TensorRT-LLM",
               "version": "1.3.0",
               "ttft_ms": [
-                17.75,
-                17.89,
-                18.49
+                14.47,
+                14.44,
+                15.21
               ],
               "decode_ms": [
-                1.41,
-                1.452,
-                1.496
+                1.355,
+                1.435,
+                1.474
               ],
-              "e2e_ms": 202.6,
+              "e2e_ms": 196.5,
               "peak_mb": [
                 42640,
                 42652,
@@ -1697,16 +1655,16 @@
               "name": "llama.cpp bf16",
               "detail": "bf16 GGUF",
               "ttft_ms": [
-                23.9,
-                14.78,
-                28.12
+                26.95,
+                17.56,
+                25.18
               ],
               "decode_ms": [
-                1.932,
-                1.848,
-                1.877
+                1.53,
+                1.572,
+                1.598
               ],
-              "e2e_ms": 250.5,
+              "e2e_ms": 221.7,
               "peak_mb": [
                 3100,
                 3140,
@@ -1716,16 +1674,16 @@
             {
               "name": "HF eager",
               "ttft_ms": [
-                7.57,
-                11.2,
-                14.25
+                10.14,
+                9.55,
+                13.53
               ],
               "decode_ms": [
-                5.924,
-                8.996,
-                8.827
+                8.108,
+                8.09,
+                7.948
               ],
-              "e2e_ms": 1153.8,
+              "e2e_ms": 1036.9,
               "peak_mb": [
                 3122,
                 3156,
@@ -1736,27 +1694,27 @@
               "name": "HF static + compile",
               "detail": "static cache + torch.compile",
               "ttft_ms": [
-                8.63,
-                12.88,
-                17.78
+                11.23,
+                11.13,
+                15.6
               ],
               "decode_ms": [
-                2.207,
-                2.371,
-                2.637
+                2.167,
+                2.214,
+                2.424
               ],
-              "e2e_ms": 314.2,
+              "e2e_ms": 292.5,
               "peak_mb": [
                 3270,
                 3350,
-                3522
+                3538
               ]
             }
           ],
           "tokens_vs_hf": [
             43,
             7,
-            66
+            128
           ]
         }
       },
@@ -1766,16 +1724,16 @@
           "detail": "f16 GGUF: another 16-bit format, not compared",
           "precision": "f16",
           "ttft_ms": [
-            9.96,
-            11.73,
-            34.09
+            6.37,
+            9.77,
+            29.58
           ],
           "decode_ms": [
-            1.681,
-            1.923,
-            1.925
+            1.553,
+            1.56,
+            1.586
           ],
-          "e2e_ms": 256.8,
+          "e2e_ms": 208.4,
           "peak_mb": [
             3100,
             3142,

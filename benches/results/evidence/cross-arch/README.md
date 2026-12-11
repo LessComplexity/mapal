@@ -2192,3 +2192,59 @@ by TMA store, persistent walk and cluster multicast, small-`m` stage depth, the 
 root cause; from disasm-rented: causes 2–4 and 6–8, the host round trip as a measured property, a tuner revert only on
 pairs that agree beyond the null. The facts-table rows both branches propose for CLAUDE.md (`wgmma_half_per_clk`,
 `Caps::matrix_group`, `MatrixOp::mn_major`, `rules::wgmma16_pays`) are not applied here.
+
+## post-tier3 (five-GPU live round, 2026-12-11)
+
+Branch `main` post-Tier 1/2/3 (`WarpGemv` wide bf16 decode, CUDA-graph decode loops, `wgmma16` integrated on Hopper,
+3-stage `cp.async` ring, `walk-reuse`, early `Read` record upload) plus the cross-arch `hostpar`/`topo` TTFT fix
+discovered during this round. Four full-power verified Vast.ai boxes in parallel (CUDA 13.0.2 devel, torch
+2.11.0+cu130, Triton 3.6.0, Liger 0.8.5, FlashInfer 0.7.5.post1, FlashAttention-2 v2.8.3.post2, FlashAttention-3 on
+H100, and the full-model inference stack: gpt-fast, vLLM 0.33.0, SGLang 0.5.23, TensorRT-LLM 1.3.0, llama.cpp 0ce7f21,
+HF transformers 5.22.2), every box passing its 30 s FFMA burn at full nominal power with zero throttling.
+
+### Finding fixed during the round (`hostpar` single-slice + server `acpi_cppc` mailbox)
+
+Initial Stage 1 full-model runs on the rented server CPUs showed a constant +95–740 ms TTFT offset across all prompt
+lengths (`rtx-3090` +104 ms, `rtx-4090` +740 ms, `h100` +95 ms). Root cause: `host_par_map` (`hostpar.rs`) outlined two
+tiny 128–2048-element `i32` maps (`n ≤ GRAIN = 4096`, always 1 slice in `mapal-rt`) as `mapal_par_begin(1)` inside the
+TTFT clock bracket, triggering `topo::read_cpus()` twice (`place_order()` + `machine_order()`) across 64–384 host CPUs
+— where `/sys/devices/system/cpu/cpuN/acpi_cppc/highest_perf` uses a synchronous ACPI PCC firmware mailbox on AMD EPYC
+servers (measured: 103 ms on 64-CPU EPYC 7452, 823 ms on 128-CPU EPYC 7B13, 39 ms + 91 thread spawns on 384-CPU EPYC
+9684X). Fixed generically in `crates/backends/llvm/src/func/hostpar.rs` (skip `host-par` when `n ≤ min_slice`) and
+`crates/mapal-rt/src/topo.rs` (single `OnceLock` cache for `read_cpus()`, check `amd_pstate_highest_perf` first, stop
+polling `acpi_cppc/highest_perf` if a single read exceeds 250 µs). Zero kernel-suite probes called `mapal_par_begin`
+inside their clock bracket. All six full-model binaries were rebuilt (`0 mapal_par_begin`), verified locally on RTX
+5080, and re-timed on the same four live boxes before destroy (`model_fix`).
+
+### Boxes, value gates, drift and cost
+
+| part | GPU (driver, power limit) | host CPU | offer | min | diff pass / fail | probe gate fails | torch / comp legs | drift decode (`n=512` gpt-fast / llama.cpp) |
+| --- | --- | --- | ---: | ---: | --- | ---: | --- | --- |
+| rtx-3090 | RTX 3090 24 GB (350 W) | EPYC 7452 32c | 51219120 | 231 | 88 / 0 | 0 / 125 | 608 / 214 | 1.027× / 0.994× |
+| a100 | A100-SXM4-40GB (400 W) | EPYC 7K62 48c | 64403320 | 311 | 116 / 0 | 0 / 125 | 608 / 214 | 1.005× / 1.024× |
+| rtx-4090 | RTX 4090 24 GB (450 W) | EPYC 7B13 64c | 64969907 | 184 | 128 / 0 | 0 / 125 | 608 / 214 | 1.001× / 1.011× |
+| h100 | H100 80GB HBM3 SXM (700 W) | EPYC 9684X 96c | 56442968 | 212 | 116 / 0 | 0 / 125 | 608 / 231 | 1.038× / 0.980× |
+
+Total spend: **\$14.94**; all four `mapal-t3-*` instances verified destroyed.
+
+### Full model (`bf16`, like for like) — Mapal / fastest bf16 engine on the same box
+
+| part | TTFT 128 / 512 / 2048 (ms) | Mapal / best TTFT | decode 128 / 512 / 2048 (ms/tok) | Mapal / best decode | E2E 512 (ms) | tokens vs HF (`f32` / `bf16`) |
+| --- | --- | --- | --- | --- | ---: | --- |
+| rtx-5080 | 4.58 / 14.01 / 50.73 | **0.93** / 1.04 / 1.12 | 3.023 / 3.037 / 3.229 | 1.02 / 1.02 / 1.01 | 399.9 | 128/128/128 / 128/24/61 |
+| rtx-3090 | 7.63 / 22.32 / 89.23 | **0.97** / **0.96** / 1.16 | 3.397 / 3.452 / 3.571 | **0.99** / 1.03 / 1.04 | 461.2 | 128/128/128 / 49/67/87 |
+| a100 | 8.48 / 19.32 / 53.97 | 1.63 / 2.10 / 2.04 | 3.125 / 3.190 / 3.269 | 1.25 / 1.28 / 1.23 | 424.9 | 128/128/128 / 49/128/57 |
+| rtx-4090 | 4.54 / 10.03 / 34.98 | 1.06 / 1.11 / 1.11 | 3.181 / 3.194 / 3.390 | 1.10 / 1.11 / 1.14 | 415.9 | 128/128/128 / 49/7/61 |
+| h100 | 2.68 / 5.38 / 17.30 | **0.89** / 1.33 / 1.66 | 1.384 / 1.446 / 1.512 | 1.02 / 1.09 / 1.06 | 189.1 | 128/128/128 / 43/7/128 |
+
+### Kernel suite (119 common programs, same precision, program boundary)
+
+| part | W / E / L (119) | pure `bf16` (25 rows) W / E / L | geomean best / Mapal (119) |
+| --- | :---: | :---: | ---: |
+| rtx-5080 | 46 / 46 / 27 | 12 / 8 / 5 | 1.19× |
+| rtx-3090 | 34 / 34 / 51 | 4 / 8 / 13 | 1.13× |
+| a100 | 58 / 10 / 51 | 8 / 1 / 16 | 1.08× |
+| rtx-4090 | 50 / 29 / 40 | 11 / 6 / 8 | 1.24× |
+| h100 | 34 / 14 / 71 | 7 / 2 / 16 | 1.08× |
+
+Raw archives (local, never in git): `.claude/raw-evidence/cross-arch/post-tier3/<part>/out/`.
