@@ -2248,3 +2248,30 @@ Total spend: **\$14.94**; all four `mapal-t3-*` instances verified destroyed.
 | h100 | 34 / 14 / 71 | 7 / 2 / 16 | 1.08× |
 
 Raw archives (local, never in git): `.claude/raw-evidence/cross-arch/post-tier3/<part>/out/`.
+
+## post-gap12 (five-GPU live ABBA round — Gaps 1–3, 2026-12-11)
+
+Three compiler & runtime improvements derived strictly from IR facts and hardware profile properties (zero arch-name checks):
+
+1. **Gap 1 — Prefill `stream` attention + constant scalar captures + Hopper `sm_90a` `stream` WGMMA:**
+   - Fold compile-time constant scalar captures (`sqrt(64) = 8.0`) directly into GPU unit/stream kernels (`0` inner-loop `div.rn.f32`).
+   - Auto-narrow `bf16` stream operands (`narrow_stored_with(stream_narrow)`) when `rows % 16 == 0 && panel % 16 == 0 && axis >= 16`.
+   - Split `cp_k` / `cp_v` staging in `stream`: overlap `K_{t+1}` async loads with `produce_post` and `O *= alpha` with `V_t` wait; fix `stream_ns` physics.
+   - Emit `sm_90a` WGMMA (`wgmma.mma_async.sync.aligned.m64nNk16.f32.bf16.bf16`, RS mode, 128 B swizzled SMEM, zero `ldmatrix`) inside `stream` attention (`scale-d = 0` on step 0, `sideeffect`-pinned `cvt.rn.bf16x2.f32` before `wgmma.fence.sync.aligned`, K-major `LBO = 16 B`, 1024 B-aligned dynamic SMEM).
+2. **Gap 2 — Multi-stage async `bf16` GEMM rings + hardware-bounded SMEM carveout:**
+   - Realized `held_tile(mt, nt)` (`block_regs`) for narrow 16-bit tiles and DRAM-streaming (`bytes > g.l2_bytes`) `stages >= 3` `cp.async` rings (`min_bk = 4 * mma_k` when `warps > schedulers`, `smem_cap = 92%`) in `profile/tp_mma.rs`.
+   - Set `CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT = CU_SHAREDMEM_CARVEOUT_MAX_SHARED` in `mapal_gpu_init.inc` strictly when `smem > 48 KiB` **and** `2 * smem <= max_smem_per_sm` (from `CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR`), unlocking 2-CTA/SM occupancy on `70–112 KiB` A100/H100 tiles while preserving full L1 cache on `<= 48 KiB` kernels and single-CTA/SM `> max_smem/2` kernels (such as H100's `198 KiB` `blkdec` kernel `mapal_tile_b565117696ae1e1e`).
+3. **Gap 3 — H100 `m = 16` `HalfMma` split-K (`half-fill`):**
+   - Admit `HalfMma` at half peak FFMA/DRAM balance (`2 * rows * c * k * 1000 * 2 >= b * bytes`) when `mma-combine` + `splitk-atomic` can fill the SMs (`k >= 2 * bk`) in `func/gpu/launch_rules.rs`. Unlocks `HalfMma` + atomic split-K on all 4 H100 `m = 16` projections (`1.28×`–`1.70×`; `pj_m16_n4096_k4096_bf16` `0.045 → 0.027 ms`, `0.97×` vs cuBLASLt) while leaving consumer GPUs and `m = 1` GEMV on their faster FMA paths.
+
+### Live same-box ABBA highlights (all five GPUs, full nominal power, zero spills)
+
+| part | key suite ABBA speedups (PTX-changed) | Llama-3.2-1B `bf16` TTFT (`n=128 / 512 / 2048`) | H100 / cross-GPU token agreement |
+| --- | --- | --- | --- |
+| rtx-5080 | `pj_m128_n4096_k14336` **1.27×** (`0.218→0.172`), `pj_m128_n6144_k4096` **1.18×**, `llm_pre_t2048_bf16` **1.06×**, `pj_m2048_n4096_k4096` **1.05×** | 4.55 / 13.62 / 48.51 ms (**−0.6% / −2.8% / −4.4%**) | 128/128 vs base |
+| h100 (700 W) | `pj_m16_n4096_k4096` **1.70×**, `n6144` **1.37×**, `n4096_k14336` **1.36×**, `n28672` **1.28×**, `llm_pre_t2048_bf16` **1.17×** (attn **1.31×**), `blkpre` **1.04×** | 2.64 / 5.23 / 15.54 ms (**−1.4% / −2.9% / −10.1%**) | **128/128** base==cand at 128/512/2048 (`43 / 7 / 128` vs HF) |
+| a100 (400 W) | `pj_m2048_n4096_k4096` **1.10×**, `blkpre_t2048_bf16` **1.09×**, `pj_m2048_n28672` **1.07×**, `pj_m128_n4096_k14336` **1.07×**, `llm_pre_t2048_bf16` **1.06×** | 7.77 / 19.32 / 50.57 ms (**−8.4% / — / −6.3%**) | 128/128 at 128 & 2048 |
+| rtx-4090 (420 W) | `llm_pre_t2048_bf16` **1.02×**, `blkpre_t2048_bf16` **1.01×** (all 25 PTX-equal rows restored to `1.00–1.01×`) | 4.54 / 10.01 / 34.50 ms (`0% / −0.2% / −1.4%`) | 128/128 at 128 & 512 |
+| rtx-3090 (350 W) | `llm_pre_t2048_bf16` **1.05×** (attn **1.20×**), `blkpre_t2048_bf16` **1.01×** | 7.61 / 22.13 / 85.78 ms (`−0.3% / −0.9% / −3.9%`) | 128/128 at 128 & 512, `87/128` vs HF at 2048 |
+
+Raw archives (local, never in git): `.claude/raw-evidence/cross-arch/post-gap12/<part>/out/`.

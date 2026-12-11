@@ -321,13 +321,18 @@ impl CategoryIr {
     /// array, and each element read widens exactly (`Widen`) before its
     /// products — `bf16(x)` per multiplicand, as each product's member rounds
     /// it at the read. An array whose rewrite would take a map off a site
-    /// plan it is on ([`Self::site_classes`]: a reader or producer that
-    /// cannot take the narrow format — the decode's `P·V` over a stored `p`,
-    /// the flash stream over stored `q` / `k`) stays f32: each is taken in
-    /// turn, kept where every site keeps
-    /// its plans. `None` when no array is taken. The facts are derived afresh
-    /// under the same arms.
+    /// plan it is on ([`Self::site_classes`]) stays f32: each is taken in
+    /// turn, kept where every site keeps its plans. `None` when no array is
+    /// taken. The facts are derived afresh under the same arms.
     pub fn narrow_stored(&self) -> Option<CategoryIr> {
+        self.narrow_stored_with(false)
+    }
+
+    /// Like [`Self::narrow_stored`], optionally allowing `bf16`-capable
+    /// `stream_plan` groups (`rows` and `panel` multiples of 16, every
+    /// produce/consume tile admitting `bf16` with `k % 16 == 0` / `c % 8 == 0`)
+    /// to keep their class when their tile operands narrow to `bf16`.
+    pub fn narrow_stored_with(&self, stream_narrow: bool) -> Option<CategoryIr> {
         let stores: Vec<NarrowStore> = self
             .funcs
             .keys()
@@ -336,7 +341,7 @@ impl CategoryIr {
         if stores.is_empty() {
             return None;
         }
-        let before = self.site_classes();
+        let before = self.site_classes(stream_narrow);
         let mut taken: Vec<&NarrowStore> = Vec::new();
         let mut out = None;
         for s in &stores {
@@ -344,7 +349,7 @@ impl CategoryIr {
             for t in taken.iter().copied().chain([s]) {
                 g.apply_store(t);
             }
-            let after = g.site_classes();
+            let after = g.site_classes(stream_narrow);
             if before.iter().all(|x| after.contains(x)) {
                 taken.push(s);
                 out = Some(g);
@@ -358,9 +363,12 @@ impl CategoryIr {
     /// sites, the row and whole folds, the per-cell maps (`group` the map
     /// itself), each row-block unit's members with their group's first
     /// member (`unit_plan`: a member that leaves its group, or a group that
-    /// splits, is a lost class), and a streamed group's members with f32
-    /// operands — what [`Self::narrow_stored`] keeps.
-    fn site_classes(&self) -> std::collections::BTreeSet<(u8, MorphismId, MorphismId)> {
+    /// splits, is a lost class), and a streamed group's members — what
+    /// [`Self::narrow_stored_with`] keeps.
+    fn site_classes(
+        &self,
+        stream_narrow: bool,
+    ) -> std::collections::BTreeSet<(u8, MorphismId, MorphismId)> {
         let mut out = std::collections::BTreeSet::new();
         for f in self.funcs.keys() {
             // One class: a site over a stored operand moves from the strided
@@ -384,20 +392,54 @@ impl CategoryIr {
                 };
                 out.extend(g.members.iter().map(|x| (7, x.m, lead)));
             }
-            // A streamed group (`stream_plan`: the flash form) reads its tile
-            // members' operands as f32 elements — a member whose operand
-            // turns narrow leaves the stream (the backend's stream kernel
-            // takes no narrow element yet).
+            // A streamed group (`stream_plan`: the flash form) keeps its class
+            // over bf16 operands only when `stream_narrow` is enabled by a
+            // target with bf16 warp matrix products and every streamed tile
+            // admits bf16 `m16n8k16`; otherwise operands stay f32.
             for sg in self.stream_plan(f).groups {
                 let Some(g) = units.groups.get(sg.group) else {
                     continue;
                 };
-                for x in &g.members {
-                    let wide = match &x.kind {
-                        crate::UnitKind::Tile(s) => s.a.narrow.is_none() && s.b.narrow.is_none(),
+                let mma_bf16 = stream_narrow
+                    && g.rows.is_multiple_of(16)
+                    && g.panel.is_multiple_of(16)
+                    && sg.axis >= 16
+                    && g.members
+                        .iter()
+                        .zip(&sg.roles)
+                        .all(|(x, r)| match (r, &x.kind) {
+                            (crate::StreamRole::Produce, crate::UnitKind::Tile(s)) => {
+                                s.half == Some(NarrowFloat::Bf16)
+                                    && s.elem == Ty::f32()
+                                    && s.k.is_multiple_of(16)
+                            }
+                            (crate::StreamRole::Consume { .. }, crate::UnitKind::Tile(s)) => {
+                                s.half == Some(NarrowFloat::Bf16)
+                                    && s.elem == Ty::f32()
+                                    && s.c.is_multiple_of(8)
+                            }
+                            _ => true,
+                        });
+                for (idx, x) in g.members.iter().enumerate() {
+                    let ok = match (sg.roles.get(idx), &x.kind) {
+                        (Some(crate::StreamRole::Produce), crate::UnitKind::Tile(s))
+                            if mma_bf16 =>
+                        {
+                            s.a.narrow.is_none_or(|n| n == NarrowFloat::Bf16)
+                                && s.b.narrow.is_none_or(|n| n == NarrowFloat::Bf16)
+                        }
+                        (Some(crate::StreamRole::Consume { .. }), crate::UnitKind::Tile(s))
+                            if mma_bf16 =>
+                        {
+                            s.a.narrow.is_none()
+                                && s.b.narrow.is_none_or(|n| n == NarrowFloat::Bf16)
+                        }
+                        (_, crate::UnitKind::Tile(s)) => {
+                            s.a.narrow.is_none() && s.b.narrow.is_none()
+                        }
                         _ => true,
                     };
-                    if wide {
+                    if ok {
                         out.insert((8, x.m, x.m));
                     }
                 }

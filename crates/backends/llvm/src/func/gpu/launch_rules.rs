@@ -416,19 +416,21 @@ pub(super) fn launch_split_rules(
         // bound by its FFMA issue — the site's flops per operand byte at or
         // above the part's balance ([`Gpu::ffma_per_dram_byte_pm`]) — or
         // where its own grid gives every warp scheduler its warps
-        // ([`Gpu::fill_warps`]). Below the balance with an under-filled grid
-        // the bytes in flight decide, and the FMA tile splits `k` to fill
-        // the part (RTX 5080, 16 × 6144 × 4096: 15.9 flop / B against 54.9,
-        // 96 one-warp blocks: 50.5 us against the FMA tile's 36.9; 128 rows:
-        // 116 flop / B, 768 warps: 110.8 against 174.0 us). Open: the split
-        // 16-bit tile.
+        // ([`Gpu::fill_warps`]). When split-K (`mma-combine` + `splitk-atomic`)
+        // can fill the part, the unpacked 16-bit FMA path is already
+        // issue-bound at half the peak FFMA/DRAM balance (H100 m=16: 15.9
+        // flop/B vs 20.0 balance, 1.33–1.65x faster on HalfMma + split-K;
+        // RTX 5080/4090/3090 stay FMA at 15.9 vs 27.5/41.0/19.0).
         let bytes = site.rows * site.k * ea + site.k * site.c * eb + site.rows * site.c * 4;
-        let balanced = gpu
-            .ffma_per_dram_byte_pm()
-            .is_none_or(|b| 2 * site.rows * site.c * site.k * 1000 >= b * bytes);
+        let split_ok = rungs.mma_combine && rungs.splitk_atomic;
+        let balanced = |m: &GpuMmaTile| {
+            let scale = if split_ok && site.k >= 2 * m.bk { 2 } else { 1 };
+            gpu.ffma_per_dram_byte_pm()
+                .is_none_or(|b| 2 * site.rows * site.c * site.k * 1000 * scale >= b * bytes)
+        };
         let filled = |m: &GpuMmaTile| {
             !rungs.half_fill
-                || balanced
+                || balanced(m)
                 || (site.rows / m.bm()) * (site.c / m.bn()) * m.warps_x * m.warps_y
                     >= gpu.fill_warps()
         };

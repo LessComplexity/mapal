@@ -93,9 +93,24 @@ pub fn emit_detailed(ir: &CategoryIr, opts: &EmitOpts) -> Result<Emission, EmitE
     // stored rounded by its producer — the same values each reader's
     // rounding gives, computed once. The rewritten graph has no such array
     // left (its elements are narrow), so the second pass emits.
+    let stream_narrow = profile.gpu().is_some_and(|gpu| {
+        let rungs = crate::func::gpu::host_rungs(profile, opts.contract, opts.gpu);
+        !opts.gpu.off.narrow_window
+            && rungs.stream
+            && rungs.stream_mma
+            && gpu.caps.ldmatrix
+            && gpu
+                .caps
+                .matrix_op(profile::MmaFmt::Bf16, profile::Home::Regs)
+                .is_some_and(|op| {
+                    op.shape == profile::MMA_SYNC_16
+                        && op.acc_meets(-23)
+                        && gpu.matrix_flops_per_clk(&op) > 0
+                })
+    });
     if opts.gpu.free
         && !opts.gpu.off.round_store
-        && let Some(stored) = ir.narrow_stored()
+        && let Some(stored) = ir.narrow_stored_with(stream_narrow)
     {
         return emit_detailed(&stored, opts);
     }

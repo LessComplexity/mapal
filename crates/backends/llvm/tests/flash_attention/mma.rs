@@ -355,3 +355,107 @@ fn kmajor_b_on_generated_decode() {
         assert!(c.get(key).copied().unwrap_or(0) > 0, "{key}: {c:?}");
     }
 }
+
+/// Hopper `stream` WGMMA (`wgmma.mma_async.sync.aligned.m64nNk16.f32.bf16.bf16`
+/// RS mode over 128-byte swizzled SMEM `K`/`V` with zero `ldmatrix`): tests
+/// 1-warpgroup (`b=64`) and 2-warpgroup (`b=128`), `d=64` and `d=128`,
+/// `bf16` and `f32` K/V (exercising both `cp.async` and `cvt` swizzled staging),
+/// causal and non-causal, and tail windows (`w % kb != 0`) through the GPU
+/// emulator (`emu_wgmma16` + `emu_swz`) against the oracle's composed bound,
+/// plus `--gpu-off=wgmma16` falling back to `:mma`.
+#[test]
+fn stream_wgmma_on_hopper_attention() {
+    let Some(clang) = emu::clang() else {
+        return;
+    };
+    let mut runner = TestRunner::deterministic();
+    let base = testgen::flash_half_strategy()
+        .new_tree(&mut runner)
+        .unwrap()
+        .current();
+    // Cases: (n, w, d, c, heads, group, causal, narrow, tm, b, kb, th)
+    let cases = [
+        (64, 64, 64, 64, 2, 2, true, true, 0, 64, 64, 128),
+        (64, 80, 64, 64, 2, 2, false, true, 0, 64, 64, 128),
+        (64, 64, 128, 128, 1, 1, true, true, 0, 64, 64, 128),
+        (64, 64, 64, 64, 2, 1, false, false, 0, 64, 32, 128),
+        (128, 128, 64, 64, 1, 1, true, true, 0, 128, 64, 256),
+        (64, 128, 64, 64, 4, 2, true, true, 3, 64, 64, 128),
+        (128, 192, 64, 64, 2, 2, true, true, 3, 128, 64, 256),
+    ];
+    for (ci, &(n, w, d, c, heads, group, causal, narrow, tm, b, kb, th)) in cases.iter().enumerate()
+    {
+        let p = testgen::FlashProg {
+            n,
+            w,
+            d,
+            c,
+            heads,
+            group,
+            causal,
+            lp: false,
+            tm,
+            ..base.clone()
+        };
+        let raw_src = testgen::flash_src(&p);
+        let src = if narrow {
+            bf16_cache_src(&raw_src).unwrap_or(raw_src)
+        } else {
+            raw_src
+        };
+        let ir = lower(&src);
+        let (rr, rr_bounds) = run_bound(&ir, 2_000_000_000);
+        let rr_past = emu::past_lines(&rr_bounds);
+        assert!(matches!(rr.outcome, Outcome::Done(_)), "case {ci}\n{src}");
+        let emit_h100 = |off: &[&str]| {
+            let mut gpu = GpuArms {
+                stream_force: Some((b, kb, 2, 1, th)),
+                ..GpuArms::default()
+            };
+            gpu.on.flow = true;
+            for r in ["place", "async", "pinned"].iter().chain(off) {
+                *gpu.off.rung(r).expect("rung") = true;
+            }
+            let opts = EmitOpts {
+                host: "generic",
+                target: "h100",
+                gpu,
+                ..EmitOpts::default()
+            };
+            emit_detailed(&ir, &opts).expect("emits")
+        };
+        let on = emit_h100(&[]);
+        let lines = stream_lines(&on);
+        assert!(
+            lines.iter().any(|l| field(l, "stream").contains(":wgmma")),
+            "case {ci}: expected :wgmma, got {lines:?}"
+        );
+        let dev = on.device.as_deref().unwrap_or("");
+        assert!(
+            dev.contains("wgmma.mma_async.sync.aligned.m64n")
+                && !dev.contains("ldmatrix.sync.aligned"),
+            "case {ci}: expected wgmma without ldmatrix"
+        );
+        let off = emit_h100(&["wgmma16"]);
+        let off_lines = stream_lines(&off);
+        assert!(
+            off_lines
+                .iter()
+                .any(|l| field(l, "stream").contains(":mma"))
+                && off_lines
+                    .iter()
+                    .all(|l| !field(l, "stream").contains(":wgmma")),
+            "case {ci}: wgmma16 off should fall back to :mma: {off_lines:?}"
+        );
+        let tol = 2.0 * 2f64.powi(-9) * 1.5;
+        let cells = (n * d * heads) as f64;
+        let built = emu::build_emulated(&clang, &on.text, dev);
+        for (mode, (got, _)) in MODES.iter().zip(built.run_each(&MODES)) {
+            assert!(
+                within_member(&got, &rr.output, tol, cells, &rr_past),
+                "case {ci} {mode:?}: {got:?} vs {:?}\n{src}",
+                rr.output
+            );
+        }
+    }
+}

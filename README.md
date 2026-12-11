@@ -82,19 +82,20 @@ llama.cpp and Hugging Face on five NVIDIA GPUs (same box per GPU, all five measu
   <img alt="Llama-3.2-1B in bf16, like for like: Mapal's time over the fastest engine's, on five GPUs" src="benches/results/charts/llm-bf16-light.svg">
 </picture>
 
-- **Like for like (bf16):** Mapal is fastest to the first token at 128 tokens on **H100** (0.89×, 2.68 vs 3.00 ms for
-  gpt-fast), **RTX 5080** (0.93×, 4.58 vs 4.94 ms) and **RTX 3090** (0.97× at 128, 0.96× at 512), and **level with the
-  fastest engine on decode** on **RTX 3090** (0.99–1.04×, #1 of 8 at 128), **RTX 5080** (1.01–1.02×, #2 of 6 at
-  3.02–3.23 ms/token) and **H100** (1.02–1.09×, 1.38–1.51 ms/token / 661–723 tok/s, beating vLLM, TensorRT-LLM and
-  llama.cpp on 512-prompt E2E). Remaining bf16 gaps: **RTX 4090** (1.06–1.11× TTFT, 1.10–1.14× decode), **A100**
-  (1.23–1.28× decode, 1.63–2.10× TTFT), and long-prompt `n = 2048` prefill attention across GPUs (1.11–2.04×).
+- **Like for like (bf16):** Mapal is fastest to the first token at 128 tokens on **H100** (0.88×, 2.64 vs 3.00 ms for
+  gpt-fast), **RTX 5080** (0.92×, 4.55 vs 4.94 ms; level at 512: 1.01×, 13.6 vs 13.5 ms) and **RTX 3090** (0.97× at
+  128, 0.95× at 512), and **level with the fastest engine on decode** on **RTX 3090** (0.99–1.04×, #1 of 8 at 128),
+  **RTX 5080** (1.01–1.02×, #2 of 6 at 3.02–3.23 ms/token) and **H100** (1.02–1.09×, 1.38–1.51 ms/token / 661–723 tok/s,
+  beating vLLM, TensorRT-LLM and llama.cpp on 512-prompt E2E). Remaining bf16 gaps: **RTX 4090** (1.06–1.11× TTFT,
+  1.10–1.14× decode), **A100** (1.23–1.28× decode, 1.49–2.10× TTFT), and long-prompt `n = 2048` prefill on H100/A100
+  (1.49× / 1.91×; 1.07–1.12× on RTX 5080/4090/3090).
 - **Memory:** 2.8–3.4 GB of GPU memory, level with or below the leanest engines and 3–15× below the serving engines
   (vLLM, SGLang, TensorRT-LLM).
 
 Across 119 kernels and model layers (matrix products, attention, convolution, reductions and more), each bar below is
-one program against the best same-precision library or compiler on the same box. Mapal is faster on 34 to 58 of them
-per GPU, level on 10 to 46, and slower on 27 to 71 (RTX 5080: 46 faster, 46 level, 27 slower; RTX 4090: 50 / 29 / 40;
-A100: 58 / 10 / 51; RTX 3090: 34 / 34 / 51; H100: 34 / 14 / 71); the chart names the largest wins and losses.
+one program against the best same-precision library or compiler on the same box. Mapal is faster on 34 to 57 of them
+per GPU, level on 9 to 48, and slower on 25 to 70 (RTX 5080: 46 faster, 48 level, 25 slower; RTX 4090: 50 / 29 / 40;
+A100: 57 / 9 / 53; RTX 3090: 34 / 34 / 51; H100: 34 / 15 / 70); the chart names the largest wins and losses.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benches/results/charts/suite-gpus-dark.svg">

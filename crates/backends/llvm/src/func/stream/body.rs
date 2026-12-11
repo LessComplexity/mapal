@@ -14,7 +14,8 @@ impl UnitGen<'_> {
         let w = st.group.axis;
         let nb = st.nb();
         let tails = !w.is_multiple_of(kb);
-        let cp = st.cp;
+        let (cp_k, cp_v) = (st.cp_k, st.cp_v);
+        let cp_any = cp_k || cp_v;
         // The thread's lane in its row group, and its rows.
         let x = self.op("urem", "%l", g);
         // `stream-mma`: the accumulator's layout — warp `w`'s rows `16w +
@@ -146,10 +147,9 @@ impl UnitGen<'_> {
         self.line(format!("%j00 = mul i64 %tlo, {kb}"));
         // The prologue: the producers' row panels and first windows, then
         // the consumers' first windows. `stream-mma`: each producer's row
-        // operand into its `a` fragments, once. When `!cp && st.mma.is_some()`,
-        // K and V are staged together at the top of each window loop (no
-        // prologue duplicate, 2× L2 MLP, and 2 barriers/window).
-        let joint_stage = !cp && st.mma.is_some();
+        // operand into its `a` fragments, once. When `!cp_any && st.mma.is_some()`,
+        // K and V are staged together at the top of each window loop (2 barriers/window).
+        let joint_stage = !cp_any && st.mma.is_some();
         let mut afrag: Vec<Vec<[String; 4]>> = vec![Vec::new(); n];
         for k in 0..n {
             if roles[k] == StreamRole::Produce {
@@ -157,19 +157,19 @@ impl UnitGen<'_> {
                     Some(_) => afrag[k] = self.mma_rows(st, k, &grow, &x),
                     None => self.stage_panel(st, &lay, k),
                 }
-                if !joint_stage {
+                if !joint_stage && (cp_k || st.mma.is_none()) {
                     self.stage_window(st, &lay, k, "%j00", true);
                 }
             }
         }
-        self.commit(cp);
-        if cp {
+        self.commit(cp_k);
+        if cp_v {
             for k in 0..n {
                 if matches!(roles[k], StreamRole::Consume { .. }) {
                     self.stage_window(st, &lay, k, "%j00", false);
                 }
             }
-            self.commit(cp);
+            self.commit(true);
         }
         // The window loop.
         let pre = self.cur.clone();
@@ -200,7 +200,13 @@ impl UnitGen<'_> {
                     self.stage_window(st, &lay, k, "%j0", false);
                 }
             }
-        } else if !cp {
+        } else if !cp_k && st.mma.is_some() {
+            for k in 0..n {
+                if roles[k] == StreamRole::Produce {
+                    self.stage_window(st, &lay, k, "%j0", true);
+                }
+            }
+        } else if !cp_k {
             // Synchronous loads: this window's operands now.
             let pre_k = (0..n).any(|k| roles[k] == StreamRole::Produce);
             if pre_k {
@@ -215,7 +221,12 @@ impl UnitGen<'_> {
                 });
             }
         }
-        self.wait(cp, 1);
+        self.wait(cp_k, u32::from(cp_v));
+        if st.wgmma {
+            self.line(
+                "call void asm sideeffect \"fence.proxy.async.shared::cta;\", \"~{memory}\"()",
+            );
+        }
         self.barrier();
         // Each cell's column and validity (`stream-mma`: the accumulator's,
         // `8·(z÷2) + 2x + z%2`).
@@ -253,27 +264,24 @@ impl UnitGen<'_> {
                 None => j.clone(),
             })
             .collect();
-        // The producers' windows.
+        // The producers' windows (epilogue deferred until after K_{t+1} launch
+        // so `produce_post` overlaps with the next window's `cp.async`).
         let mut vals: Vec<Vals> = vec![Vec::new(); n];
         for k in 0..n {
             if roles[k] != StreamRole::Produce {
                 continue;
             }
-            // `lane-stream`: the scores through shared memory, read back
-            // (and through the epilogue) after the barrier below.
             if st.lanes > 0 {
                 self.produce_lanes(st, &lay, k);
                 continue;
             }
-            vals[k] = match st.mma {
-                Some(_) => self.produce_mma(st, &lay, k, &afrag[k], &x, &gq),
-                None => self.produce(st, &lay, k, &rloc, &jl),
+            vals[k] = match (st.mma, st.wgmma) {
+                (Some(_), true) => self.produce_wgmma(st, &lay, k, &afrag[k]),
+                (Some(_), false) => self.produce_mma(st, &lay, k, &afrag[k], &x, &gq),
+                (None, _) => self.produce(st, &lay, k, &rloc, &jl),
             };
-            vals[k] = self.produce_post(st, k, &grow, &jc, &vals[k]);
         }
-        if cp && nb > 1 {
-            // Every thread is past its reads of this window's panels: the
-            // next window lands in them while the rest of this one runs.
+        if cp_k && nb > 1 {
             self.barrier();
             self.cond("Wk", "%wmore", |gg| {
                 for k in 0..n {
@@ -283,20 +291,19 @@ impl UnitGen<'_> {
                 }
             });
         }
-        // One group a step whatever it holds: the waits count them.
-        self.commit(cp);
-        // `lane-stream`: the scores' windows written (the barrier above, or
-        // this one), read at the thread's cells.
-        if st.lanes > 0 {
-            if !(cp && nb > 1) {
-                self.barrier();
+        self.commit(cp_k);
+        if st.lanes > 0 && !(cp_k && nb > 1) {
+            self.barrier();
+        }
+        for k in 0..n {
+            if roles[k] != StreamRole::Produce {
+                continue;
             }
-            for k in 0..n {
-                if roles[k] == StreamRole::Produce {
-                    let raw = self.lane_scores(&lay, k, &rloc, &jl);
-                    vals[k] = self.produce_post(st, k, &grow, &jc, &raw);
-                }
-            }
+            let raw = match st.lanes > 0 {
+                true => self.lane_scores(&lay, k, &rloc, &jl),
+                false => std::mem::take(&mut vals[k]),
+            };
+            vals[k] = self.produce_post(st, k, &grow, &jc, &raw);
         }
         // Per row: each shift fold's previous and new extreme this window.
         let mut ext: Vec<Vec<(String, String)>> = vec![Vec::new(); n];
@@ -442,21 +449,8 @@ impl UnitGen<'_> {
                             }
                         }
                     }
-                    if first_consume {
-                        if !cp && !joint_stage {
-                            for j in 0..n {
-                                if matches!(roles[j], StreamRole::Consume { .. }) {
-                                    self.stage_window(st, &lay, j, "%j0", false);
-                                }
-                            }
-                        }
-                        self.wait(cp, 1);
-                        first_consume = false;
-                    }
-                    if !joint_stage {
-                        self.barrier();
-                    }
-                    // The window's rescale, then its products.
+                    // Rescale accumulators before waiting on V_t so the FMULs
+                    // overlap with V_t's (and K_{t+1}'s) `cp.async`.
                     let (oc, _) = st.oc(site.c);
                     for y in 0..rt as usize {
                         let mut alpha: Option<String> = None;
@@ -485,13 +479,33 @@ impl UnitGen<'_> {
                             }
                         }
                     }
-                    match st.mma {
-                        Some(_) => self.consume_mma(st, &lay, k, &site, &pv, &x, &gq),
-                        None => self.consume(st, &lay, k, &site, &rloc, &x),
+                    if first_consume {
+                        if !cp_v && !joint_stage {
+                            for j in 0..n {
+                                if matches!(roles[j], StreamRole::Consume { .. }) {
+                                    self.stage_window(st, &lay, j, "%j0", false);
+                                }
+                            }
+                        }
+                        self.wait(cp_v, u32::from(cp_k));
+                        first_consume = false;
+                    }
+                    if !joint_stage {
+                        if st.wgmma {
+                            self.line("call void asm sideeffect \"fence.proxy.async.shared::cta;\", \"~{memory}\"()");
+                        }
+                        self.barrier();
+                    }
+                    match (st.mma, st.wgmma) {
+                        (Some(_), true) => self.consume_wgmma(st, &lay, k, &site, &pv),
+                        (Some(_), false) => self.consume_mma(st, &lay, k, &site, &pv, &x, &gq),
+                        (None, _) => self.consume(st, &lay, k, &site, &rloc, &x),
                     }
                     if Some(k) == last_consume {
-                        self.barrier();
-                        if cp && nb > 1 {
+                        if cp_v || !cp_k {
+                            self.barrier();
+                        }
+                        if cp_v && nb > 1 {
                             self.cond("Wv", "%wmore", |gg| {
                                 for j in 0..n {
                                     if matches!(roles[j], StreamRole::Consume { .. }) {
@@ -500,7 +514,7 @@ impl UnitGen<'_> {
                                 }
                             });
                         }
-                        self.commit(cp);
+                        self.commit(cp_v);
                     }
                 }
                 _ => unreachable!("a streamed member has its role"),
@@ -524,7 +538,7 @@ impl UnitGen<'_> {
         self.line("br i1 %wmore, label %W_h, label %W_e");
         self.label("W_e");
         // A skipped window's prefetch lands before the block leaves.
-        self.wait(cp, 0);
+        self.wait(cp_any, 0);
         // `lane-stream`: the consumer copies' keys combined.
         if st.lanes > 0 && st.rep() > 1 {
             self.reduce_copies(st, &lay, &rloc, &x);

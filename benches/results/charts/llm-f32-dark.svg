@@ -88,5 +88,5 @@
 <text x="592.0" y="542.0" font-size="11.5" font-weight="400" fill="#c3c2b7" text-anchor="end">Mapal slower →</text>
 <text x="28.0" y="568.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">Engines of the class: gpt-fast f32, vLLM f32, llama.cpp f32, HF eager f32, HF static + compile f32.</text>
 <text x="28.0" y="584.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">Not compared: SGLang: no f32 path; TensorRT-LLM: its f32 build runs but its output is wrong (0 of 128 tokens equal HF f32).</text>
-<text x="28.0" y="600.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">All 5 GPUs live post-Tier 3 + hostpar/topo fix (2026-12-11). Data: benches/results/evidence/full-model.json (every engine, prompts 128 / 512 / 2048).</text>
+<text x="28.0" y="600.0" font-size="11" font-weight="400" fill="#898781" text-anchor="start">All 5 GPUs live post-Gap 1–3 (2026-12-11). Data: benches/results/evidence/full-model.json (every engine, prompts 128 / 512 / 2048).</text>
 </svg>

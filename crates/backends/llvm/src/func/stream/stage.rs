@@ -139,6 +139,7 @@ impl UnitGen<'_> {
         self.stage(
             &format!("Q{k}"),
             st,
+            st.cp_k,
             (off, dp),
             (st.b, d),
             (gi, vec, 4),
@@ -192,6 +193,7 @@ impl UnitGen<'_> {
             self.stage(
                 &tag,
                 st,
+                st.cp_k,
                 (off, dp),
                 (st.kb, site.k),
                 (gi, vec, eb),
@@ -209,6 +211,7 @@ impl UnitGen<'_> {
             self.stage(
                 &tag,
                 st,
+                st.cp_v,
                 (off, cpd),
                 (st.kb, site.c),
                 (gi, vec, eb),
@@ -294,6 +297,7 @@ impl UnitGen<'_> {
         &mut self,
         tag: &str,
         st: &Stream,
+        cp: bool,
         (off, stride): (u64, u64),
         (rows, cols): (u64, u64),
         (gi, vec, eb): (usize, bool, u64),
@@ -301,7 +305,6 @@ impl UnitGen<'_> {
         limit: Option<(String, u64)>,
         at: &mut dyn FnMut(&mut Self, &str, &str) -> String,
     ) {
-        let cp = st.cp;
         let ety = if eb == 2 { "i16" } else { "float" };
         let sety = match cvt {
             Some(crate::profile::MmaFmt::Tf32) => "i32",
@@ -336,8 +339,25 @@ impl UnitGen<'_> {
             g.line(format!(
                 "{src} = getelementptr inbounds {ety}, ptr addrspace(1) %x{gi}, i64 {src_i}"
             ));
-            let rs = g.op("mul", &r, stride);
-            let di = g.op("add", &rs, &cc);
+            let di = if st.wgmma {
+                // 128-byte swizzled WGMMA layout (`cols` a multiple of 64 `i16`s):
+                // slice `cc / 64`, 16-byte chunk `(cc / 8) % 8`, offset `cc % 8`.
+                let ka = g.op("udiv", &cc, 64);
+                let c16 = g.op("udiv", &cc, 8);
+                let cs = g.op("urem", &c16, 8);
+                let half = g.op("urem", &cc, 8);
+                let r8 = g.op("urem", &r, 8);
+                let sw = g.op("xor", &cs, &r8);
+                let sa = g.op("mul", &ka, rows * 64);
+                let sr = g.op("mul", &r, 64);
+                let sc = g.op("mul", &sw, 8);
+                let d0 = g.op("add", &sa, &sr);
+                let d1 = g.op("add", &d0, &sc);
+                g.op("add", &d1, &half)
+            } else {
+                let rs = g.op("mul", &r, stride);
+                g.op("add", &rs, &cc)
+            };
             let dst = g.smem(off, sety, &di);
             let dumpp = g.smem(dump, sety, "0");
             let (into, zero_at) = match &ok {

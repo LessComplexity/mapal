@@ -218,13 +218,18 @@ impl<'a> FnEmit<'a> {
             true => &[1, 2, 4, 8, 16, 32, 64],
             false => &[1, 2, 4, 8, 16],
         };
-        let all_narrow_b = members
+        let all_narrow_k = members
             .iter()
             .zip(&sg.roles)
             .all(|(mb, r)| match (r, &mb.kind) {
-                (StreamRole::Produce | StreamRole::Consume { .. }, UKind::Tile { site }) => {
-                    site.b.narrow.is_some()
-                }
+                (StreamRole::Produce, UKind::Tile { site }) => site.b.narrow.is_some(),
+                _ => true,
+            });
+        let all_narrow_v = members
+            .iter()
+            .zip(&sg.roles)
+            .all(|(mb, r)| match (r, &mb.kind) {
+                (StreamRole::Consume { .. }, UKind::Tile { site }) => site.b.narrow.is_some(),
                 _ => true,
             });
         for threads in [256u64, 128, 64, 32] {
@@ -323,76 +328,88 @@ impl<'a> FnEmit<'a> {
                                     _ => &[None][..],
                                 };
                                 for &fmt in fmts {
-                                    // `stream-mma` over f32 global K/V converts once into
-                                    // 2-byte bf16 SMEM during staging (LDG.128 -> CVT -> STS.64,
-                                    // 2 barriers/window, no cp.async); narrow bf16 K/V keeps
-                                    // cp.async pipelining directly into bf16 SMEM.
-                                    let st_cp = cp && (fmt.is_none() || all_narrow_b);
-                                    let st = Stream {
-                                        group: sg.clone(),
-                                        b,
-                                        kb,
-                                        rt,
-                                        g,
-                                        threads,
-                                        cp: st_cp,
-                                        ns: (0, 0),
-                                        tail: 0,
-                                        s: sp,
-                                        rows_of: grp
-                                            .members
-                                            .iter()
-                                            .map(|m| m.row_of.clone())
-                                            .collect(),
-                                        order: grp.order.clone(),
-                                        mma: fmt,
-                                        unroll: (0, 0),
-                                        lanes,
-                                    };
-                                    let mut st = st;
-                                    let lay = st.layout(members);
-                                    if lay.total > gpu.smem_per_block {
-                                        continue;
-                                    }
-                                    // mojo-gaps `stream-regs`: the loops' unroll
-                                    // planned against the cap the residency
-                                    // leaves a thread (off: the old count
-                                    // against a thread's registers).
-                                    let fits = match rungs.stream_regs {
-                                        true => st.plan_regs(gpu, members, lay.total),
-                                        false => st.regs(members) <= gpu.regs_per_thread.min(232),
-                                    };
-                                    if !fits {
-                                        continue;
-                                    }
-                                    let ns = match forced {
-                                        Some(_) => 0.0,
-                                        None => {
-                                            match self.stream_ns(
-                                                &priced, &st, members, rows, gmem, lay.total,
-                                            ) {
-                                                Some((x, tail)) => {
-                                                    st.tail = tail.round() as u64;
-                                                    x
-                                                }
-                                                None => {
-                                                    why = "unpriced";
-                                                    continue;
+                                    // Narrow bf16 K/V stream directly via `cp.async`;
+                                    // f32 K/V convert synchronously into bf16/tf32 SMEM.
+                                    let cp_k = cp && (fmt.is_none() || all_narrow_k);
+                                    let cp_v = cp && (fmt.is_none() || all_narrow_v);
+                                    let can_wg = fmt.is_some_and(|f| {
+                                        rungs.wgmma16 && wgmma_ok(members, &sg.roles, gpu, f, b, kb)
+                                    });
+                                    let wg_opts: &[bool] =
+                                        if can_wg { &[true, false] } else { &[false] };
+                                    for &wgmma in wg_opts {
+                                        let st = Stream {
+                                            group: sg.clone(),
+                                            b,
+                                            kb,
+                                            rt,
+                                            g,
+                                            threads,
+                                            cp_k,
+                                            cp_v,
+                                            ns: (0, 0),
+                                            tail: 0,
+                                            s: sp,
+                                            rows_of: grp
+                                                .members
+                                                .iter()
+                                                .map(|m| m.row_of.clone())
+                                                .collect(),
+                                            order: grp.order.clone(),
+                                            mma: fmt,
+                                            wgmma,
+                                            unroll: (0, 0),
+                                            lanes,
+                                        };
+                                        let mut st = st;
+                                        let lay = st.layout(members);
+                                        if lay.total > gpu.smem_per_block {
+                                            continue;
+                                        }
+                                        // mojo-gaps `stream-regs`: the loops' unroll
+                                        // planned against the cap the residency
+                                        // leaves a thread (off: the old count
+                                        // against a thread's registers).
+                                        let fits = match rungs.stream_regs {
+                                            true => st.plan_regs(gpu, members, lay.total),
+                                            false => {
+                                                st.regs(members) <= gpu.regs_per_thread.min(232)
+                                            }
+                                        };
+                                        if !fits {
+                                            continue;
+                                        }
+                                        let ns = match forced {
+                                            Some(_) => 0.0,
+                                            None => {
+                                                match self.stream_ns(
+                                                    &priced, &st, members, rows, gmem, lay.total,
+                                                ) {
+                                                    Some((x, tail)) => {
+                                                        st.tail = tail.round() as u64;
+                                                        x
+                                                    }
+                                                    None => {
+                                                        why = "unpriced";
+                                                        continue;
+                                                    }
                                                 }
                                             }
-                                        }
-                                    };
-                                    why = "cost";
+                                        };
+                                        why = "cost";
 
-                                    if forced.is_some() && fmt.is_some() && forced_mma.is_none() {
-                                        forced_mma = Some(st.clone());
-                                    }
-                                    // `lane-stream`: the copies repeat the cells'
-                                    // work — at an equal price the row groups.
-                                    if best.as_ref().is_none_or(|x| {
-                                        ns < x.1 || (ns == x.1 && x.0.lanes > 0 && st.lanes == 0)
-                                    }) {
-                                        best = Some((st, ns));
+                                        if forced.is_some() && fmt.is_some() && forced_mma.is_none()
+                                        {
+                                            forced_mma = Some(st.clone());
+                                        }
+                                        // `lane-stream`: the copies repeat the cells'
+                                        // work — at an equal price the row groups.
+                                        if best.as_ref().is_none_or(|x| {
+                                            ns < x.1
+                                                || (ns == x.1 && x.0.lanes > 0 && st.lanes == 0)
+                                        }) {
+                                            best = Some((st, ns));
+                                        }
                                     }
                                 }
                             }
@@ -500,19 +517,22 @@ impl<'a> FnEmit<'a> {
         let warps_res = busiest.min(per_sm) * st.threads / gpu.warp.max(1);
         let starve = ((2 * gpu.schedulers.max(1)) as f64 / warps_res.max(1) as f64).max(1.0);
         let fill = (busiest * gpu.sms) as f64 / blocks as f64 * starve;
-        // `stream-mma`: the products at the matrix product's peak, at the
-        // shipped FFMA tile's fraction of its own peak.
-        let rate = match st
-            .mma
-            .and_then(|f| gpu.caps.matrix_op(f, crate::profile::Home::Regs))
-        {
-            Some(op) => {
-                let frac = d.flops_per_ns as f64 / gpu.ffma_flops_per_ns().max(1) as f64;
-                (gpu.matrix_flops_per_ns(&op) as f64 * frac).max(d.flops_per_ns as f64)
-            }
-            None => d.flops_per_ns as f64,
+        // `stream-mma`: `matrix_flops_per_ns` is already the measured
+        // `calib.cu matrix` rate (not scaled by FFMA tile efficiency); FFMA
+        // streams keep `d.flops_per_ns`.
+        let mma_home = if st.wgmma {
+            crate::profile::Home::Smem
+        } else {
+            crate::profile::Home::Regs
         };
-        let fma_ns = flops as f64 / rate * fill;
+        let mma_op = st.mma.and_then(|f| gpu.caps.matrix_op(f, mma_home));
+        let fma_ns = match &mma_op {
+            Some(op) => {
+                let mma_total = (2 * rows * w * fma) as f64 * seen;
+                mma_total / (gpu.matrix_flops_per_ns(op).max(1) as f64) * fill
+            }
+            None => flops as f64 / d.flops_per_ns as f64 * fill,
+        };
         // The products' issue on one SM: each window's warp FFMA at the
         // part's FP32 lanes (at the shipped tile's fraction of peak) against
         // its shared-memory wavefronts (one 128-byte wavefront a clock, the
@@ -525,43 +545,46 @@ impl<'a> FnEmit<'a> {
         // measured LSU issue rate (`lsu_ipc_pm`): the 2048-token prefill's
         // geometries rank by it (`flash-attention.md`).
         let (mut ffma, mut lds, mut lsu) = (0u64, 0u64, 0u64);
-        // sweep-attention-2 `stream-mma`: the products' flops a window on the
-        // matrix product, and the register packs (`cvt`) of their operands.
-        let mma_op = st
-            .mma
-            .and_then(|f| gpu.caps.matrix_op(f, crate::profile::Home::Regs));
-        let (mut mma_flops, mut packs, mut stage_thr) = (0u64, 0u64, 0u64);
+        let (mut mma_flops, mut packs, mut stage_thr, mut oc_sum) = (0u64, 0u64, 0u64, 0u64);
         let mk = st.mma.map_or(MMA_K, mma_k);
         let is_tf32 = st.mma == Some(crate::profile::MmaFmt::Tf32);
+        let smem_eb = st.mma.map_or(4, mma_smem_bytes);
         for (k, mb) in members.iter().enumerate() {
             match (&st.group.roles[k], &mb.kind) {
-                // `stream-mma` Produce: `ldmatrix.m8n8.x4` over bf16/tf32 SMEM
-                // loads two `n`-tiles (4 wavefronts); zero inner-loop K conversions.
                 (StreamRole::Produce, UKind::Tile { site }) if mma_op.is_some() => {
                     mma_flops += 2 * st.b * st.kb * site.k;
-                    let loads = warps * (site.k / mk) * (st.kb / MMA_N).div_ceil(2);
-                    lds += 4 * loads;
-                    lsu += loads;
-                    if !st.cp {
+                    let loads = if st.wgmma {
+                        0
+                    } else {
+                        warps * (site.k / mk) * (st.kb / MMA_N).div_ceil(2)
+                    };
+                    let wbytes = st.kb * site.k * smem_eb;
+                    lds += 4 * loads + wbytes / gpu::GPU_WAVEFRONT_BYTES;
+                    lsu += loads + wbytes / (16 * gpu.warp.max(1));
+                    if !st.cp_k {
                         stage_thr += st.kb * site.k;
                     }
                 }
-                // `stream-mma` Consume: `ldmatrix.m8n8.x4.trans` for bf16 (two
-                // `n`-tiles per inst) or bank-conflict-free `LDS.32` for tf32.
                 (StreamRole::Consume { .. }, UKind::Tile { site }) if mma_op.is_some() => {
                     mma_flops += 2 * st.b * st.kb * site.c;
+                    oc_sum += st.oc(site.c).0;
+                    let wbytes = st.kb * site.c * smem_eb;
                     if is_tf32 {
                         let loads = warps * (st.kb / mk) * (site.c / MMA_N) * 2;
-                        lds += loads;
-                        lsu += loads;
+                        lds += loads + wbytes / gpu::GPU_WAVEFRONT_BYTES;
+                        lsu += loads + wbytes / (16 * gpu.warp.max(1));
                         packs += warps * (st.kb / mk) * 16 * gpu.warp;
                     } else {
-                        let loads = warps * (st.kb / mk) * (site.c / MMA_N).div_ceil(2);
-                        lds += 4 * loads;
-                        lsu += loads;
+                        let loads = if st.wgmma {
+                            0
+                        } else {
+                            warps * (st.kb / mk) * (site.c / MMA_N).div_ceil(2)
+                        };
+                        lds += 4 * loads + wbytes / gpu::GPU_WAVEFRONT_BYTES;
+                        lsu += loads + wbytes / (16 * gpu.warp.max(1));
                         packs += warps * (st.kb / mk) * 4 * gpu.warp;
                     }
-                    if !st.cp {
+                    if !st.cp_v {
                         stage_thr += st.kb * site.c;
                     }
                 }
@@ -594,10 +617,6 @@ impl<'a> FnEmit<'a> {
             }
         }
         let lsu_ipc = (d.lsu_ipc_pm.max(1) as f64 / 1000.0).min(4.0);
-        // The shipped tile's fraction of FFMA peak: the stalls an issue-bound
-        // loop of products and loads pays beside its issue.
-        let peak = gpu.ffma_flops_per_ns().max(1) as f64;
-        let eff = (d.flops_per_ns as f64 / peak).clamp(0.05, 1.0);
         // Every thread instruction a window issues beside the products: each
         // axis cell's path ([`STREAM_CELL_INSTR`], its `exp`), and each row's
         // window work a thread repeats — the butterfly of its extreme
@@ -620,60 +639,45 @@ impl<'a> FnEmit<'a> {
             0 => 0,
             l => st.threads * st.b * 4 * u64::from(l.ilog2()),
         };
+        let rescale_oc = if mma_op.is_some() {
+            oc_sum * rescales.min(1)
+        } else {
+            0
+        };
         let thr = ffma * gpu.warp
             + packs
             + stage_thr
             + st.b * st.kb * cells_w * STREAM_CELL_INSTR * st.rep()
             + lane_bfly
             + st.threads
-                * (st.rt * (4 * steps + STREAM_ROW_INSTR * rescales.min(1)) + STREAM_ROW_INSTR);
+                * (st.rt * (4 * steps + STREAM_ROW_INSTR * rescales.min(1) + rescale_oc)
+                    + STREAM_ROW_INSTR);
         let issue = thr as f64 / gpu.fp32_lanes.max(1) as f64;
-        // A window's four barriers stall its block; the other resident
-        // blocks' issue hides them in part.
-        // `lane-stream`: and the scores' window's (where no window prefetch
-        // already meets after the producer).
-        let bars = if !st.cp && st.mma.is_some() {
-            2.0
-        } else {
-            4.0 + f64::from(st.lanes > 0 && !(st.cp && st.nb() > 1))
+        let sync_stages = match mma_op.is_some() {
+            true => u64::from(!st.cp_k) + u64::from(!st.cp_v),
+            false => 0,
+        };
+        let bars = match (mma_op.is_some(), st.cp_k, st.cp_v) {
+            (true, false, false) => 2.0,
+            (true, true, false) | (true, false, true) => 3.0,
+            _ => 4.0 + f64::from(st.lanes > 0 && !(st.cp_k && st.nb() > 1)),
         };
         let bar_cycles = bars * gpu.bar_ns() as f64 * gpu.clock_khz as f64 / 1e6 / per_sm as f64;
-        // Without `cp.async`, synchronous `stage_window` stalls the block on one
-        // L2 round-trip latency before `barrier()`, hidden only across `per_sm`.
-        let stage_lat_cycles = if !st.cp && st.mma.is_some() {
-            (d.lat_ns as f64 * 0.5) * gpu.clock_khz as f64 / 1e6 / per_sm as f64
-        } else {
-            0.0
-        };
-        // `stream-mma`: the products' issue on the SM's matrix pipe at the
-        // part's rate for the instruction (`calib.cu matrix`).
+        let stage_lat_cycles = (sync_stages as f64 * d.lat_ns as f64 * 0.25) * gpu.clock_khz as f64
+            / 1e6
+            / per_sm as f64;
         let mma_cycles = match &mma_op {
             Some(op) => mma_flops as f64 / gpu.matrix_flops_per_clk(op).max(1) as f64,
             None => 0.0,
         };
-        // attention-chains: the FFMA window's products and their shared
-        // loads largely in series — a `k`-step's products wait on its loads,
-        // and at the stream's residency (two warps a scheduler) little other
-        // issue covers them: the window's cycles are the longer of its thread
-        // instructions at the FP32 lanes and its 16-byte warp loads at the
-        // part's broadcast-load rate (`lds_bcast_pm`, `calib.cu lds bcast`:
-        // 0.24–0.25 a clock on the RTX 5080 and the A100 alike), plus
-        // [`STREAM_LOAD_SERIAL`] of the shorter. The larger of the two at the
-        // FFMA tile's efficiency priced the A100's one-row-a-thread
-        // geometries 1.5–1.9× fast — its 64 FP32 lanes double the issue
-        // term, which hid the loads (attn 2048 × 128 `b8xkb32:rt1g8t64`:
-        // 0.479 ms against 0.256 priced; the four-row `b32xkb32:rt4g16t128`
-        // 0.316 against 0.314). `stream-mma`: the matrix pipe's issue as
-        // before.
+        // Inside one `stream-mma` block, `produce_mma` -> softmax/rescale ->
+        // `consume_mma` are sequential; only the other `per_sm - 1` blocks on
+        // the SM overlap their MMA with this block's scalar phase (`1 / per_sm`
+        // serial remainder). FFMA streams keep their calibrated `STREAM_LOAD_SERIAL`.
         let cycles = match mma_op {
             Some(_) => {
-                issue
-                    .max(lds as f64)
-                    .max(lsu as f64 / lsu_ipc)
-                    .max(mma_cycles)
-                    / eff
-                    + bar_cycles
-                    + stage_lat_cycles
+                let mma_p = mma_cycles.max(lds as f64).max(lsu as f64 / lsu_ipc);
+                mma_p.max(issue) + mma_p.min(issue) / per_sm as f64 + bar_cycles + stage_lat_cycles
             }
             None => {
                 let loads = lsu as f64 / d.lds_bcast(gpu.warp);
@@ -681,18 +685,16 @@ impl<'a> FnEmit<'a> {
                     + bar_cycles
             }
         };
-        // Every resident block of an SM shares its pipes: a wave of `per_sm`.
         let windows = (blocks as f64 / gpu.sms as f64).ceil() * nb as f64 * seen;
         let l2_ns = (blocks * win_bytes) as f64 / d.l2_bytes_per_ns.max(1) as f64;
-        // Without `cp.async`, K/V L2 staging does not overlap with MMA inside a
-        // block, so L2 transfer partially serializes with the compute pipe.
-        let stage_l2_ns = if !st.cp && st.mma.is_some() {
-            0.5 * l2_ns
-        } else {
-            0.0
+        let pipe_ns = cycles * windows * starve * 1e6 / gpu.clock_khz.max(1) as f64;
+        // Single-buffered K/V L2 staging shares L2/SMEM/LSU with compute;
+        // overlap is partial (`STREAM_LOAD_SERIAL` of the shorter).
+        let pipe_l2 = match mma_op {
+            Some(_) => pipe_ns.max(l2_ns) + pipe_ns.min(l2_ns) * STREAM_LOAD_SERIAL,
+            None => pipe_ns,
         };
-        let pipe_ns = cycles * windows * starve * 1e6 / gpu.clock_khz.max(1) as f64 + stage_l2_ns;
-        let fma_ns = fma_ns.max(pipe_ns);
+        let fma_ns = fma_ns.max(pipe_l2);
         // mojo-gaps `lane-stream`: and each SM's blocks' windows through its
         // own path — at the rate one SM streams alone (`sm_bytes_per_ns`,
         // `calib.cu bw sms=1`), at most the bytes its resident blocks keep in

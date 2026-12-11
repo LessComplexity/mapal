@@ -63,8 +63,10 @@ pub(crate) struct Stream {
     pub rt: u64,
     pub g: u64,
     pub threads: u64,
-    /// Windows land by `cp.async` (else each thread loads and stores).
-    pub cp: bool,
+    /// Windows land by `cp.async` (producer K and consumer V independently, so
+    /// a `bf16` K pipelines asynchronously even when V is `f32`).
+    pub cp_k: bool,
+    pub cp_v: bool,
     /// The model's `(streamed, split)` ns; `(0, 0)` when forced.
     pub ns: (u64, u64),
     /// endcheck-regressions `sm-share`: the busiest SMs' tail the price
@@ -87,6 +89,9 @@ pub(crate) struct Stream {
     /// product's format (`m16n8k16`, the accumulator's fragment layout);
     /// `None`: FFMA.
     pub mma: Option<crate::profile::MmaFmt>,
+    /// Hopper warpgroup matrix product (`wgmma.mma_async.m64nNk16.f32.bf16.bf16`,
+    /// RS mode with 128-byte swizzled SMEM `K`/`V`, zero `ldmatrix`).
+    pub wgmma: bool,
     /// stream-regs: the planned unroll of the FFMA loops — the producer's
     /// `d` steps (`v` of `d` each) and the consumer's window steps (4 keys
     /// each) a trip issues together, emitted as `llvm.loop.unroll.count`
@@ -202,6 +207,40 @@ pub(crate) fn mma_fmt(
         fmt = Some(f);
     }
     fmt
+}
+
+/// Whether a `bf16` stream geometry can use Hopper warpgroup matrix products
+/// (`wgmma.mma_async.m64nNk16.f32.bf16.bf16`, RS mode over 128-byte swizzled
+/// SMEM `K`/`V` with zero `ldmatrix`): gated purely by the part's `Home::Smem`
+/// `MatrixOp` capability and 64-element (128-byte) slice alignment.
+pub(crate) fn wgmma_ok(
+    members: &[UMember],
+    roles: &[StreamRole],
+    gpu: &crate::profile::Gpu,
+    fmt: crate::profile::MmaFmt,
+    b: u64,
+    kb: u64,
+) -> bool {
+    use crate::profile::{Home, MmaFmt};
+    if fmt != MmaFmt::Bf16 || !b.is_multiple_of(64) || !kb.is_multiple_of(16) || kb > 256 {
+        return false;
+    }
+    let Some(op) = gpu.caps.matrix_op(fmt, Home::Smem) else {
+        return false;
+    };
+    if !op.acc_meets(-23) || gpu.matrix_flops_per_clk(&op) == 0 {
+        return false;
+    }
+    members
+        .iter()
+        .zip(roles)
+        .all(|(mb, r)| match (r, &mb.kind) {
+            (StreamRole::Produce, UKind::Tile { site }) => site.k.is_multiple_of(64),
+            (StreamRole::Consume { .. }, UKind::Tile { site }) => {
+                site.c.is_multiple_of(64) && (8..=256).contains(&site.c)
+            }
+            _ => true,
+        })
 }
 
 /// bf16-class `narrow-window`: a tile member's column operand bytes an
@@ -339,9 +378,9 @@ impl Stream {
             ..Layout::default()
         };
         let mut off = 0u64;
-        let mut take = |bytes: u64| {
-            let o = off.next_multiple_of(16);
-            off = o + bytes;
+        let take_at = |off: &mut u64, bytes: u64, align: u64| {
+            let o = off.next_multiple_of(align);
+            *off = o + bytes;
             o
         };
         for (k, mb) in members.iter().enumerate() {
@@ -351,25 +390,25 @@ impl Stream {
             match (&self.group.roles[k], self.mma.is_some()) {
                 (StreamRole::Produce, false) => {
                     let dp = site.k.next_multiple_of(4) + 4;
-                    lay.q[k] = Some((take(self.b * dp * 4), dp));
-                    lay.k[k] = Some((take(self.kb * dp * 4), dp));
+                    lay.q[k] = Some((take_at(&mut off, self.b * dp * 4, 16), dp));
+                    lay.k[k] = Some((take_at(&mut off, self.kb * dp * 4, 16), dp));
                 }
                 (StreamRole::Consume { .. }, false) => {
                     let cp = site.c.next_multiple_of(4);
-                    lay.v[k] = Some((take(self.kb * cp * 4), cp));
+                    lay.v[k] = Some((take_at(&mut off, self.kb * cp * 4, 16), cp));
                     let ap = self.kb + 4;
-                    lay.a[k] = Some((take(self.b * ap * 4), ap));
+                    lay.a[k] = Some((take_at(&mut off, self.b * ap * 4, 16), ap));
                 }
                 _ => {}
             }
             // `lane-stream`: the scores' window, the copies' sums.
             match (&self.group.roles[k], self.lanes > 0) {
                 (StreamRole::Produce, true) => {
-                    lay.s[k] = Some((take(self.b * self.kb * 4), self.kb));
+                    lay.s[k] = Some((take_at(&mut off, self.b * self.kb * 4, 16), self.kb));
                 }
                 (StreamRole::Consume { .. }, true) if self.rep() > 1 => {
                     let row = self.g * self.oc(site.c).0;
-                    lay.red[k] = Some((take(self.rep() * self.b * row * 4), row));
+                    lay.red[k] = Some((take_at(&mut off, self.rep() * self.b * row * 4, 16), row));
                 }
                 _ => {}
             }
@@ -382,13 +421,22 @@ impl Stream {
                 //   (conflict-free `ldmatrix.x4` and `STS.128`), V stride
                 //   `next_multiple_of(8) + 8` (`(8*t + g) mod 32` bijective:
                 //   conflict-free `LDS.32` and `STS.128`).
+                (StreamRole::Produce, Some(fmt)) if self.wgmma => {
+                    let _ = fmt;
+                    // 128-byte swizzled WGMMA boxes: exact `kb * d * 2` bytes, 1024B aligned.
+                    lay.k[k] = Some((take_at(&mut off, self.kb * site.k * 2, 1024), site.k));
+                }
+                (StreamRole::Consume { .. }, Some(fmt)) if self.wgmma => {
+                    let _ = fmt;
+                    lay.v[k] = Some((take_at(&mut off, self.kb * site.c * 2, 1024), site.c));
+                }
                 (StreamRole::Produce, Some(fmt)) => {
                     let eb = mma_smem_bytes(fmt);
                     let dp = match fmt {
                         crate::profile::MmaFmt::Tf32 => site.k.next_multiple_of(8) + 4,
                         _ => site.k.next_multiple_of(16) + 8,
                     };
-                    lay.k[k] = Some((take(self.kb * dp * eb), dp));
+                    lay.k[k] = Some((take_at(&mut off, self.kb * dp * eb, 16), dp));
                 }
                 (StreamRole::Consume { .. }, Some(fmt)) => {
                     let eb = mma_smem_bytes(fmt);
@@ -396,14 +444,20 @@ impl Stream {
                         crate::profile::MmaFmt::Tf32 => site.c.next_multiple_of(8) + 8,
                         _ => site.c.next_multiple_of(16) + 8,
                     };
-                    lay.v[k] = Some((take(self.kb * cp * eb), cp));
+                    lay.v[k] = Some((take_at(&mut off, self.kb * cp * eb, 16), cp));
                 }
                 _ => {}
             }
         }
-        lay.dump = take(16);
-        lay.flag = take(16);
-        lay.total = off;
+        lay.dump = take_at(&mut off, 16, 16);
+        lay.flag = take_at(&mut off, 16, 16);
+        // 128B swizzled WGMMA boxes require a 1024-byte-aligned dynamic SMEM
+        // partition for every resident CTA on an SM.
+        lay.total = if self.wgmma {
+            off.next_multiple_of(1024)
+        } else {
+            off
+        };
         lay
     }
 
@@ -421,9 +475,14 @@ impl Stream {
         let (up, uc) = self.unroll;
         let planned = up > 0 && self.mma.is_none();
         let mut r = crate::profile::FMA_ADDR_REGS;
-        let mut fly = if self.mma.is_some() {
-            // `stream-mma` uses `ldmatrix.x4` (4 b-fragment regs in flight) + staging temps.
-            16
+        let mut fly = if self.wgmma {
+            // `wgmma` reads K/V directly from SMEM (no `ldmatrix` b-fragment regs).
+            20
+        } else if self.mma.is_some() {
+            // `stream-mma` uses `ldmatrix.x4` (4 b-fragment regs in flight) +
+            // `exp` / staging address temps (~24 regs; matches `ptxas` 205 on
+            // d=128 kb=64 and avoids 8B stack spills on d=128 kb=128).
+            24
         } else {
             4 * (self.rt + ct)
         };
@@ -568,6 +627,11 @@ impl Stream {
         gpu.blocks_for_regs(self.threads, self.regs(members)) > 0
     }
 
+    /// Whether either window operand streams via `cp.async`.
+    pub fn cp_any(&self) -> bool {
+        self.cp_k || self.cp_v
+    }
+
     /// The intent fields:
     /// `stream=b<b>xkb<kb>:rt<rt>g<g>t<threads>[:mma][:cp][:s<s>]`.
     pub fn label(&self) -> String {
@@ -582,8 +646,14 @@ impl Stream {
                 0 => String::new(),
                 l => format!(":ln{l}"),
             },
-            if self.mma.is_some() { ":mma" } else { "" },
-            if self.cp { ":cp" } else { "" },
+            if self.wgmma {
+                ":wgmma"
+            } else if self.mma.is_some() {
+                ":mma"
+            } else {
+                ""
+            },
+            if self.cp_any() { ":cp" } else { "" },
             match self.s {
                 1 => String::new(),
                 s => format!(":s{s}"),

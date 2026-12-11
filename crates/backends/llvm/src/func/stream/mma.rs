@@ -13,10 +13,23 @@ impl UnitGen<'_> {
 
     /// `stream-mma`: two f32 values rounded once into one register of the
     /// format, the lower `k` in the low half (the tile kernel's `pack`).
+    /// `pinned` adds `sideeffect` so LLVM cannot sink register-A packs past
+    /// Hopper's `wgmma.fence.sync.aligned`.
     pub(super) fn mma_pack(&mut self, fmt: crate::profile::MmaFmt, lo: &str, hi: &str) -> String {
+        self.mma_pack_impl(fmt, lo, hi, false)
+    }
+
+    fn mma_pack_impl(
+        &mut self,
+        fmt: crate::profile::MmaFmt,
+        lo: &str,
+        hi: &str,
+        pinned: bool,
+    ) -> String {
         let r = self.tmp();
+        let se = if pinned { " sideeffect" } else { "" };
         self.line(format!(
-            "{r} = call i32 asm \"cvt.rn.{f}x2.f32 $0, $1, $2;\", \"=r,f,f\"(float {hi}, float {lo})",
+            "{r} = call i32 asm{se} \"cvt.rn.{f}x2.f32 $0, $1, $2;\", \"=r,f,f\"(float {hi}, float {lo})",
             f = fmt.ptx()
         ));
         r
@@ -427,6 +440,179 @@ impl UnitGen<'_> {
                 for (q, v) in r.iter().enumerate() {
                     self.line(format!("store float {v}, ptr %O{k}_{}", slots[q]));
                 }
+            }
+        }
+    }
+
+    /// Encode a Hopper `wgmma` shared-memory matrix descriptor at byte offset
+    /// `smem_off` from `@mapal_smem` with pre-shifted `fields` (swizzle mode,
+    /// SBO, LBO).
+    fn wgmma_desc(&mut self, smem_off: u64, fields: u64) -> String {
+        let p = self.smem(smem_off, "i8", "0");
+        let a32 = self.tmp();
+        self.line(format!("{a32} = ptrtoint ptr addrspace(3) {p} to i32"));
+        let a64 = self.tmp();
+        self.line(format!("{a64} = zext i32 {a32} to i64"));
+        let enc = self.op("lshr", &a64, 4);
+        let enc = self.op("and", &enc, 0x3fff);
+        self.op("or", &enc, fields)
+    }
+
+    /// One Hopper `wgmma.mma_async.sync.aligned.m64n{n}k16.f32.bf16.bf16` step
+    /// in RS mode (`a` in registers, `b` from 128-byte swizzled SMEM descriptor
+    /// `bdesc`, `tb` = 0 K-major or 1 MN-major). When `c` is `None`, emits
+    /// `scale-d = 0` so no register zeroing runs after `wgmma.fence.sync.aligned`.
+    fn wgmma_step(
+        &mut self,
+        fmt: crate::profile::MmaFmt,
+        n: u64,
+        a: &[String; 4],
+        bdesc: &str,
+        c: Option<&[String]>,
+        tb: u8,
+    ) -> Vec<String> {
+        let accs = (n / 2) as usize;
+        let sty = format!("{{ {} }}", vec!["float"; accs].join(", "));
+        let acc_list = (0..accs)
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let p = fmt.ptx();
+        let scale_d = u8::from(c.is_some());
+        let text = format!(
+            "wgmma.mma_async.sync.aligned.m64n{n}k16.f32.{p}.{p} {{{acc_list}}}, {{${},${},${},${}}}, ${}, {scale_d}, 1, 1, {tb};",
+            accs,
+            accs + 1,
+            accs + 2,
+            accs + 3,
+            accs + 4
+        );
+        let mut cons = vec!["=f".to_string(); accs];
+        cons.extend(["r", "r", "r", "r", "l"].into_iter().map(String::from));
+        if c.is_some() {
+            cons.extend((0..accs).map(|i| i.to_string()));
+        }
+        let cons = cons.join(",");
+        let mut args = format!(
+            "i32 {}, i32 {}, i32 {}, i32 {}, i64 {bdesc}",
+            a[0], a[1], a[2], a[3]
+        );
+        if let Some(c) = c {
+            for v in c {
+                args.push_str(&format!(", float {v}"));
+            }
+        }
+        let r = self.tmp();
+        self.line(format!(
+            "{r} = call {sty} asm sideeffect \"{text}\", \"{cons}\"({args})"
+        ));
+        (0..accs)
+            .map(|q| {
+                let v = self.tmp();
+                self.line(format!("{v} = extractvalue {sty} {r}, {q}"));
+                v
+            })
+            .collect()
+    }
+
+    /// Hopper `wgmma` producer: `Q (regs) · Kᵀ (128B swizzled SMEM, K-major)`.
+    pub(super) fn produce_wgmma(
+        &mut self,
+        st: &Stream,
+        lay: &Layout,
+        k: usize,
+        af: &[[String; 4]],
+    ) -> Vals {
+        let UKind::Tile { site } = &self.u.members[k].kind else {
+            unreachable!("a producer is a tile")
+        };
+        let zero_seed = matches!(site.seed, mapal_ir::Value::F32(v) if v.to_bits() == 0);
+        let seed = const_literal(&site.seed);
+        let fmt = st.mma.expect("stream-mma");
+        let (koff, _) = lay.k[k].expect("window");
+        // Mode 1 (128B swizzle), SBO = 1024B (`64 << 32`), LBO = 16B (`1 << 16`,
+        // matching `tiles.rs::desc_fields`), K-major (`tb = 0`).
+        let bdesc0 = self.wgmma_desc(koff, (1u64 << 62) | (64u64 << 32) | (1u64 << 16));
+        let accs = (st.kb / 2) as usize;
+        let mut c = vec![seed; accs];
+        self.line("call void asm sideeffect \"wgmma.fence.sync.aligned;\", \"~{memory}\"()");
+        for (s, a) in af.iter().enumerate() {
+            let kb = s as u64 * 32;
+            let boff = (kb / 128) * (st.kb * 128) + (kb % 128);
+            let bdesc = self.op("add", &bdesc0, boff >> 4);
+            let acc_in = if s == 0 && zero_seed {
+                None
+            } else {
+                Some(c.as_slice())
+            };
+            c = self.wgmma_step(fmt, st.kb, a, &bdesc, acc_in, 0);
+        }
+        self.line("call void asm sideeffect \"wgmma.commit_group.sync.aligned;\", \"~{memory}\"()");
+        self.line("call void asm sideeffect \"wgmma.wait_group.sync.aligned 0;\", \"~{memory}\"()");
+        let nt = (st.kb / MMA_N) as usize;
+        let mut out = Vec::with_capacity(2 * nt * 2);
+        for y in 0..2 {
+            for t in 0..nt {
+                out.push(c[4 * t + 2 * y].clone());
+                out.push(c[4 * t + 2 * y + 1].clone());
+            }
+        }
+        out
+    }
+
+    /// Hopper `wgmma` consumer: `P (regs) · V (128B swizzled SMEM, MN-major)`.
+    pub(super) fn consume_wgmma(
+        &mut self,
+        st: &Stream,
+        lay: &Layout,
+        k: usize,
+        site: &mapal_ir::TileSite,
+        pv: &[String],
+    ) {
+        let fmt = st.mma.expect("stream-mma");
+        let (voff, _) = lay.v[k].expect("window");
+        let (oc, _) = st.oc(site.c);
+        let ct = st.ct() as usize;
+        let nt = (site.c / MMA_N) as usize;
+        // Mode 1 (128B swizzle), SBO = 1024B (`64 << 32`), LBO = `kb * 128` (`(kb * 8) << 16`), MN-major (`tb = 1`).
+        let fields = (1u64 << 62) | (64u64 << 32) | ((st.kb * 8) << 16);
+        let bdesc0 = self.wgmma_desc(voff, fields);
+        let afrags: Vec<[String; 4]> = (0..(st.kb / MMA_K) as usize)
+            .map(|s| {
+                let z = 4 * s;
+                [
+                    self.mma_pack_impl(fmt, &pv[z], &pv[z + 1], true),
+                    self.mma_pack_impl(fmt, &pv[ct + z], &pv[ct + z + 1], true),
+                    self.mma_pack_impl(fmt, &pv[z + 2], &pv[z + 3], true),
+                    self.mma_pack_impl(fmt, &pv[ct + z + 2], &pv[ct + z + 3], true),
+                ]
+            })
+            .collect();
+        let mut c = Vec::with_capacity(nt * 4);
+        for t in 0..nt as u64 {
+            for slot in [2 * t, 2 * t + 1, oc + 2 * t, oc + 2 * t + 1] {
+                let v = self.tmp();
+                self.line(format!("{v} = load float, ptr %O{k}_{slot}"));
+                c.push(v);
+            }
+        }
+        self.line("call void asm sideeffect \"wgmma.fence.sync.aligned;\", \"~{memory}\"()");
+        for (s, a) in afrags.iter().enumerate() {
+            let boff = s as u64 * 16 * 128;
+            let bdesc = self.op("add", &bdesc0, boff >> 4);
+            c = self.wgmma_step(fmt, site.c, a, &bdesc, Some(&c), 1);
+        }
+        self.line("call void asm sideeffect \"wgmma.commit_group.sync.aligned;\", \"~{memory}\"()");
+        self.line("call void asm sideeffect \"wgmma.wait_group.sync.aligned 0;\", \"~{memory}\"()");
+        for t in 0..nt as u64 {
+            for (q, slot) in [2 * t, 2 * t + 1, oc + 2 * t, oc + 2 * t + 1]
+                .into_iter()
+                .enumerate()
+            {
+                self.line(format!(
+                    "store float {}, ptr %O{k}_{slot}",
+                    c[4 * t as usize + q]
+                ));
             }
         }
     }

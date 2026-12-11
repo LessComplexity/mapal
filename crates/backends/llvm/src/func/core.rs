@@ -357,6 +357,31 @@ impl<'a> FnEmit<'a> {
 
     // --- operand materialization -----------------------------------------
 
+    /// If `o` (directly or through `Proj` / `Id`) is a compile-time scalar
+    /// constant, return its LLVM literal text (`const_literal`). Used to fold
+    /// constant launch captures directly into GPU kernel bodies.
+    pub(super) fn scalar_const_literal(&self, o: ObjectId) -> Option<String> {
+        let mut cur = o;
+        for _ in 0..8 {
+            let obj = self.ir.object(cur)?;
+            if obj.kind == ObjectKind::Constant {
+                return match &obj.value {
+                    Some(Value::Str(_) | Value::Unit) | None => None,
+                    Some(v) => Some(const_literal(v)),
+                };
+            }
+            let &[m] = self.ir.in_edges(cur) else {
+                break;
+            };
+            let morph = self.ir.morphism(m)?;
+            match morph.op {
+                Operation::Proj { index } => cur = self.pair_source(morph.source, index)?,
+                _ => break,
+            }
+        }
+        None
+    }
+
     /// Load the whole value of object `o`: a literal for a (scalar) constant, a
     /// `load` from its slot otherwise. `None` if `o` is erased / a `Str`.
     pub(super) fn load_whole(&mut self, o: ObjectId) -> Option<(String, String)> {

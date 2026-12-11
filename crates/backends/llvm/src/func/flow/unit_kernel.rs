@@ -195,25 +195,40 @@ impl<'a> FnEmit<'a> {
                 .skip(usize::from(zero == 0)),
         );
         // mask-frontend `stream-numbers`: each epilogue number, as its own
-        // type in the entry block.
+        // type in the entry block (folded directly when a compile-time constant
+        // so LLVM can lower exact constant powers-of-two divides and masks).
         for (k, s) in stream_numbers(u) {
             params.push(format!("i64 %u{k}_{s}"));
             let ty = g.calls[k].as_ref().expect("an epilogue call").field_ty[s as usize].clone();
-            g.entry.push_str(&gpu::uniform_from_i64(
-                &format!("%uv{k}_{s}"),
-                &format!("%u{k}_{s}"),
-                &ty,
-            ));
+            let src = self.ir.morphism(u.members[k].m).expect("member").source;
+            let cst = self
+                .pair_source(src, s)
+                .and_then(|o| self.scalar_const_literal(o));
+            match cst {
+                Some(lit) => g
+                    .entry
+                    .push_str(&format!("  %uv{k}_{s} = bitcast {ty} {lit} to {ty}\n")),
+                None => g.entry.push_str(&gpu::uniform_from_i64(
+                    &format!("%uv{k}_{s}"),
+                    &format!("%u{k}_{s}"),
+                    &ty,
+                )),
+            }
         }
         // host-issue `unit-numbers`: each host number, by value.
         for (j, &o) in u.args.iter().enumerate() {
             params.push(format!("i64 %a{j}"));
             let ty = lower_ty(&self.obj_ty(o)).expect("a number argument lowers");
-            g.entry.push_str(&gpu::uniform_from_i64(
-                &format!("%av{j}"),
-                &format!("%a{j}"),
-                &ty,
-            ));
+            match self.scalar_const_literal(o) {
+                Some(lit) => g
+                    .entry
+                    .push_str(&format!("  %av{j} = bitcast {ty} {lit} to {ty}\n")),
+                None => g.entry.push_str(&gpu::uniform_from_i64(
+                    &format!("%av{j}"),
+                    &format!("%a{j}"),
+                    &ty,
+                )),
+            }
         }
         // long-prefill `slice-launches`: the phase this launch runs.
         if u.slices.as_ref().is_some_and(|sl| sl.launches) {

@@ -320,8 +320,14 @@ pub fn host_device(dev: &str) -> String {
             } else {
                 2
             };
-            for (q, v) in args[first..].iter().enumerate() {
-                text += &format!("  call void @emu_acc_set(i32 {q}, {v})\n");
+            if args.len() > first {
+                for (q, v) in args[first..].iter().enumerate() {
+                    text += &format!("  call void @emu_acc_set(i32 {q}, {v})\n");
+                }
+            } else {
+                for q in 0..n / 2 {
+                    text += &format!("  call void @emu_acc_set(i32 {q}, float 0.0)\n");
+                }
             }
             if half {
                 let f16 = i32::from(shape.contains(".f32.f16.f16"));

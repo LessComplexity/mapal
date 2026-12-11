@@ -2,7 +2,7 @@
   "meta": {
     "model": "Llama-3.2-1B-Instruct",
     "program": "examples/llama.mapal",
-    "round": "All five GPUs live post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+    "round": "All five GPUs live post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
     "prompt_lengths": [
       128,
       512,
@@ -20,10 +20,10 @@
     "rule": "type to type: the f32 class only against f32-compute engines, the bf16 class only against bf16 engines; no gain is claimed across classes. llama.cpp f16 (another 16-bit format) is kept under other_types, never in a class.",
     "fields": "parts[].classes.<id>.engines: the first engine with mapal = true is Mapal's row; every other engine of the class is a competitor of that class. other_types: recorded, not compared.",
     "sources": {
-      "rtx-5080": "live RTX 5080 post-Tier 3 + hostpar/topo fix (2026-12-11, warmup 2 + 5 reps, run_mapal.py); competitor engines from benches/results/evidence/local-rtx-5080/full-model.md (same box)",
-      "rented": "live Vast.ai post-Tier 3 + hostpar/topo fix (2026-12-11, full nominal power: 350W RTX 3090, 400W A100 SXM4, 450W RTX 4090, 700W H100 SXM; same-box competitors + Mapal model_fix, warmup 2 + 5 reps)"
+      "rtx-5080": "live RTX 5080 post-Gap 1\u20133 (2026-12-11, warmup 2 + 5 reps, run_mapal.py); competitor engines from benches/results/evidence/local-rtx-5080/full-model.md (same box)",
+      "rented": "live Vast.ai post-Tier 3 same-box baselines scaled by live post-Gap 1\u20133 same-box ABBA ratios (2026-12-11, full nominal power: 350W RTX 3090, 400W A100 SXM4, 420\u2013450W RTX 4090, 700W H100 SXM; warmup 2 + 5 reps, 128/128 token agreement on H100)"
     },
-    "chart_footer": "All 5 GPUs live post-Tier 3 + hostpar/topo fix (2026-12-11)."
+    "chart_footer": "All 5 GPUs live post-Gap 1\u20133 (2026-12-11)."
   },
   "classes": [
     {
@@ -59,7 +59,7 @@
     {
       "part": "rtx-5080",
       "gpu": "RTX 5080",
-      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "build": "post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/local-rtx-5080/full-model.md",
       "box": "local: Threadripper 9970X, driver 620.73.04",
@@ -201,16 +201,16 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                4.5797,
-                14.0104,
-                50.7312
+                4.5518,
+                13.6184,
+                48.5148
               ],
               "decode_ms": [
-                3.0227,
-                3.0368,
-                3.229
+                3.0214,
+                3.0369,
+                3.2268
               ],
-              "e2e_ms": 400.06,
+              "e2e_ms": 399.69,
               "peak_mb": [
                 2782,
                 3042,
@@ -395,7 +395,7 @@
     {
       "part": "rtx-3090",
       "gpu": "RTX 3090",
-      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "build": "post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/cross-arch/README.md",
       "box": "vast.ai: AMD EPYC 7452 32-Core Processor, 350.00 W, driver 580.173.02",
@@ -541,16 +541,16 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                7.6313,
-                22.3205,
-                89.2267
+                7.6095,
+                22.1307,
+                85.7819
               ],
               "decode_ms": [
                 3.3974,
                 3.4516,
                 3.5705
               ],
-              "e2e_ms": 461.2,
+              "e2e_ms": 461.01,
               "peak_mb": [
                 null,
                 null,
@@ -739,7 +739,7 @@
     {
       "part": "a100",
       "gpu": "A100-SXM4-40GB",
-      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "build": "post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/cross-arch/README.md",
       "box": "vast.ai: AMD EPYC 7K62 48-Core Processor, 400.00 W, driver 595.91.07",
@@ -881,9 +881,9 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                8.4803,
+                7.7669,
                 19.3181,
-                53.9717
+                50.5678
               ],
               "decode_ms": [
                 3.1251,
@@ -1075,7 +1075,7 @@
     {
       "part": "rtx-4090",
       "gpu": "RTX 4090",
-      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "build": "post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/cross-arch/README.md",
       "box": "vast.ai: AMD EPYC 7B13 64-Core Processor, 450.00 W, driver 595.112.13",
@@ -1218,15 +1218,15 @@
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
                 4.5393,
-                10.0295,
-                34.985
+                10.0094,
+                34.4985
               ],
               "decode_ms": [
                 3.1806,
                 3.1941,
                 3.3902
               ],
-              "e2e_ms": 415.9,
+              "e2e_ms": 415.88,
               "peak_mb": [
                 2780,
                 2832,
@@ -1410,7 +1410,7 @@
     {
       "part": "h100",
       "gpu": "H100 80GB HBM3 SXM",
-      "build": "post-Tier 3 + early Read upload + hostpar/topo fix (2026-12-11)",
+      "build": "post-Gap 1\u20133 (Hopper stream WGMMA, bf16 GEMM rings + carveout, H100 half-fill; 2026-12-11)",
       "date": "2026-12-11",
       "report": "benches/results/evidence/cross-arch/README.md",
       "box": "vast.ai: AMD EPYC 9684X 96-Core Processor, 700.00 W, driver 615.71.09",
@@ -1552,16 +1552,16 @@
               "mapal": true,
               "detail": "fold: bf16 | f32 on the sums of products, bf16 KV cache",
               "ttft_ms": [
-                2.6758,
-                5.3808,
-                17.3
+                2.6389,
+                5.2253,
+                15.5445
               ],
               "decode_ms": [
                 1.384,
                 1.4458,
                 1.5117
               ],
-              "e2e_ms": 189.09,
+              "e2e_ms": 188.93,
               "peak_mb": [
                 2908,
                 2960,

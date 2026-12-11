@@ -234,19 +234,18 @@ impl TargetProfile {
         let acc_per_tile = MMA_M * MMA_N / g.warp; // 4
         let split = parts.is_some();
         let (pa, pb) = parts.unwrap_or((1, 1));
-        let (mt, nt, regs_est) = if wide {
+        let held_tile = |mt: u64, nt: u64| {
+            acc_per_tile * mt * nt * (1 + u64::from(split))
+                + 2 * (4 * mt * pa + 2 * nt * pb)
+                + MMA_ADDR_REGS
+        };
+        let (mt, nt, unshrunk_regs) = if wide {
             // nt = 2·mt keeps the warp tile square (16·mt = 8·nt).
-            let held = |mt: u64| {
-                let nt = 2 * mt;
-                acc_per_tile * mt * nt * (1 + u64::from(split))
-                    + 2 * (4 * mt * pa + 2 * nt * pb)
-                    + MMA_ADDR_REGS
-            };
             let mut mt = 1;
-            while held(2 * mt) <= g.regs_per_thread {
+            while held_tile(2 * mt, 4 * mt) <= g.regs_per_thread {
                 mt *= 2;
             }
-            (mt, 2 * mt, held(mt))
+            (mt, 2 * mt, held_tile(mt, 2 * mt))
         } else {
             let budget = g.regs_per_thread / 2;
             let mut tiles = 1;
@@ -278,7 +277,17 @@ impl TargetProfile {
                 break;
             }
         }
-        let resident_threads = g.regs_per_sm / regs_est;
+        // Warps per block stay those of the unshrunk tile (doc §2); for narrow
+        // 16-bit tiles, pass the realized warp tile's register count to
+        // `gpu_mma_block` so shrunk tiles get their true residency and
+        // multi-stage async rings.
+        let narrow16 = fmt != MmaFmt::Tf32 && ea == fmt.bytes() && eb == fmt.bytes();
+        let block_regs = if narrow16 && wide {
+            held_tile(mt, nt)
+        } else {
+            unshrunk_regs
+        };
+        let resident_threads = g.regs_per_sm / unshrunk_regs;
         let warps = (resident_threads / g.geom.resident / g.warp).max(1);
         // f32-tensor-cores: a split tile's block takes a power of two of
         // warps (its temporaries' estimate, 160 registers, leaves 6: the
@@ -319,7 +328,7 @@ impl TargetProfile {
         self.gpu_mma_block(
             (rows, c, k),
             (mt, nt, warps_x, warps_y),
-            regs_est,
+            block_regs,
             (fmt, ea, eb, bt),
             depth,
             split,
@@ -353,16 +362,52 @@ impl TargetProfile {
         // shared memory bounds the residency; TF32 keeps S52's rule (no
         // tile where the register residency's share is too small).
         let floor = if fmt == MmaFmt::Tf32 { resident } else { 1 };
-        let panel = (floor..=resident).rev().find_map(|blocks_per_sm| {
-            self.gpu_mma_panels(
-                k,
-                (mt, nt, warps_x, warps_y),
-                blocks_per_sm,
-                threads,
-                (fmt, ea, eb, bt),
-                depth,
-            )
-        })?;
+        let mma_k = 32 / fmt.bytes();
+        let narrow16 = fmt != MmaFmt::Tf32 && ea == fmt.bytes() && eb == fmt.bytes();
+        let streams_dram = rows * k * ea + k * c * eb > g.l2_bytes;
+        let min_warps = 2 * g.schedulers.max(1);
+        let min_bps = g.geom.resident.min(resident);
+        // Only trade panel depth for a multi-stage ring when it does not crush
+        // `bk` on an already-high-occupancy block (`warps > schedulers` keeps
+        // `bk >= 4 * mma_k`), and leaves SMEM headroom below saturation.
+        let min_bk = if threads / g.warp.max(1) <= g.schedulers.max(1) {
+            2 * mma_k
+        } else {
+            4 * mma_k
+        };
+        let smem_cap = g.smem_per_sm * 92 / 100;
+        let panel =
+            if matches!(depth, Depth::Fly { .. }) && narrow16 && streams_dram && g.geom.bk == 0 {
+                (floor.max(min_bps)..=resident)
+                    .rev()
+                    .filter(|&bps| bps * threads / g.warp.max(1) >= min_warps)
+                    .find_map(|bps| {
+                        let p = self.gpu_mma_panels(
+                            k,
+                            (mt, nt, warps_x, warps_y),
+                            bps,
+                            threads,
+                            (fmt, ea, eb, bt),
+                            depth,
+                        )?;
+                        (p.stages >= 3 && p.bk >= min_bk && p.smem_bytes() * bps <= smem_cap)
+                            .then_some(p)
+                    })
+            } else {
+                None
+            }
+            .or_else(|| {
+                (floor..=resident).rev().find_map(|blocks_per_sm| {
+                    self.gpu_mma_panels(
+                        k,
+                        (mt, nt, warps_x, warps_y),
+                        blocks_per_sm,
+                        threads,
+                        (fmt, ea, eb, bt),
+                        if streams_dram { depth } else { Depth::Panel },
+                    )
+                })
+            })?;
         // gapfix tensor-tile (C3) `mma-fly`: a DRAM-bound site's ring keeps
         // the part's in-flight bytes past its wait ([`Self::gpu_mma_fly`]),
         // over the residencies the panel rule offers (the same tile).
@@ -511,12 +556,30 @@ impl TargetProfile {
         let g = self.gpu()?;
         let cands = self.gpu_mma_panel_cands(k, tile, blocks_per_sm, threads, fmt)?;
         // The panel depth: a forced `--geom=bk=` where the site takes it;
-        // f32-tensor-cores `mma-depth` ([`mma_depth_pick`]); else the deepest
-        // panel two stages fit (S52), as many stages as the share holds.
+        // f32-tensor-cores `mma-depth` ([`mma_depth_pick`]); under `mma-fly`
+        // for narrow 16-bit tiles, prefer the deepest multi-stage ring
+        // (`stages >= 3`, `bk >= 2 * mma_k`, so `cp.async.wait_group` never
+        // drains to 0) when shared memory accommodates one (e.g. 164 KB SMEM:
+        // `bk=32 x 4` swizzled over `bk=64 x 2`); else the deepest panel.
+        let mma_k = 32 / fmt.0.bytes();
+        let narrow16 = fmt.0 != MmaFmt::Tf32 && fmt.1 == fmt.0.bytes() && fmt.2 == fmt.0.bytes();
+        let min_bk = if threads / g.warp.max(1) <= g.schedulers.max(1) {
+            2 * mma_k
+        } else {
+            4 * mma_k
+        };
+        let smem_cap = g.smem_per_sm * 92 / 100;
         let forced = cands.iter().find(|c| g.geom.bk > 0 && c.bk == g.geom.bk);
         let geom = *match (forced, depth) {
             (Some(c), _) => c,
             (None, Depth::InFlight) => mma_depth_pick(&cands)?,
+            (None, Depth::Fly { .. }) if narrow16 => cands
+                .iter()
+                .rev()
+                .find(|c| {
+                    c.stages >= 3 && c.bk >= min_bk && c.smem_bytes() * blocks_per_sm <= smem_cap
+                })
+                .or_else(|| cands.last())?,
             (None, _) => cands.last()?,
         };
         let stages = match g.geom.stages {

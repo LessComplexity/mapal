@@ -200,6 +200,41 @@ static void choice_ready_dev(void) {
   choice_init(tag, module_hash, 1, trace);
 }
 
+static int max_smem_per_sm_cached = -1;
+static int max_smem_per_sm(void) {
+  if (max_smem_per_sm_cached < 0) {
+    CUdevice dev;
+    int v = 0;
+    if (cuCtxGetDevice(&dev) == CUDA_SUCCESS &&
+        cuDeviceGetAttribute(&v, CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR,
+                             dev) == CUDA_SUCCESS) {
+      max_smem_per_sm_cached = v;
+    } else {
+      max_smem_per_sm_cached = 0;
+    }
+  }
+  return max_smem_per_sm_cached;
+}
+
+static void set_smem(CUfunction fn, uint32_t smem) {
+  if (smem > 48 * 1024) {
+    CK(cuFuncSetAttribute(fn, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                          (int)smem));
+    /* On architectures with configurable L1/SMEM carveout (e.g. sm_80 164 KB,
+     * sm_90a 228 KB), default carveout stops at the lowest tier fitting one
+     * block (e.g. 100 KB for a 70 KB kernel), halving occupancy from 2 to 1
+     * block/SM. Request MAX_SHARED only when smem > 48 KB AND the SM's max
+     * shared memory can actually fit >= 2 blocks (2 * smem <= max_smem_per_sm);
+     * when only 1 block/SM fits regardless (e.g. 198 KB on sm_90a 228 KB or
+     * 64 KB on 100 KB parts), MAX_SHARED shrinks L1 for zero occupancy gain. */
+    int sm_max = max_smem_per_sm();
+    if (sm_max > 0 && (uint64_t)smem * 2 <= (uint64_t)sm_max) {
+      (void)cuFuncSetAttribute(fn, CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT,
+                               CU_SHAREDMEM_CARVEOUT_MAX_SHARED);
+    }
+  }
+}
+
 static CUfunction kernel(const char *prefix, uint64_t id, uint32_t smem,
                          char *name, size_t cap) {
   struct fn_entry *e = fn_find(prefix, id);
@@ -207,8 +242,7 @@ static CUfunction kernel(const char *prefix, uint64_t id, uint32_t smem,
     memcpy(name, e->name, cap < sizeof e->name ? cap : sizeof e->name);
     name[cap - 1] = 0;
     if (smem > e->smem) {
-      CK(cuFuncSetAttribute(e->fn, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
-                            (int)smem));
+      set_smem(e->fn, smem);
       e->smem = smem;
     }
     return e->fn;
@@ -217,18 +251,14 @@ static CUfunction kernel(const char *prefix, uint64_t id, uint32_t smem,
   for (size_t i = 0; i < n_fns; i++)
     if (!strcmp(fns[i].name, name)) {
       if (smem > fns[i].smem) {
-        CK(cuFuncSetAttribute(fns[i].fn,
-                              CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
-                              (int)smem));
+        set_smem(fns[i].fn, smem);
         fns[i].smem = smem;
       }
       return fns[i].fn;
     }
   CUfunction fn;
   CK(cuModuleGetFunction(&fn, module, name));
-  if (smem > 48 * 1024)
-    CK(cuFuncSetAttribute(fn, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
-                          (int)smem));
+  set_smem(fn, smem);
   return fn;
 }
 

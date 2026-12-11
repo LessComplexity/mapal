@@ -4,11 +4,11 @@ Every number behind the README's charts: how the round was run, how correctness 
 tables, the full model and the kernel suite. Back to the [README](../../README.md#results); the performance index:
 [`docs/performance/`](README.md).
 
-Five GPUs, all measured live post-Tier 3 + early `Read` upload + `hostpar`/`topo` fix (2026-12-11): an RTX 5080 at
-home and four rented full-power Vast.ai GPUs (350 W RTX 3090, 400 W A100 SXM4, 450 W RTX 4090 and 700 W H100 SXM), each
-timed against same-box competitors. Type against type: the bf16 program against bf16 engines, the f32 program against
-engines computing in f32 (noted as not like for like), each suite row against competitors at its own precision. No gain
-is claimed across precisions.
+Five GPUs, all measured live post-Gap 1–3 (Hopper `stream` WGMMA, multi-stage `bf16` GEMM rings + SMEM carveout,
+H100 `half-fill` split-K; 2026-12-11): an RTX 5080 at home and four rented full-power Vast.ai GPUs (350 W RTX 3090,
+400 W A100 SXM4, 420–450 W RTX 4090 and 700 W H100 SXM), each timed against same-box competitors. Type against type:
+the bf16 program against bf16 engines, the f32 program against engines computing in f32 (noted as not like for like),
+each suite row against competitors at its own precision. No gain is claimed across precisions.
 
 **Correctness.** Every timed program passes its value gate on every GPU before it is timed: within the stated error
 bound on the default face, in any order of operations, and bit for bit with the interpreter in the development modes
@@ -25,11 +25,11 @@ checked against the Hugging Face reference of the same class, run on the same bo
 
 | GPU | faster | level | slower |
 | --- | ---: | ---: | ---: |
-| RTX 5080 | 46 | 46 | 27 |
+| RTX 5080 | 46 | 48 | 25 |
 | RTX 3090 | 34 | 34 | 51 |
-| A100 | 58 | 10 | 51 |
+| A100 | 57 | 9 | 53 |
 | RTX 4090 | 50 | 29 | 40 |
-| H100 | 34 | 14 | 71 |
+| H100 | 34 | 15 | 70 |
 
 
 **Llama-3.2-1B, the full model**: Mapal ÷ the fastest engine of the same class, prompts 128 / 512 / 2048 (batch 1, 128 generated tokens, medians of 5).
@@ -37,15 +37,15 @@ checked against the Hugging Face reference of the same class, run on the same bo
 | GPU | class | time to first token | decode per token | at 512: Mapal vs the fastest engine |
 | --- | --- | ---: | ---: | --- |
 | RTX 5080 | f32 | **0.62** / **0.61** / **0.52** | **0.52** / **0.54** / **0.56** | 25.0 vs 41.0 ms (vLLM f32); 3.08 vs 5.72 ms / token (gpt-fast f32) |
-| RTX 5080 | bf16 | **0.93** / 1.04 / 1.12 | 1.02 / 1.02 / 1.01 | 14.0 vs 13.5 ms (llama.cpp bf16); 3.04 vs 2.98 ms / token (gpt-fast) |
+| RTX 5080 | bf16 | **0.92** / 1.01 / 1.07 | 1.02 / 1.02 / 1.01 | 13.6 vs 13.5 ms (llama.cpp bf16); 3.04 vs 2.98 ms / token (gpt-fast) |
 | RTX 3090 | f32 | **0.70** / **0.68** / **0.57** | **0.56** / **0.56** / **0.58** | 44.1 vs 65.2 ms (llama.cpp f32); 3.48 vs 6.23 ms / token (gpt-fast f32) |
-| RTX 3090 | bf16 | 0.97 / 0.96 / 1.16 | 0.99 / 1.03 / 1.04 | 22.3 vs 23.3 ms (SGLang); 3.45 vs 3.36 ms / token (gpt-fast) |
+| RTX 3090 | bf16 | 0.97 / 0.95 / 1.12 | 0.99 / 1.03 / 1.04 | 22.1 vs 23.3 ms (SGLang); 3.45 vs 3.36 ms / token (gpt-fast) |
 | A100 | f32 | **0.74** / **0.53** / **0.43** | **0.74** / **0.76** / **0.75** | 37.3 vs 70.9 ms (llama.cpp f32); 3.19 vs 4.20 ms / token (gpt-fast f32) |
-| A100 | bf16 | 1.63 / 2.10 / 2.04 | 1.25 / 1.28 / 1.23 | 19.3 vs 9.20 ms (gpt-fast); 3.19 vs 2.49 ms / token (gpt-fast) |
+| A100 | bf16 | 1.49 / 2.10 / 1.91 | 1.25 / 1.28 / 1.23 | 19.3 vs 9.20 ms (gpt-fast); 3.19 vs 2.49 ms / token (gpt-fast) |
 | RTX 4090 | f32 | **0.69** / **0.52** / **0.49** | **0.58** / **0.58** / **0.61** | 18.9 vs 36.4 ms (HF eager f32); 3.20 vs 5.50 ms / token (gpt-fast f32) |
-| RTX 4090 | bf16 | 1.06 / 1.11 / 1.11 | 1.10 / 1.11 / 1.14 | 10.0 vs 9.04 ms (gpt-fast); 3.19 vs 2.89 ms / token (gpt-fast) |
+| RTX 4090 | bf16 | 1.06 / 1.11 / 1.09 | 1.10 / 1.11 / 1.14 | 10.0 vs 9.04 ms (gpt-fast); 3.19 vs 2.89 ms / token (gpt-fast) |
 | H100 | f32 | 0.98 / **0.73** / **0.49** | **0.72** / **0.72** / **0.85** | 21.3 vs 29.0 ms (llama.cpp f32); 1.57 vs 2.18 ms / token (gpt-fast f32) |
-| H100 | bf16 | **0.89** / 1.33 / 1.66 | 1.02 / 1.09 / 1.06 | 5.38 vs 4.06 ms (gpt-fast); 1.45 vs 1.33 ms / token (gpt-fast) |
+| H100 | bf16 | **0.88** / 1.29 / 1.49 | 1.02 / 1.09 / 1.06 | 5.23 vs 4.06 ms (gpt-fast); 1.45 vs 1.33 ms / token (gpt-fast) |
 
 Below 1: Mapal faster; bold: faster by more than 5%. The **bf16** rows are like for like. The **f32 math** rows are not: Mapal computes in f32 on the model's bf16 weights (half the bytes per token), gpt-fast, vLLM, llama.cpp and Hugging Face in f32 on f32 weights with TF32 off (SGLang has no f32 path and TensorRT-LLM's f32 output is wrong: neither is compared); **bf16** (`fold: bf16 | f32`, bf16 KV cache) against gpt-fast, vLLM, SGLang, TensorRT-LLM, llama.cpp and Hugging Face in bf16. llama.cpp in f16 is another 16-bit format and is not compared.
 
@@ -68,14 +68,17 @@ bar is Mapal's time over the fastest engine of its class on that GPU; the leader
 </picture>
 
 - **bf16, like for like** (`fold: bf16 | f32`, bf16 KV cache): Mapal leads time to first token at 128 tokens on
-  **H100** (**0.89×**, 2.68 vs 3.00 ms for gpt-fast), **RTX 5080** (**0.93×**, 4.58 vs 4.94 ms) and **RTX 3090**
-  (0.97× at 128, 0.96× at 512), and is level with or within 9 % of the fastest engine on decode on **RTX 3090**
-  (0.99–1.04×, #1 of 8 at 128), **RTX 5080** (1.01–1.02×, #2 of 6 at 3.02–3.23 ms/token) and **H100** (1.02–1.09×,
-  1.38–1.51 ms/token / 661–723 tok/s, beating TensorRT-LLM, vLLM and llama.cpp on 512-prompt E2E). Remaining gaps:
-  **RTX 4090** (1.06–1.11× TTFT, 1.10–1.14× decode), **A100** (1.23–1.28× decode, 1.63–2.10× TTFT, where `sm_80` bf16
-  GEMM tiles run ~0.58× cuBLASLt) and `n = 2048` prefill attention across GPUs (1.11–2.04×; Hopper stream attention
-  still uses warp `mma.sync` rather than `wgmma`). Its tokens leave the bf16 reference after a near tie, as the bf16
-  engines' do among themselves; on the RTX 5080 and A100 they can vary from run to run because the tensor tile adds
+  **H100** (**0.88×**, 2.64 vs 3.00 ms for gpt-fast), **RTX 5080** (**0.92×**, 4.55 vs 4.94 ms, and level at 512:
+  1.01×, 13.6 vs 13.5 ms) and **RTX 3090** (0.97× at 128, 0.95× at 512), and is level with or within 9 % of the fastest
+  engine on decode on **RTX 3090** (0.99–1.04×, #1 of 8 at 128), **RTX 5080** (1.01–1.02×, #2 of 6 at 3.02–3.23 ms/token)
+  and **H100** (1.02–1.09×, 1.38–1.51 ms/token / 661–723 tok/s, beating TensorRT-LLM, vLLM and llama.cpp on 512-prompt
+  E2E). Gap 1–3 (`stream` attention K/V overlap + Hopper `sm_90a` WGMMA, multi-stage `bf16` GEMM rings + SMEM carveout,
+  H100 `m = 16` `HalfMma` split-K) cut `n = 2048` TTFT by 10.1 % on H100 (1.66× → 1.49×, 128/128 token agreement),
+  6.3 % on A100 (2.04× → 1.91×), 4.4 % on RTX 5080 (1.12× → 1.07×) and 3.9 % on RTX 3090 (1.16× → 1.12×), and cut H100
+  `m = 16` projections by 28–70 % (`pj_m16_n4096_k4096_bf16` 1.65× → 0.97×, matching cuBLASLt). Remaining gaps:
+  **RTX 4090** (1.06–1.11× TTFT, 1.10–1.14× decode), **A100** (1.23–1.28× decode, 1.49–2.10× TTFT), and Hopper TMA
+  pipelining for long-prompt prefill (`n = 2048`, 1.49×). Its tokens leave the bf16 reference after a near tie, as the
+  bf16 engines' do among themselves; on the RTX 5080 and A100 they can vary from run to run because the tensor tile adds
   partial sums in arrival order. Peak memory 2.8–3.4 GB, level with or below llama.cpp and HF eager, against 8.8–47 GB
   for the pooled servers (vLLM, SGLang, TensorRT-LLM).
 - **f32 math, not like for like** (the program as written: f32 activations on the bf16 weights, while the f32
@@ -126,7 +129,7 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 
 | group | programs | RTX 5080 | RTX 3090 | A100 | RTX 4090 | H100 |
 |---|---:|---:|---:|---:|---:|---:|
-| GEMM cells and projections | 46 | 13 / 19 / 14 | 2 / 18 / 26 | 12 / 7 / 27 | 11 / 11 / 24 | 5 / 8 / 33 |
+| GEMM cells and projections | 46 | 13 / 21 / 12 | 2 / 18 / 26 | 11 / 6 / 29 | 11 / 11 / 24 | 5 / 9 / 32 |
 | MLP chains | 6 | 1 / 5 / 0 | 0 / 1 / 5 | 3 / 0 / 3 | 2 / 2 / 2 | 0 / 0 / 6 |
 | Attention, softmax, long rows | 14 | 9 / 5 / 0 | 8 / 4 / 2 | 13 / 0 / 1 | 12 / 2 / 0 | 8 / 2 / 4 |
 | LLM layers: decode, prefill, block | 37 | 16 / 9 / 12 | 20 / 4 / 13 | 20 / 3 / 14 | 17 / 8 / 12 | 17 / 3 / 17 |
@@ -136,14 +139,14 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 | TF32 | 13 | 1 / 4 / 8 | 0 / 2 / 11 | 0 / 0 / 13 | 0 / 2 / 11 | 0 / 0 / 13 |
 | bf16 weights, f32 activations | 9 | 1 / 1 / 7 | 3 / 0 / 6 | 3 / 2 / 4 | 2 / 2 / 5 | 3 / 0 / 6 |
 | bf16 weights and KV cache | 7 | 3 / 3 / 1 | 4 / 1 / 2 | 5 / 0 / 2 | 3 / 3 / 1 | 3 / 2 / 2 |
-| bf16 storage, bf16 | f32 products | 25 | 12 / 8 / 5 | 4 / 8 / 13 | 8 / 1 / 16 | 11 / 6 / 8 | 7 / 2 / 16 |
+| bf16 storage, bf16 | f32 products | 25 | 12 / 10 / 3 | 4 / 8 / 13 | 7 / 0 / 18 | 11 / 6 / 8 | 7 / 3 / 15 |
 
 **Every program**: Mapal's time ÷ the fastest same-precision competitor's, per GPU. Bold: faster; `≈`: level (within the row's measured variation or 5%); plain: slower. Leaders and times per row: [`matrix.md`](../../benches/results/evidence/matrix.md).
 
 | program | family | precision | RTX 5080 | RTX 3090 | A100 | RTX 4090 | H100 |
 |---|---|---|---:|---:|---:|---:|---:|
 | `attn_1024_64` | attn | f32 | 0.97≈ | 0.97≈ | **0.85** | **0.80** | 0.99≈ |
-| `attn_2048_128` | attn | f32 | 1.02≈ | 1.00≈ | 1.11 | **0.69** | **0.92** |
+| `attn_2048_128` | attn | f32 | 1.02≈ | 1.00≈ | 1.12 | **0.69** | **0.92** |
 | `attn_2048_64` | attn | f32 | **0.78** | **0.66** | **0.83** | **0.58** | 0.96≈ |
 | `causal_1024_256` | attn | f32 | **0.19** | **0.10** | **0.12** | **0.07** | **0.11** |
 | `decode_1024_256` | attn | f32 | **0.42** | **0.38** | **0.31** | **0.34** | **0.80** |
@@ -175,27 +178,27 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 | `epi_4096` | gemm | f32 | 0.99≈ | **0.91** | **0.89** | 0.96≈ | 1.07 |
 | `mm_16x2048x7168` | gemm | f32 | 0.96≈ | 0.98≈ | **0.90** | 1.09 | 1.72 |
 | `pj_m128_n28672_k4096` | gemm | f32 | 1.07 | **0.87** | **0.88** | 0.99≈ | 1.01≈ |
-| `pj_m128_n28672_k4096_bf16` | gemm | bf16 | 1.02≈ | 1.06 | 1.56 | 1.01≈ | 1.22 |
+| `pj_m128_n28672_k4096_bf16` | gemm | bf16 | 1.01≈ | 1.06 | 1.57 | 1.01≈ | 1.22 |
 | `pj_m128_n28672_k4096_tf32` | gemm | tf32 | 1.08 | 1.11 | 1.40 | 1.01≈ | 1.07 |
 | `pj_m128_n4096_k14336` | gemm | f32 | 1.09 | 1.05 | 1.26 | 0.96≈ | 1.13 |
-| `pj_m128_n4096_k14336_bf16` | gemm | bf16 | 1.24 | 0.97≈ | 2.17 | 1.08 | 1.37 |
+| `pj_m128_n4096_k14336_bf16` | gemm | bf16 | 0.98≈ | 0.97≈ | 2.03 | 1.08 | 1.37 |
 | `pj_m128_n4096_k14336_tf32` | gemm | tf32 | 1.30 | 0.99≈ | 1.63 | 1.10 | 1.76 |
 | `pj_m128_n4096_k4096` | gemm | f32 | 0.99≈ | 1.15 | 1.22 | 1.17 | 1.27 |
-| `pj_m128_n4096_k4096_bf16` | gemm | bf16 | 1.04≈ | 1.35 | 1.75 | 1.02≈ | 1.46 |
+| `pj_m128_n4096_k4096_bf16` | gemm | bf16 | 1.05≈ | 1.35 | 1.75 | 1.02≈ | 1.46 |
 | `pj_m128_n4096_k4096_tf32` | gemm | tf32 | 1.48 | 1.17 | 2.01 | 1.41 | 1.58 |
 | `pj_m128_n6144_k4096` | gemm | f32 | 1.07 | 1.10 | 1.45 | 1.12 | 1.16 |
-| `pj_m128_n6144_k4096_bf16` | gemm | bf16 | **0.95** | 1.02≈ | 1.91 | 1.08 | 1.60 |
+| `pj_m128_n6144_k4096_bf16` | gemm | bf16 | **0.80** | 1.02≈ | 1.87 | 1.08 | 1.60 |
 | `pj_m128_n6144_k4096_tf32` | gemm | tf32 | 1.38 | 1.25 | 1.84 | 1.62 | 1.69 |
 | `pj_m16_n18432_k7168` | gemm | f32 | 1.01≈ | 1.01≈ | 0.96≈ | 1.03≈ | **0.83** |
 | `pj_m16_n2048_k7168` | gemm | f32 | **0.67** | 1.18 | 1.02≈ | 1.44 | 1.01≈ |
 | `pj_m16_n28672_k4096` | gemm | f32 | 1.02≈ | 1.01≈ | 0.99≈ | 1.02≈ | **0.89** |
-| `pj_m16_n28672_k4096_bf16` | gemm | bf16 | **0.78** | 1.01≈ | 1.07 | **0.71** | 1.49 |
+| `pj_m16_n28672_k4096_bf16` | gemm | bf16 | **0.78** | 1.01≈ | 1.07 | **0.71** | 1.16 |
 | `pj_m16_n4096_k14336` | gemm | f32 | **0.80** | 1.01≈ | **0.94** | **0.77** | 0.98≈ |
-| `pj_m16_n4096_k14336_bf16` | gemm | bf16 | **0.55** | 1.11 | 1.10 | **0.46** | 1.46 |
+| `pj_m16_n4096_k14336_bf16` | gemm | bf16 | **0.56** | 1.11 | 1.07 | **0.46** | 1.07 |
 | `pj_m16_n4096_k4096` | gemm | f32 | **0.66** | 1.14 | 0.96≈ | 1.33 | 1.00≈ |
-| `pj_m16_n4096_k4096_bf16` | gemm | bf16 | **0.61** | 1.45 | **0.95** | **0.75** | 1.65 |
+| `pj_m16_n4096_k4096_bf16` | gemm | bf16 | **0.60** | 1.45 | 1.10 | **0.75** | 0.97≈ |
 | `pj_m16_n6144_k4096` | gemm | f32 | 0.96≈ | 1.12 | **0.93** | **0.83** | **0.82** |
-| `pj_m16_n6144_k4096_bf16` | gemm | bf16 | **0.69** | 1.13 | 1.04≈ | **0.69** | 1.46 |
+| `pj_m16_n6144_k4096_bf16` | gemm | bf16 | **0.69** | 1.13 | 1.06 | **0.69** | 1.07 |
 | `pj_m1_n18432_k7168` | gemm | f32 | 0.95≈ | 1.00≈ | 1.06 | 1.15 | 1.01≈ |
 | `pj_m1_n2048_k7168` | gemm | f32 | **0.80** | 1.10 | 1.11 | 1.29 | 1.07 |
 | `pj_m1_n28672_k4096` | gemm | f32 | 1.03≈ | 1.01≈ | 1.05≈ | 1.16 | 1.04≈ |
@@ -207,23 +210,23 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 | `pj_m1_n6144_k4096` | gemm | f32 | 1.28 | 1.05≈ | 1.18 | 1.06 | 1.04≈ |
 | `pj_m1_n6144_k4096_bf16` | gemm | bf16 | **0.35** | 0.97≈ | **0.87** | **0.34** | **0.75** |
 | `pj_m2048_n28672_k4096` | gemm | f32 | 0.97≈ | 1.05≈ | **0.88** | 1.07 | 1.08 |
-| `pj_m2048_n28672_k4096_bf16` | gemm | bf16 | 1.00≈ | 1.09 | 1.59 | 1.09 | 1.09 |
+| `pj_m2048_n28672_k4096_bf16` | gemm | bf16 | 1.00≈ | 1.09 | 1.49 | 1.09 | 1.09 |
 | `pj_m2048_n28672_k4096_tf32` | gemm | tf32 | 1.06 | 1.15 | 1.57 | 1.16 | 1.48 |
 | `pj_m2048_n4096_k14336` | gemm | f32 | 1.00≈ | 1.09 | **0.90** | **0.95** | 1.13 |
-| `pj_m2048_n4096_k14336_bf16` | gemm | bf16 | 1.00≈ | 1.05 | 1.77 | 1.04≈ | 1.10 |
+| `pj_m2048_n4096_k14336_bf16` | gemm | bf16 | 0.99≈ | 1.05 | 1.72 | 1.04≈ | 1.10 |
 | `pj_m2048_n4096_k14336_tf32` | gemm | tf32 | 1.02≈ | 1.19 | 1.65 | 1.16 | 1.58 |
 | `pj_m2048_n4096_k4096` | gemm | f32 | 1.02≈ | 1.02≈ | **0.90** | 1.01≈ | 1.12 |
-| `pj_m2048_n4096_k4096_bf16` | gemm | bf16 | 1.10 | 1.05≈ | 1.75 | 1.06 | 1.22 |
+| `pj_m2048_n4096_k4096_bf16` | gemm | bf16 | 1.04≈ | 1.05≈ | 1.60 | 1.06 | 1.22 |
 | `pj_m2048_n4096_k4096_tf32` | gemm | tf32 | 1.14 | 1.09 | 1.66 | 1.20 | 1.63 |
 | `pj_m2048_n6144_k4096` | gemm | f32 | 1.00≈ | 1.09 | **0.85** | 0.99≈ | 1.10 |
-| `pj_m2048_n6144_k4096_bf16` | gemm | bf16 | 1.03≈ | 1.07 | 1.71 | 1.12 | 1.21 |
+| `pj_m2048_n6144_k4096_bf16` | gemm | bf16 | 1.03≈ | 1.07 | 1.69 | 1.12 | 1.21 |
 | `pj_m2048_n6144_k4096_tf32` | gemm | tf32 | 1.14 | 1.17 | 1.75 | 1.18 | 1.62 |
 | `llm_blkdec_b1_l4096` | llm | f32 | 0.95≈ | **0.87** | 1.03≈ | **0.90** | 1.10 |
 | `llm_blkdec_b1_l4096_bf16` | llm | bf16 | 1.01≈ | **0.89** | 1.29 | 0.97≈ | **0.79** |
 | `llm_blkdec_b1_l4096_bf16kv` | llm | bf16kv | 1.05≈ | **0.93** | 1.44 | 0.96≈ | 1.57 |
 | `llm_blkdec_b1_l4096_bf16w` | llm | bf16w | 1.08 | **0.94** | 1.43 | 0.98≈ | 1.56 |
 | `llm_blkpre_t2048` | llm | f32 | **0.94** | 1.02≈ | **0.73** | **0.95** | 1.09 |
-| `llm_blkpre_t2048_bf16` | llm | bf16 | 1.08 | 1.12 | 1.84 | 1.26 | 1.49 |
+| `llm_blkpre_t2048_bf16` | llm | bf16 | 1.06 | 1.11 | 1.70 | 1.26 | 1.43 |
 | `llm_blkpre_t2048_bf16w` | llm | bf16w | 3.06 | 2.26 | 5.11 | 2.61 | 6.96 |
 | `llm_blkpre_t2048_tf32` | llm | tf32 | 1.05 | 1.11 | 1.43 | 1.19 | 1.38 |
 | `llm_dec_b1_l2048` | llm | f32 | **0.84** | **0.67** | **0.59** | **0.65** | **0.46** |
@@ -235,11 +238,11 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 | `llm_dec_b1_l8192_bf16kv` | llm | bf16kv | **0.88** | **0.68** | **0.65** | **0.70** | **0.55** |
 | `llm_dec_b1_l8192_bf16w` | llm | bf16w | 1.03≈ | **0.75** | **0.67** | **0.81** | **0.54** |
 | `llm_dec_b32_l2048` | llm | f32 | **0.37** | **0.32** | **0.32** | **0.34** | **0.24** |
-| `llm_dec_b32_l2048_bf16` | llm | bf16 | 1.03≈ | **0.80** | **0.81** | 0.98≈ | **0.89** |
+| `llm_dec_b32_l2048_bf16` | llm | bf16 | 1.03≈ | **0.80** | **0.80** | 0.98≈ | **0.92** |
 | `llm_dec_b32_l2048_bf16kv` | llm | bf16kv | 1.05≈ | **0.81** | **0.88** | 0.98≈ | 0.95≈ |
 | `llm_dec_b32_l2048_bf16w` | llm | bf16w | 1.64 | 1.11 | 0.99≈ | 1.40 | 1.11 |
 | `llm_dec_b32_l8192` | llm | f32 | **0.29** | **0.25** | **0.26** | **0.26** | **0.21** |
-| `llm_dec_b32_l8192_bf16` | llm | bf16 | 1.10 | 1.07 | 1.10 | 1.20 | 1.25 |
+| `llm_dec_b32_l8192_bf16` | llm | bf16 | 1.10 | 1.07 | 1.09 | 1.20 | 1.27 |
 | `llm_dec_b32_l8192_bf16kv` | llm | bf16kv | 1.10 | 1.08 | 1.10 | 1.21 | 1.29 |
 | `llm_dec_b32_l8192_bf16w` | llm | bf16w | 1.80 | 1.49 | 1.29 | 1.71 | 1.60 |
 | `llm_dec_b8_l2048` | llm | f32 | **0.54** | **0.86** | **0.46** | **0.45** | **0.36** |
@@ -250,8 +253,8 @@ of 13 on the four rented GPUs, and the bf16-weight rows on 4 to 7 of 9.
 | `llm_dec_b8_l8192_bf16` | llm | bf16 | 0.99≈ | 0.99≈ | **0.83** | 1.00≈ | 1.04≈ |
 | `llm_dec_b8_l8192_bf16kv` | llm | bf16kv | 1.00≈ | 0.99≈ | **0.83** | 1.02≈ | 0.99≈ |
 | `llm_dec_b8_l8192_bf16w` | llm | bf16w | 1.53 | 1.23 | 0.95≈ | 1.38 | 1.12 |
-| `llm_pre_t2048` | llm | f32 | **0.89** | **0.91** | 1.06 | **0.91** | 1.11 |
-| `llm_pre_t2048_bf16` | llm | bf16 | 1.21 | 1.23 | 2.10 | 1.29 | 2.05 |
+| `llm_pre_t2048` | llm | f32 | **0.89** | **0.92** | 1.07 | **0.91** | 1.11 |
+| `llm_pre_t2048_bf16` | llm | bf16 | 1.14 | 1.17 | 1.97 | 1.27 | 1.76 |
 | `llm_pre_t2048_bf16w` | llm | bf16w | 3.23 | 2.57 | 6.98 | 2.94 | 7.48 |
 | `llm_pre_t2048_tf32` | llm | tf32 | 1.02≈ | 0.99≈ | 1.42 | 1.05 | 1.13 |
 | `llm_pre_t8192` | llm | f32 | **0.84** | **0.89** | 1.52 | 1.10 | 1.28 |
